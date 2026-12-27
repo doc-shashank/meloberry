@@ -355,6 +355,80 @@ public sealed class RuntimeAndCacheHygieneTests
         }
     }
 
+    [Fact]
+    public async Task OnnxRuntimeManager_StalledDownloadFailsFastViaReadStallTimeout_And_SurfacesDiagnosticInStatus()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"melomg_stall_{Guid.NewGuid():N}");
+        try
+        {
+            using var handler = new StallingStreamDownloadHandler();
+            var opts = new PdfInfrastructureOptions
+            {
+                AppDataDirectory = Path.Combine(tempRoot, "appdata"),
+                DefaultRuntimeProvider = "cpu",
+                VerifyNativeLoadOnInstall = false,
+                AutoInstallRuntime = true,
+                DownloadReadStallTimeout = TimeSpan.FromMilliseconds(200),
+                AutoInstallOverallTimeout = TimeSpan.FromSeconds(15),
+                CpuRuntimePackageUrl = "https://test.local/stalled.nupkg",
+                HttpMessageHandlerOverride = handler
+            };
+
+            var engine = new OnnxProtobufEngine();
+            using var sessionHost = new NativeOnnxRuntimeSessionHost();
+            var mgr = new OnnxRuntimeManager(opts, engine, sessionHost);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var status = await mgr.EnsureReadyForInferenceAsync(allowAutoInstall: true);
+            sw.Stop();
+
+            Assert.False(status.IsInstalled);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Expected fast stall abort, took {sw.Elapsed.TotalSeconds:F2}s");
+            Assert.Contains("stalled", status.DiagnosticMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+            // Subsequent status lookup in the same process must retain the diagnostic so CLI warnings can report it
+            var followUpStatus = await mgr.GetStatusAsync();
+            Assert.False(followUpStatus.IsInstalled);
+            Assert.Contains("stalled", followUpStatus.DiagnosticMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class StallingStreamDownloadHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new HangingReadStream())
+            };
+            resp.Content.Headers.ContentLength = 1024 * 1024;
+            return Task.FromResult(resp);
+        }
+    }
+
+    private sealed class HangingReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => 1024 * 1024;
+        public override long Position { get; set; }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class TrackingDisposable : IDisposable
     {
         public bool IsDisposed { get; private set; }

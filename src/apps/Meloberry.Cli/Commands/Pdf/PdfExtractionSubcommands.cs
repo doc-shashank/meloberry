@@ -465,7 +465,8 @@ public sealed partial class PdfCliCommand
             if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf render <pdfPath|docId> [--pages 1-3|all] [--dpi 150] [--format png|jpg] [--overlay] [-o dir]", context.GlobalOptions.Json);
 
-            var (docId, resolveErr) = await ResolveOrIngestDocumentIdAsync(context, context.PositionalArgs[1].Trim());
+            bool overlay = context.HasFlag("overlay");
+            var (docId, resolveErr) = await ResolveOrIngestDocumentIdAsync(context, context.PositionalArgs[1].Trim(), defaultOffline: !overlay);
             if (resolveErr is not null) return resolveErr.Value;
 
             if (!CliCommandHelpers.TryParseOptionalIntOption(context, "dpi", 72, 600, out int? dpi, out var dpiErr))
@@ -473,7 +474,6 @@ public sealed partial class PdfCliCommand
 
             var format = (context.GetOptionValue("format") ?? "png").Trim().ToLowerInvariant();
             var outDir = context.GetOptionValue("out");
-            bool overlay = context.HasFlag("overlay");
             var rawPages = context.GetOptionValue("pages");
 
             if (string.IsNullOrWhiteSpace(rawPages) || rawPages.Equals("all", StringComparison.OrdinalIgnoreCase))

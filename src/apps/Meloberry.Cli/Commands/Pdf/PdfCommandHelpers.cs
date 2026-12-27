@@ -14,7 +14,10 @@ public sealed partial class PdfCliCommand
 {
     public sealed partial class Handler
     {
-        private async Task<(string? DocumentId, int? ErrorExit)> ResolveOrIngestDocumentIdAsync(CliInvocationContext context, string rawTarget)
+        private async Task<(string? DocumentId, int? ErrorExit)> ResolveOrIngestDocumentIdAsync(
+            CliInvocationContext context,
+            string rawTarget,
+            bool defaultOffline = false)
         {
             var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
             var resolvedPdf = File.Exists(rawTarget)
@@ -25,11 +28,19 @@ public sealed partial class PdfCliCommand
 
             if (File.Exists(resolvedPdf) || (!AddressResolver.LooksLikeEntityIdAddress(rawTarget) && rawTarget.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
             {
+                bool effectiveOffline = defaultOffline || context.HasFlag("offline");
+                if (!effectiveOffline)
+                {
+                    var defaultsRes = await getPdfDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), context.CancellationToken);
+                    if (defaultsRes.IsSuccess && (defaultsRes.Value.OfflineByDefault || !defaultsRes.Value.AutoInstallRuntime))
+                        effectiveOffline = true;
+                }
+
                 var ingestRes = await coreIngestPdfHandler.HandleAsync(
                     new IngestPdfCommand(
                         TargetPath: Path.GetFullPath(resolvedPdf),
                         RetainDatabase: true,
-                        Offline: context.HasFlag("offline")),
+                        Offline: effectiveOffline),
                     context.CancellationToken);
                 if (!ingestRes.IsSuccess)
                     return (null, ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json));
@@ -78,7 +89,11 @@ public sealed partial class PdfCliCommand
         {
             var warnings = new List<string>();
             if (!status.IsInstalled || !status.PretrainedModelInstalled)
+            {
+                if (!string.IsNullOrWhiteSpace(status.DiagnosticMessage))
+                    warnings.Add(status.DiagnosticMessage);
                 warnings.Add("PDF ONNX runtime/model not installed ('mby pdf runtime install').");
+            }
             return warnings;
         }
 

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
@@ -202,6 +203,61 @@ public sealed class PdfCliContractTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean(), cUnpack.StandardOutput);
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("sectionCount").GetInt32() >= 1);
         }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MBY_OFFLINE", prevOffline);
+        }
+    }
+
+    [Fact]
+    public async Task MbyPdf_OutlineAndPlainRender_AvoidAutoInstall_And_RespectSavedAutoInstallDefault()
+    {
+        var prevOffline = Environment.GetEnvironmentVariable("MBY_OFFLINE");
+        Environment.SetEnvironmentVariable("MBY_OFFLINE", null);
+        try
+        {
+            var ws = _fx.SubDir("pdf_no_autodownload_ws");
+            var pdfPath = Path.Combine(ws, "sample_outline.pdf");
+            await File.WriteAllBytesAsync(pdfPath, BuildSamplePdfBytes());
+
+            // 1. Fresh AppData without --offline or MBY_OFFLINE: pdf outline must NOT trigger ONNX download and must emit runtime warnings
+            var appDataOutline = _fx.SubDir("appdata_outline");
+            var cOutline = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+                ["pdf", "outline", pdfPath, "--json"], cOutline, appDataOutline));
+            Assert.False(Directory.Exists(Path.Combine(appDataOutline, "onnx")), "pdf outline should not trigger automatic ONNX runtime download.");
+            using (var doc = JsonDocument.Parse(cOutline.StandardOutput))
+            {
+                var data = doc.RootElement.GetProperty("data");
+                Assert.True(data.GetProperty("nodes").GetArrayLength() >= 1);
+                Assert.True(data.TryGetProperty("warnings", out var warnings) && warnings.GetArrayLength() >= 1);
+                Assert.Contains("mby pdf runtime install", warnings[0].GetString() ?? string.Empty);
+            }
+
+            // 2. Plain pdf render (without --overlay) must NOT trigger ONNX download
+            var appDataRender = _fx.SubDir("appdata_render");
+            var renderOut = _fx.SubDir("render_out");
+            var cRender = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+                ["pdf", "render", pdfPath, "--pages", "1", "-o", renderOut, "--json"], cRender, appDataRender));
+            Assert.False(Directory.Exists(Path.Combine(appDataRender, "onnx")), "plain pdf render should not trigger automatic ONNX runtime download.");
+
+            // 3. pdf render --overlay must honor persisted PdfExtractionDefaultsProfile (AutoInstallRuntime = false)
+            var appDataOverlay = _fx.SubDir("appdata_overlay_defaults");
+            using (var sp = CliApplicationRunner.BuildServiceProvider(appDataOverlay))
+            using (var scope = sp.CreateScope())
+            {
+                var updateDefaults = scope.ServiceProvider.GetRequiredService<UpdatePdfDefaultsHandler>();
+                var upd = await updateDefaults.HandleAsync(new UpdatePdfDefaultsCommand(AutoInstallRuntime: false));
+                Assert.True(upd.IsSuccess, upd.Error?.Description);
+            }
+
+            var overlayOut = _fx.SubDir("overlay_out");
+            var cOverlay = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+                ["pdf", "render", pdfPath, "--pages", "1", "--overlay", "-o", overlayOut, "--json"], cOverlay, appDataOverlay));
+            Assert.False(Directory.Exists(Path.Combine(appDataOverlay, "onnx")), "pdf render --overlay should honor AutoInstallRuntime=false from defaults.");
         }
         finally
         {
