@@ -85,5 +85,7 @@ public sealed class PdfInfrastructureOptions
     public bool RequirePinnedSha256 { get; set; } = true;
 
     public TimeSpan AutoInstallConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);
+    public TimeSpan DownloadReadStallTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    public TimeSpan AutoInstallOverallTimeout { get; set; } = TimeSpan.FromMinutes(3);
     public HttpMessageHandler? HttpMessageHandlerOverride { get; set; }
 }

@@ -23,6 +23,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
     private readonly NativeOnnxRuntimeSessionHost _sessionHost;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile bool _autoInstallFailedInProcess;
+    private volatile string? _lastAutoInstallDiagnostic;
 
     public OnnxRuntimeManager(PdfInfrastructureOptions options, OnnxProtobufEngine onnxEngine, NativeOnnxRuntimeSessionHost sessionHost)
     {
@@ -48,7 +49,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
             return status;
         }
 
-        var overallTimeout = TimeSpan.FromTicks(Math.Max(TimeSpan.FromMinutes(5).Ticks, (_options.AutoInstallConnectTimeout * 6).Ticks));
+        var overallTimeout = TimeSpan.FromTicks(Math.Max(_options.AutoInstallOverallTimeout.Ticks, (_options.AutoInstallConnectTimeout * 6).Ticks));
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(overallTimeout);
 
@@ -62,13 +63,16 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
                 new OnnxRuntimeInstallRequest(_options.DefaultRuntimeProvider, IncludeModel: requirePretrainedModel, Force: false), onProgress, cts.Token);
             if (res.IsSuccess) return res.Value;
             _autoInstallFailedInProcess = true;
+            _lastAutoInstallDiagnostic = res.Error?.Description;
             return status with { DiagnosticMessage = res.Error?.Description };
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or TaskCanceledException or OperationCanceledException)
         {
             if (cancellationToken.IsCancellationRequested) throw;
             _autoInstallFailedInProcess = true;
-            return status with { DiagnosticMessage = $"Auto-install skipped (offline or timed out): {ex.Message}" };
+            var diag = $"Auto-install skipped (offline or timed out): {ex.Message}";
+            _lastAutoInstallDiagnostic = diag;
+            return status with { DiagnosticMessage = diag };
         }
     }
 
@@ -225,6 +229,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
 
                 installSucceeded = true;
                 _autoInstallFailedInProcess = false;
+                _lastAutoInstallDiagnostic = null;
                 return Result<OnnxRuntimeStatus>.Success(ReadCurrentStatusInternal());
             }
             catch (OperationCanceledException) { RollbackTarget(); throw; }
@@ -250,6 +255,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
             using var crossProcessLock = AcquireCrossProcessLock(cancellationToken);
             _sessionHost.UnloadAllForUninstall();
             _autoInstallFailedInProcess = false;
+            _lastAutoInstallDiagnostic = null;
 
             bool removedRuntime = false, removedModel = false;
             int removedCount = 0;
@@ -331,7 +337,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
                 return new OnnxRuntimeStatus(
                     false, "corrupt", "managed-fallback", manifest?.Version, _options.OnnxRuntimeRootDirectory, null, null,
                     pretrainedExists, _options.PretrainedModelPath, modelBytes, [],
-                    "Runtime manifest is corrupt or missing required fields; run 'mby pdf install --force'.");
+                    "Runtime manifest is corrupt or missing required fields; run 'mby pdf runtime install --force'.");
             }
 
             var baseFiles = pretrainedExists
@@ -339,7 +345,8 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
                 : [];
             return new OnnxRuntimeStatus(
                 false, "none", "managed-fallback", null, _options.OnnxRuntimeRootDirectory, null, null,
-                pretrainedExists, _options.PretrainedModelPath, modelBytes, baseFiles);
+                pretrainedExists, _options.PretrainedModelPath, modelBytes, baseFiles,
+                _lastAutoInstallDiagnostic);
         }
 
         string versionDir = Path.Combine(_options.OnnxRuntimeRootDirectory, manifest.Version);
@@ -399,9 +406,9 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
         return new OnnxRuntimeStatus(
             allDllsPresent, allDllsPresent ? provider : "corrupt", engine, manifest.Version, versionDir, null, null,
             pretrainedExists, _options.PretrainedModelPath, totalBytes, entries,
-            allDllsPresent ? null : (integrityMismatch
-                ? "One or more runtime DLLs failed size or SHA-256 verification; run 'mby pdf install --force'."
-                : "One or more runtime DLLs are missing; run 'mby pdf install --force'."));
+            allDllsPresent ? (pretrainedExists ? null : _lastAutoInstallDiagnostic) : (integrityMismatch
+                ? "One or more runtime DLLs failed size or SHA-256 verification; run 'mby pdf runtime install --force'."
+                : "One or more runtime DLLs are missing; run 'mby pdf runtime install --force'."));
     }
 
     private async Task<Result> DownloadAndValidatePretrainedModelAsync(

@@ -118,7 +118,7 @@ public sealed partial class PdfCliCommand : CliCommand
                     "--workspace <dir>",
                     "--source <auto|bookmarks|headings>  Outline source (default 'auto': native bookmarks with heading fallback).",
                     "--pages <range|all>                 Filter outline nodes to matching page range (e.g. '1-10').",
-                    "--offline                           Skip automatic figure-detection runtime/model downloads when indexing an unindexed PDF.",
+                    "--offline                           Skip automatic figure-detection runtime/model downloads (outline already avoids auto-downloading on unindexed PDFs).",
                     "-o, --out <file>                    Write outline to Markdown (or .json) file."
                 ],
                 Examples:
@@ -258,7 +258,8 @@ public sealed partial class PdfCliCommand : CliCommand
         AutoMaskFigureLabelsHandler autoMaskFigureLabelsHandler,
         GetModelInfoHandler getModelInfoHandler,
         GetCacheStatusHandler getCacheStatusHandler,
-        ClearCacheHandler clearCacheHandler) : ICommandHandler
+        ClearCacheHandler clearCacheHandler,
+        GetPdfDefaultsHandler getPdfDefaultsHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {

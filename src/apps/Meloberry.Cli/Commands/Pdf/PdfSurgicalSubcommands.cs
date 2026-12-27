@@ -99,7 +99,7 @@ public sealed partial class PdfCliCommand
             if (source is not ("auto" or "bookmarks" or "headings"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --source '{source}'. Use 'auto', 'bookmarks', or 'headings'.", context.GlobalOptions.Json);
 
-            var (docId, resolveErr) = await ResolveOrIngestDocumentIdAsync(context, context.PositionalArgs[1].Trim());
+            var (docId, resolveErr) = await ResolveOrIngestDocumentIdAsync(context, context.PositionalArgs[1].Trim(), defaultOffline: true);
             if (resolveErr is not null) return resolveErr.Value;
 
             var pages = context.GetTrimmedOptionValue("pages");
@@ -113,6 +113,7 @@ public sealed partial class PdfCliCommand
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
+            var warnings = await CollectRuntimeWarningsAsync(context);
             var v = res.Value;
             string? writtenPath = null;
             var outFile = context.GetTrimmedOptionValue("out");
@@ -136,7 +137,8 @@ public sealed partial class PdfCliCommand
                     source,
                     v.HasNativeBookmarks,
                     nodeCount = v.Nodes.Count,
-                    outputPath = writtenPath
+                    outputPath = writtenPath,
+                    warnings = warnings.Count > 0 ? warnings : null
                 }
                 : writtenPath is not null
                     ? new
@@ -148,9 +150,18 @@ public sealed partial class PdfCliCommand
                         v.HasNativeBookmarks,
                         nodeCount = v.Nodes.Count,
                         outputPath = writtenPath,
-                        v.Nodes
+                        v.Nodes,
+                        warnings = warnings.Count > 0 ? warnings : null
                     }
-                    : v;
+                    : new
+                    {
+                        v.DocumentId,
+                        v.Title,
+                        v.PageCount,
+                        v.HasNativeBookmarks,
+                        v.Nodes,
+                        warnings = warnings.Count > 0 ? warnings : null
+                    };
 
             var humanText = writtenPath is not null
                 ? $"Wrote outline for '{v.Title}' ({v.DocumentId}, {v.Nodes.Count} top-level node(s)) to '{writtenPath}'."

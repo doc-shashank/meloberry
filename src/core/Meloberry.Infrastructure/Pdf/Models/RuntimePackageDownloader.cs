@@ -36,44 +36,89 @@ internal static class RuntimePackageDownloader
         var client = sharedClient ?? ownedClient!;
         try
         {
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            var stallTimeout = options.DownloadReadStallTimeout;
+            bool enforceStallTimeout = stallTimeout > TimeSpan.Zero && stallTimeout != Timeout.InfiniteTimeSpan;
 
-            long? totalLength = response.Content.Headers.ContentLength;
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-
-            var buffer = new byte[65536];
-            long downloaded = 0;
-            int lastPercentReported = -1, read;
-            await using (var fs = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            HttpResponseMessage response;
+            if (enforceStallTimeout)
             {
-                while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+                using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                headerCts.CancelAfter(stallTimeout);
+                try
                 {
-                    await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-                    hasher.AppendData(buffer, 0, read);
-                    downloaded += read;
-                    if (onProgress is not null && totalLength > 0)
+                    response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && headerCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"Download of '{label}' stalled waiting for server response headers ({stallTimeout.TotalSeconds:F0}s).");
+                }
+            }
+            else
+            {
+                response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            }
+
+            using (response)
+            {
+                response.EnsureSuccessStatusCode();
+
+                long? totalLength = response.Content.Headers.ContentLength;
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+                var buffer = new byte[65536];
+                long downloaded = 0;
+                int lastPercentReported = -1, read;
+                await using (var fs = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                {
+                    while (true)
                     {
-                        int pct = (int)(downloaded * 100 / totalLength.Value);
-                        if (pct >= lastPercentReported + 25 || pct == 100)
+                        if (enforceStallTimeout)
                         {
-                            lastPercentReported = pct;
-                            onProgress($"  {label}: {pct}% ({downloaded / 1024.0 / 1024.0:F1} MB)");
+                            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                            readCts.CancelAfter(stallTimeout);
+                            try
+                            {
+                                read = await stream.ReadAsync(buffer, readCts.Token);
+                            }
+                            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && readCts.IsCancellationRequested)
+                            {
+                                throw new TimeoutException($"Download of '{label}' stalled (no data received for {stallTimeout.TotalSeconds:F0}s).");
+                            }
+                        }
+                        else
+                        {
+                            read = await stream.ReadAsync(buffer, cancellationToken);
+                        }
+
+                        if (read <= 0)
+                            break;
+
+                        await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                        hasher.AppendData(buffer, 0, read);
+                        downloaded += read;
+                        if (onProgress is not null && totalLength > 0)
+                        {
+                            int pct = (int)(downloaded * 100 / totalLength.Value);
+                            if (pct >= lastPercentReported + 25 || pct == 100)
+                            {
+                                lastPercentReported = pct;
+                                onProgress($"  {label}: {pct}% ({downloaded / 1024.0 / 1024.0:F1} MB)");
+                            }
                         }
                     }
                 }
-            }
 
-            string actualSha = Convert.ToHexStringLower(hasher.GetHashAndReset());
-            if (string.IsNullOrWhiteSpace(expectedSha256))
-            {
-                if (options.RequirePinnedSha256)
-                    throw new InvalidDataException($"{label} SHA-256 digest is not configured; refusing unverified download.");
-            }
-            else if (!string.Equals(actualSha, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException($"{label} SHA-256 verification failed (got {actualSha}).");
+                string actualSha = Convert.ToHexStringLower(hasher.GetHashAndReset());
+                if (string.IsNullOrWhiteSpace(expectedSha256))
+                {
+                    if (options.RequirePinnedSha256)
+                        throw new InvalidDataException($"{label} SHA-256 digest is not configured; refusing unverified download.");
+                }
+                else if (!string.Equals(actualSha, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"{label} SHA-256 verification failed (got {actualSha}).");
+                }
             }
         }
         finally
