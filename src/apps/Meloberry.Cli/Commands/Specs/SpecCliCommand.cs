@@ -12,7 +12,7 @@ public sealed class SpecCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "spec",
             Usage: "spec [type|@group...] [--icons] [--nested] [--templates] [--subtype variant] [--schema]",
-            Description: "Prints compact schemas for implemented specs (Session IR v0.0 & 19 Content Specs) and layout bounds.",
+            Description: "Prints compact schemas for implemented specs (Session IR v0.0 & 18 Content Specs) and layout bounds.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "icons", "nested", "templates", "schema" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype" },

@@ -86,6 +86,7 @@ public static class WorkspaceDocsRenderer
         sb.AppendLine("| :--- | :--- |");
         sb.AppendLine($"| **`article`** ({blocks.Count} blocks) | {blockList} |");
         sb.AppendLine($"| **`quiz`** ({questions.Count} questions) | {questionList} |");
+        sb.AppendLine($"| **`caseStudy`** (vignette + questions) | All {blocks.Count} article blocks + all {questions.Count} quiz questions |");
         sb.AppendLine();
         sb.AppendLine("## End-to-End Authoring Workflow");
         sb.AppendLine();
@@ -189,16 +190,15 @@ public static class WorkspaceDocsRenderer
 
     private static string RenderPythonSdkDoc(string cmd, IContentSpecRegistry specRegistry)
     {
-        var nonCaseQuizMethods = specRegistry.All
-            .Where(m => string.Equals(m.Category, "question", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(m.Topic, "case", StringComparison.OrdinalIgnoreCase))
-            .Select(m => $"`add_{m.Topic.Replace('-', '_')}`")
+        var quizMethods = specRegistry.All
+            .Where(m => string.Equals(m.Category, "question", StringComparison.OrdinalIgnoreCase))
+            .Select(m => $"`{m.Topic.Replace('-', '_')}`")
             .ToList();
 
         return $$"""
         # Meloberry Python Builder SDK (`mby_builder.py`)
 
-        `./mby_builder.py` is a zero-dependency Python 3.10+ SDK emitted into every active workspace. It enforces article/quiz scope at the Python API level, validates enums and referenced files locally, and compiles directly to canonical `./session.json` (`schemaVersion: "0.0"`).
+        `./mby_builder.py` is a zero-dependency Python 3.10+ SDK emitted into every active workspace. It enforces article/quiz/caseStudy scope at the Python API level, validates enums and referenced files locally, and compiles directly to canonical `./session.json` (`schemaVersion: "0.0"`).
 
         ## Quick Start
 
@@ -234,18 +234,20 @@ public static class WorkspaceDocsRenderer
             q.classify({"Intrinsic": ["Factor XII", "Factor XI"], "Extrinsic": ["Factor VII"]})
             q.match([("GpIb", "Adhesion"), ("GpIIb/IIIa", "Aggregation")], distractors=["Fibrinolysis"])
             q.numeric("Normal platelet lower bound (x10^9/L)?", answer=150, tolerance=5, tolerance_mode="percent", unit="x10^9/L")
-            q.case("A 14-year-old presents with epistaxis...", title="Bleeding Vignette") \
-                .add_mcq("Most likely diagnosis?", [("vWD", True), ("Hemophilia A", False)]) \
-                .add_numeric("Normal bleeding time upper limit (min)?", answer=9, tolerance=10, tolerance_mode="percent", unit="min")
+
+        with s.case_study("Bleeding Vignette", id="case_hemo") as cs:
+            cs.text("A 14-year-old presents with mucocutaneous epistaxis and prolonged bleeding time.")
+            cs.mcq("Most likely diagnosis?", [("vWD", True), ("Hemophilia A", False)])
+            cs.numeric("Normal bleeding time upper limit (min)?", answer=9, tolerance=10, tolerance_mode="percent", unit="min")
 
         s.write("session.json")
         # Or validate directly via CLI:
         # s.sync(dry_run=True, mby="{{cmd}}")
         ```
 
-        ## Nested `CaseBuilder` Methods
-        `q.case(...)` supports all {{nonCaseQuizMethods.Count}} non-case quiz sub-question types (nested `case` inside `case` and `bodyFile` inside sub-questions are disallowed):
-        {{string.Join(", ", nonCaseQuizMethods)}}.
+        ## First-Class `CaseStudy` Components
+        `s.case_study(...)` creates a first-class `caseStudy` component (`components[].kind == "caseStudy"`) pairing reusable article vignette blocks (`text`, `image`, `callout`, `table`, `diagram_explore`, `reveal`, `link`) with any of the {{quizMethods.Count}} quiz question specs:
+        {{string.Join(", ", quizMethods)}}.
 
         ## Good Practices
         - Put long article prose and plain GFM pipe tables in `./content/*.md` and reference them via `file="content/..."` on supported top-level specs.
@@ -257,7 +259,7 @@ public static class WorkspaceDocsRenderer
         - Do not use reserved positional IDs (`c1`, `q1`, `c2`, `q2`) as explicit `id=` values.
         - Do not pass both `masks=` and `boxes=` to `relabel()` or `diagram_explore()` — choose one.
         - Do not pass both inline `text`/`markdown` and `file=` to specs that support `bodyFile`.
-        - `case()` requires at least 2 sub-questions.
+        - `case_study()` requires at least 1 quiz question.
         - Always proofread PDF-extracted captions and mask labels (check `needsReview: true`) before embedding.
         - **Hover Link Cards (`a.link`)**: Defining `a.link("vwf", ...)` creates a hover card definition that only renders when referenced inline via `[vWF](mby://card/vwf)` in prose, callouts, tables, or quizzes. Unreferenced cards emit a non-blocking `Lint.UnusedLinkCard` warning; referencing a missing `mby://card/<id>` fails validation with `Lint.MissingLinkCard` (Exit 2).
         - **Direct PDF Figure Referencing**: You do NOT need to copy figures from `.meloberry/sources/<slug>/...` into `assets/`. Pass the `.meloberry/sources/...` path from `manifest.json` directly to `a.image(...)` / `q.relabel(...)`; `session save` / `build` automatically copies & Vault-deduplicates only the referenced images.

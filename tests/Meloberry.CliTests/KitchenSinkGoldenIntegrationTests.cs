@@ -37,7 +37,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
         var ws = _fx.SubDir("kitchen_ws");
         await SeedKitchenSinkWorkspaceAsync(ws);
 
-        // 1. Validate & save declarative session.json covering all 19 content specs (7 article + 12 quiz) + KaTeX + hover links + images
+        // 1. Validate & save declarative session.json covering all 18 content specs (7 article + 11 quiz) + caseStudy component + KaTeX + hover links + images
         var manifestPath = Path.Combine(ws, "session.json");
         var readyC = new TestConsole();
         var readyExit = await CliApplicationRunner.ExecuteAsync(

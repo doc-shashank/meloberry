@@ -31,14 +31,14 @@ public sealed class McqSpecModule : IContentSpecModule
                 new("isCorrect", "boolean", false, "Marks this option as a correct answer (default false).")
             ]
         };
-    public string AuthoringHint => "Provide prompt text, 2..26 options [{text, imagePath?, isCorrect}], optional isMultiCorrect and explanation.";
+    public string AuthoringHint => "Provide prompt text and/or imagePath, 2..26 options [{text?, imagePath?, isCorrect}], optional isMultiCorrect, maxOptions, and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "mcq",
             CompactSignature: """
-                // Quiz spec: mcq (options: 2..26, >=1 isCorrect)
-                { id?:string, topic:"mcq", data:{ text:string, imagePath?:string, explanation?:string, isMultiCorrect?:bool, maxOptions?:2..26, options:[{index?:int,text?:string,imagePath?:string,isCorrect?:bool}] }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: mcq (options: 2..26, >=1 isCorrect; stem requires text and/or imagePath)
+                { id?:string, topic:"mcq", data:{ text?:string, imagePath?:string, explanation?:string, isMultiCorrect?:bool, maxOptions?:2..26, options:[{index?:int,text?:string,imagePath?:string,isCorrect?:bool}] }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz.specs[]",
             Summary: "MCQ question with optional image & explanation.",
@@ -47,8 +47,8 @@ public sealed class McqSpecModule : IContentSpecModule
             [
                 SpecModuleHelpers.RefField,
                 SpecModuleHelpers.TopicField("mcq"),
-                new("text", "string", true, "Prompt Markdown."),
-                new("imagePath", "string", false, "Optional prompt image."),
+                new("text", "string", false, "Prompt Markdown (provide text and/or imagePath)."),
+                new("imagePath", "string", false, "Optional prompt image (provide text and/or imagePath)."),
                 new("explanation", "string", false, "Optional explanation Markdown."),
                 new("isMultiCorrect", "boolean", false, "Multiple correct answers (default false)."),
                 new("maxOptions", "integer", false, "Option slot cap (2..26, default 4; auto-expands up to 26 when omitted and >4 options provided).", null, null, null, 2, 26),
@@ -73,8 +73,8 @@ public sealed class McqSpecModule : IContentSpecModule
     public async Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {
         if (question is not McqQuestion mcq) return;
-        if (string.IsNullOrWhiteSpace(mcq.Text))
-            context.AddError("Lint.EmptyQuestionPrompt", mcq.Id, "MCQ prompt text is missing.");
+        if (string.IsNullOrWhiteSpace(mcq.Text) && string.IsNullOrWhiteSpace(mcq.ImagePath))
+            context.AddError("Lint.EmptyQuestionPrompt", mcq.Id, "MCQ prompt requires text or an image.");
         if (!string.IsNullOrWhiteSpace(mcq.ImagePath))
             await context.CheckImageAssetAsync(mcq.ImagePath, $"{mcq.Id}:prompt", ct);
         if (mcq.Options.Count < 2)

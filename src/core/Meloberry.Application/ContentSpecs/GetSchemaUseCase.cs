@@ -586,20 +586,6 @@ public sealed class GetSchemaHandler
         if (string.Equals(field.Name, "rect", StringComparison.Ordinal))
             return new JsonObject { ["$ref"] = "#/$defs/normalizedRect" };
 
-        if (string.Equals(contextName, "caseSubQuestion", StringComparison.Ordinal) &&
-            string.Equals(field.Name, "topic", StringComparison.Ordinal))
-        {
-            var nonCaseQuiz = ContentTopicCatalog.QuizTopics
-                .Where(t => !string.Equals(t, "case", StringComparison.OrdinalIgnoreCase))
-                .Select(t => (JsonNode)t)
-                .ToArray();
-            return new JsonObject
-            {
-                ["type"] = "string",
-                ["enum"] = new JsonArray(nonCaseQuiz)
-            };
-        }
-
         var rawType = (field.Type ?? "string").Trim();
         JsonObject schema;
 

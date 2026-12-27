@@ -23,7 +23,7 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Domain.ContentSpecs;
 
 /// <summary>
-/// Canonical Domain registry of all 19 content spec descriptors.
+/// Canonical Domain registry of all 18 content spec descriptors.
 /// </summary>
 public static class DomainContentSpecRegistry
 {

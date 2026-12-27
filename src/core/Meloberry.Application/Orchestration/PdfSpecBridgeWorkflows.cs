@@ -205,7 +205,7 @@ public sealed class ApplyPdfToSpecHandler(
         {
             return new Error(
                 "Pdf.InvalidTopic",
-                $"Unsupported --topic '{command.SpecTopic}'. Allowed topics: image, relabel, diagram-explore, table, text, mcq, flashcard, spot-error, numeric, case.",
+                $"Unsupported --topic '{command.SpecTopic}'. Allowed topics: image, relabel, diagram-explore, table, text, mcq, flashcard, spot-error, numeric.",
                 ErrorType.Validation);
         }
 
@@ -376,7 +376,7 @@ public sealed class ApplyPdfToSpecHandler(
             "image" or "relabel" or "question-relabel" or
             "diagram-explore" or "diagram_explore" or
             "table" or "text" or
-            "mcq" or "flashcard" or "spot-error" or "numeric" or "case";
+            "mcq" or "flashcard" or "spot-error" or "numeric";
 
     public static Result ApplyPresetDataMapping(
         string specTopic,
@@ -453,6 +453,26 @@ public sealed class ApplyPdfToSpecHandler(
                 ErrorType.Validation);
         }
 
+        if (normalizedTopic == "flashcard")
+        {
+            dataObj.Remove("imagePath");
+            if (dataObj["front"] is not JsonObject frontObj)
+            {
+                frontObj = new JsonObject();
+                dataObj["front"] = frontObj;
+            }
+            frontObj["imagePath"] = relImagePath;
+            if (frontObj["position"] is null)
+                frontObj["position"] = "belowImage";
+
+            if (dataObj["back"] is not JsonObject backObj)
+            {
+                backObj = new JsonObject { ["text"] = cleanCaption ?? cleanLabel ?? string.Empty };
+                dataObj["back"] = backObj;
+            }
+            return Result.Success();
+        }
+
         dataObj["imagePath"] = relImagePath;
 
         if (normalizedTopic == "image")
@@ -481,19 +501,10 @@ public sealed class ApplyPdfToSpecHandler(
                         ["label"] = rawLbl,
                         ["rect"] = new JsonArray(Math.Round(m.X, 4), Math.Round(m.Y, 4), Math.Round(m.Width, 4), Math.Round(m.Height, 4))
                     };
-                    if (m.Polygon is { Count: >= 3 })
-                    {
-                        var polyArr = new JsonArray();
-                        foreach (var pt in m.Polygon)
-                        {
-                            if (pt.Length >= 2)
-                                polyArr.Add(new JsonArray(Math.Round(pt[0], 4), Math.Round(pt[1], 4)));
-                        }
-                        if (polyArr.Count >= 3)
-                            boxObj["polygon"] = polyArr;
-                    }
                     boxArr.Add(boxObj);
                 }
+                dataObj.Remove("masksPath");
+                dataObj.Remove("include");
                 dataObj["boxes"] = boxArr;
             }
             if (string.IsNullOrWhiteSpace(dataObj["prompt"]?.GetValue<string>()))
@@ -522,6 +533,7 @@ public sealed class ApplyPdfToSpecHandler(
                         ["note"] = $"Explain the role of {rawLbl}."
                     });
                 }
+                dataObj.Remove("masksPath");
                 dataObj["hotspots"] = hsArr;
             }
             if (string.IsNullOrWhiteSpace(dataObj["title"]?.GetValue<string>()) &&
@@ -637,7 +649,7 @@ public sealed class BatchApplyPdfItemsHandler(
     private static readonly HashSet<string> QuizTopics = new(StringComparer.OrdinalIgnoreCase)
     {
         "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
-        "diff", "mechanism", "relabel", "question-relabel", "classify", "match", "numeric", "case"
+        "diff", "mechanism", "relabel", "question-relabel", "classify", "match", "numeric"
     };
 
     public async Task<Result<BatchApplyPdfItemsResponse>> HandleAsync(

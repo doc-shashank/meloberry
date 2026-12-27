@@ -113,6 +113,8 @@ export function parseBlockForm(t, obj, subtype = "") {
   }
 
   if (t === "diagram-explore") {
+    const masksPath = typeof obj.masksPath === "string" ? obj.masksPath : "";
+    const useMasksSidecar = Boolean(masksPath.trim());
     const hotspots = Array.isArray(obj.hotspots) && obj.hotspots.length > 0
       ? obj.hotspots.map((h) => ({
           label: typeof h?.label === "string" ? h.label : "",
@@ -127,7 +129,8 @@ export function parseBlockForm(t, obj, subtype = "") {
         imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
         caption: typeof obj.caption === "string" ? obj.caption : "",
         alt: typeof obj.alt === "string" ? obj.alt : "",
-        masksPath: typeof obj.masksPath === "string" ? obj.masksPath : "",
+        useMasksSidecar,
+        masksPath,
         hotspots
       }
     };
@@ -205,12 +208,14 @@ export function serializeBlockForm(t, data) {
   }
 
   if (t === "diagram-explore") {
+    const useMasks = Boolean(data.useMasksSidecar);
+    const trimmedMasks = String(data.masksPath || "").trim();
     const out = {
       imagePath: String(data.imagePath || "").trim(),
       hotspots: (data.hotspots || []).map((h) => {
         const hs = { label: String(h.label || "") };
         if (h.note?.trim()) hs.note = h.note.trim();
-        if (Array.isArray(h.rect) && h.rect.length === 4) {
+        if (!useMasks && Array.isArray(h.rect) && h.rect.length === 4) {
           hs.rect = h.rect.map((v) => Number(Number(v || 0).toFixed(4)));
         }
         return hs;
@@ -219,7 +224,7 @@ export function serializeBlockForm(t, data) {
     if (data.title?.trim()) out.title = data.title.trim();
     if (data.caption?.trim()) out.caption = data.caption.trim();
     if (data.alt?.trim()) out.alt = data.alt.trim();
-    if (data.masksPath?.trim()) out.masksPath = data.masksPath.trim();
+    if (useMasks && trimmedMasks) out.masksPath = trimmedMasks;
     return out;
   }
 
@@ -486,7 +491,7 @@ export function renderBlockForm(hostEl, t, state, emit) {
     hostEl.innerHTML = `
       <div class="form-grid">
         <label class="field">
-          <span>Reference Card ID (target for <code>[[term|id]]</code>)</span>
+          <span>Reference Card ID (target for <code>[label](mby://card/&lt;id&gt;)</code>)</span>
           <input class="input" type="text" id="sf-lnk-id" value="${esc(state.id || "")}" placeholder="e.g. frank-starling" />
         </label>
         <label class="field">
@@ -512,6 +517,7 @@ export function renderBlockForm(hostEl, t, state, emit) {
 
   if (t === "diagram-explore") {
     const paint = () => {
+      const useMasks = Boolean(state.useMasksSidecar);
       hostEl.innerHTML = `
         <div class="form-grid">
           <label class="field">
@@ -530,9 +536,22 @@ export function renderBlockForm(hostEl, t, state, emit) {
             <span>Alt Text (optional)</span>
             <input class="input" type="text" id="sf-de-alt" value="${esc(state.alt || "")}" placeholder="Accessibility description" />
           </label>
+          <label class="field">
+            <span>Hotspot Coordinates Source</span>
+            <select class="select select-h30 full-width" id="sf-de-src-mode">
+              <option value="inline" ${!useMasks ? "selected" : ""}>Inline Coordinates [x, y, w, h]</option>
+              <option value="masks" ${useMasks ? "selected" : ""}>Sidecar .meta.json (masksPath)</option>
+            </select>
+          </label>
+          ${useMasks ? `
+            <label class="field">
+              <span>Masks Sidecar Path (.meta.json)</span>
+              <input class="input" type="text" id="sf-de-masks" value="${esc(state.masksPath || "")}" placeholder="assets/diagram.meta.json" />
+            </label>
+          ` : ""}
         </div>
         <div class="row-between mt-8">
-          <span class="muted" style="font-size:12px;">Hotspots (${state.hotspots.length}) &middot; Normalized coords [x, y, w, h] in 0..1</span>
+          <span class="muted" style="font-size:12px;">Hotspots (${state.hotspots.length}) &middot; ${useMasks ? "Matched by label against masksPath sidecar" : "Normalized coords [x, y, w, h] in 0..1"}</span>
           <button type="button" class="btn btn-xs btn-ghost" id="sf-de-add">+ Add Hotspot</button>
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;">
@@ -543,14 +562,16 @@ export function renderBlockForm(hostEl, t, state, emit) {
                 ${state.hotspots.length > 1 ? `<button type="button" class="btn btn-xs btn-danger-ghost" data-de-rm="${idx}">&times;</button>` : ""}
               </div>
               <input class="input input-sm" type="text" data-de-note="${idx}" value="${esc(hs.note)}" placeholder="Popover note / explanation" />
-              <div class="row gap-6">
-                ${["x", "y", "w", "h"].map((axis, ai) => `
-                  <label class="row gap-4 muted" style="font-size:11px;flex:1;">
-                    <span>${axis}</span>
-                    <input class="input input-sm" style="width:100%;" type="number" step="0.01" min="0" max="1" data-de-rect="${idx}:${ai}" value="${hs.rect?.[ai] ?? 0}" />
-                  </label>
-                `).join("")}
-              </div>
+              ${!useMasks ? `
+                <div class="row gap-6">
+                  ${["x", "y", "w", "h"].map((axis, ai) => `
+                    <label class="row gap-4 muted" style="font-size:11px;flex:1;">
+                      <span>${axis}</span>
+                      <input class="input input-sm" style="width:100%;" type="number" step="0.01" min="0" max="1" data-de-rect="${idx}:${ai}" value="${hs.rect?.[ai] ?? 0}" />
+                    </label>
+                  `).join("")}
+                </div>
+              ` : ""}
             </div>
           `).join("")}
         </div>
@@ -559,6 +580,13 @@ export function renderBlockForm(hostEl, t, state, emit) {
       hostEl.querySelector("#sf-de-title").oninput = (e) => { state.title = e.target.value; emit(); };
       hostEl.querySelector("#sf-de-cap").oninput = (e) => { state.caption = e.target.value; emit(); };
       hostEl.querySelector("#sf-de-alt").oninput = (e) => { state.alt = e.target.value; emit(); };
+      hostEl.querySelector("#sf-de-src-mode").onchange = (e) => {
+        state.useMasksSidecar = e.target.value === "masks";
+        paint();
+        emit();
+      };
+      const masksInp = hostEl.querySelector("#sf-de-masks");
+      if (masksInp) masksInp.oninput = (e) => { state.masksPath = e.target.value; emit(); };
       hostEl.querySelector("#sf-de-add").onclick = () => {
         state.hotspots.push({ label: `Structure ${state.hotspots.length + 1}`, note: "", rect: [0.15, 0.2, 0.2, 0.12] });
         paint();

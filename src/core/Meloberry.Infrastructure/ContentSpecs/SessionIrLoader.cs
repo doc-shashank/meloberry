@@ -125,7 +125,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
         else
         {
             var questions = new List<JsonQuestionSpec>();
-            await ParseQuizSpecAsync(normTopic, data, bodyFile, baseDir, refKey, layoutOverrides, "$", "$", refKey ?? normTopic, 0, questions, issues, cancellationToken);
+            await ParseQuizSpecAsync(normTopic, data, bodyFile, baseDir, refKey, layoutOverrides, "$", "$", refKey ?? normTopic, questions, issues, cancellationToken);
             if (issues.Count > 0)
                 return BuildAggregateError(issues);
 
@@ -358,7 +358,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
                         else
                         {
                             int prevCount = questions.Count;
-                            await ParseQuizSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specOverrides, specPath, effectiveCompId, effectiveSpecId, 0, questions, issues, ct);
+                            await ParseQuizSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specOverrides, specPath, effectiveCompId, effectiveSpecId, questions, issues, ct);
                             if (stageIndex > 0)
                                 for (int qi = prevCount; qi < questions.Count; qi++) questions[qi] = questions[qi] with { StageIndex = stageIndex };
                         }
@@ -377,7 +377,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
                         else if (ContentTopicCatalog.IsQuizTopic(normTopic))
                         {
                             int prevCount = questions.Count;
-                            await ParseQuizSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specOverrides, specPath, effectiveCompId, effectiveSpecId, 0, questions, issues, ct);
+                            await ParseQuizSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specOverrides, specPath, effectiveCompId, effectiveSpecId, questions, issues, ct);
                             if (stageIndex > 0)
                                 for (int qi = prevCount; qi < questions.Count; qi++) questions[qi] = questions[qi] with { StageIndex = stageIndex };
                         }
@@ -537,7 +537,6 @@ public sealed class SessionIrLoader : ISessionIrLoader
         string specPath,
         string compId,
         string specId,
-        int caseDepth,
         List<JsonQuestionSpec> questions,
         List<SessionIrValidationIssue> issues,
         CancellationToken ct)
@@ -574,7 +573,6 @@ public sealed class SessionIrLoader : ISessionIrLoader
                 DataPath: dataPath,
                 CompId: compId,
                 SpecId: specId,
-                CaseDepth: caseDepth,
                 Questions: questions,
                 Issues: issues,
                 Registry: _registry));

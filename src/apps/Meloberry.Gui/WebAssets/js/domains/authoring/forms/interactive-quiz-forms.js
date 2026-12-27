@@ -1,21 +1,9 @@
 import { esc } from "../../../core/rpc.js";
 
 const DIFF_MODES = new Set(["fill", "spot-wrong", "rearrange"]);
+const ALIGNMENTS = new Set(["left", "center", "right"]);
 const RELABEL_MODES = new Set(["reveal", "bank", "recall"]);
 const RELABEL_STYLES = new Set(["solid", "blur", "pixelate", "whiteout"]);
-const CASE_SUB_TOPICS = [
-  ["mcq", "Multiple Choice"],
-  ["numeric", "Numeric"],
-  ["fill-blank", "Fill in the Blank"],
-  ["flashcard", "Flashcard"],
-  ["assertion-reason", "Assertion-Reason"],
-  ["spot-error", "Spot the Error"],
-  ["match", "Match Pairs"],
-  ["classify", "Classify"],
-  ["mechanism", "Mechanism Sequence"],
-  ["diff", "Differentiation Table"],
-  ["relabel", "Relabel Image"]
-];
 
 export const INTERACTIVE_QUIZ_TOPICS = new Set([
   "match",
@@ -100,6 +88,11 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
       ? obj.headers.map((h) => String(h ?? ""))
       : ["Feature", "Condition A", "Condition B"];
     const colCount = headers.length;
+    const rawAligns = Array.isArray(obj.alignments) ? obj.alignments : [];
+    const alignments = headers.map((_, i) => {
+      const a = String(rawAligns[i] || "left").toLowerCase();
+      return ALIGNMENTS.has(a) ? a : "left";
+    });
     const rawRows = Array.isArray(obj.rows) && obj.rows.length > 0
       ? obj.rows.map((r) => {
           const arr = Array.isArray(r) ? r.map((c) => String(c ?? "")) : [];
@@ -116,7 +109,9 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
         fuzzy: obj.fuzzy !== false,
         caseSensitive: Boolean(obj.caseSensitive),
         allowNoError: Boolean(obj.allowNoError),
+        placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
         headers,
+        alignments,
         rows: rawRows,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
@@ -126,6 +121,9 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
   if (t === "relabel") {
     const rawMode = String(obj.mode || "bank").toLowerCase();
     const rawStyle = String(obj.style || "solid").toLowerCase();
+    const masksPath = typeof obj.masksPath === "string" ? obj.masksPath : "";
+    const useMasksSidecar = Boolean(masksPath.trim());
+    const include = Array.isArray(obj.include) ? obj.include.map((s) => String(s ?? "")).filter(Boolean) : [];
     const boxes = Array.isArray(obj.boxes) && obj.boxes.length > 0
       ? obj.boxes.map((b) => ({
           label: typeof b?.label === "string" ? b.label : "",
@@ -143,45 +141,11 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
         style: RELABEL_STYLES.has(rawStyle) ? rawStyle : "solid",
         fuzzy: obj.fuzzy !== false,
         caseSensitive: Boolean(obj.caseSensitive),
-        masksPath: typeof obj.masksPath === "string" ? obj.masksPath : "",
+        useMasksSidecar,
+        masksPath,
+        includeText: include.join("\n"),
         boxes,
         distractorsText: distractors.join("\n"),
-        explanation: typeof obj.explanation === "string" ? obj.explanation : ""
-      }
-    };
-  }
-
-  if (t === "case") {
-    const rawSubs = Array.isArray(obj.questions) && obj.questions.length > 0
-      ? obj.questions.map((q) => ({
-          topic: String(q?.topic || "mcq").toLowerCase(),
-          data: q?.data && typeof q.data === "object" ? q.data : {}
-        }))
-      : [
-          {
-            topic: "mcq",
-            data: {
-              text: "",
-              isMultiCorrect: false,
-              options: [
-                { text: "", isCorrect: true },
-                { text: "", isCorrect: false }
-              ]
-            }
-          },
-          {
-            topic: "numeric",
-            data: { prompt: "", answer: 0, tolerance: 0, toleranceMode: "absolute" }
-          }
-        ];
-    return {
-      ok: true,
-      data: {
-        title: typeof obj.title === "string" ? obj.title : "",
-        stem: typeof obj.stem === "string" ? obj.stem : "",
-        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
-        caption: typeof obj.caption === "string" ? obj.caption : "",
-        questions: rawSubs,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
@@ -243,6 +207,10 @@ export function serializeInteractiveQuizForm(t, data) {
   if (t === "diff") {
     const headers = (data.headers || []).map((h) => String(h ?? ""));
     const colCount = Math.max(2, headers.length);
+    const alignments = headers.map((_, i) => {
+      const a = String(data.alignments?.[i] || "left").toLowerCase();
+      return ALIGNMENTS.has(a) ? a : "left";
+    });
     const rows = (data.rows || []).map((r) => {
       const arr = Array.isArray(r) ? r.map((c) => String(c ?? "")) : [];
       while (arr.length < colCount) arr.push("");
@@ -251,7 +219,7 @@ export function serializeInteractiveQuizForm(t, data) {
     const out = {
       mode: DIFF_MODES.has(data.mode) ? data.mode : "fill",
       headers,
-      alignments: headers.map(() => "left"),
+      alignments,
       rows
     };
     if (data.title?.trim()) out.title = data.title.trim();
@@ -259,6 +227,7 @@ export function serializeInteractiveQuizForm(t, data) {
     if (data.fuzzy === false) out.fuzzy = false;
     if (data.caseSensitive) out.caseSensitive = true;
     if (data.allowNoError) out.allowNoError = true;
+    if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
   }
@@ -270,8 +239,14 @@ export function serializeInteractiveQuizForm(t, data) {
       style: RELABEL_STYLES.has(data.style) ? data.style : "solid"
     };
     if (data.prompt?.trim()) out.prompt = data.prompt.trim();
-    if (data.masksPath?.trim()) {
-      out.masksPath = data.masksPath.trim();
+    const useMasks = Boolean(data.useMasksSidecar);
+    if (useMasks) {
+      if (data.masksPath?.trim()) out.masksPath = data.masksPath.trim();
+      const include = String(data.includeText || "")
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (include.length > 0) out.include = include;
     } else {
       out.boxes = (data.boxes || []).map((b) => {
         const box = {
@@ -297,25 +272,10 @@ export function serializeInteractiveQuizForm(t, data) {
     return out;
   }
 
-  if (t === "case") {
-    const out = {
-      stem: String(data.stem || ""),
-      questions: (data.questions || []).map((q) => ({
-        topic: String(q.topic || "mcq").toLowerCase(),
-        data: q.data && typeof q.data === "object" ? q.data : {}
-      }))
-    };
-    if (data.title?.trim()) out.title = data.title.trim();
-    if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
-    if (data.caption?.trim()) out.caption = data.caption.trim();
-    if (data.explanation?.trim()) out.explanation = data.explanation.trim();
-    return out;
-  }
-
   return {};
 }
 
-export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm, renderSubForm } = {}) {
+export function renderInteractiveQuizForm(hostEl, t, state, emit) {
   if (t === "match") {
     const paint = () => {
       hostEl.innerHTML = `
@@ -548,11 +508,16 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
             <thead>
               <tr>
                 ${state.headers.map((h, ci) => `
-                  <th style="padding:4px;border:1px solid var(--border);">
+                  <th style="padding:4px;border:1px solid var(--border);vertical-align:top;">
                     <div class="row gap-4">
                       <input class="input input-sm" style="flex:1 1 80px;" type="text" data-dif-h="${ci}" value="${esc(h)}" />
                       ${cols > 2 ? `<button type="button" class="btn btn-xs btn-ghost" data-dif-rm-col="${ci}">&times;</button>` : ""}
                     </div>
+                    <select class="select select-h30 full-width mt-4" style="height:24px;font-size:11px;" data-dif-align="${ci}">
+                      <option value="left" ${(state.alignments?.[ci] || "left") === "left" ? "selected" : ""}>Left</option>
+                      <option value="center" ${state.alignments?.[ci] === "center" ? "selected" : ""}>Center</option>
+                      <option value="right" ${state.alignments?.[ci] === "right" ? "selected" : ""}>Right</option>
+                    </select>
                   </th>
                 `).join("")}
                 <th style="width:28px;"></th>
@@ -575,6 +540,10 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
           </table>
         </div>
         <label class="field mt-8">
+          <span>Blank Input Placeholder (optional)</span>
+          <input class="input input-sm" type="text" id="sf-dif-placeholder" value="${esc(state.placeholder || "")}" placeholder="e.g. Type value..." />
+        </label>
+        <label class="field mt-8">
           <span>Explanation (optional)</span>
           <textarea class="textarea" id="sf-dif-exp" rows="2">${esc(state.explanation || "")}</textarea>
         </label>
@@ -585,9 +554,12 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
       hostEl.querySelector("#sf-dif-fuzzy").onchange = (e) => { state.fuzzy = e.target.checked; emit(); };
       hostEl.querySelector("#sf-dif-cs").onchange = (e) => { state.caseSensitive = e.target.checked; emit(); };
       hostEl.querySelector("#sf-dif-noerr").onchange = (e) => { state.allowNoError = e.target.checked; emit(); };
+      hostEl.querySelector("#sf-dif-placeholder").oninput = (e) => { state.placeholder = e.target.value; emit(); };
       hostEl.querySelector("#sf-dif-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
       hostEl.querySelector("#sf-dif-add-col").onclick = () => {
         state.headers.push(`Entity ${state.headers.length}`);
+        if (!Array.isArray(state.alignments)) state.alignments = state.headers.map(() => "left");
+        else state.alignments.push("left");
         for (const r of state.rows) r.push("");
         paint();
         emit();
@@ -600,6 +572,13 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
       for (const inp of hostEl.querySelectorAll("[data-dif-h]")) {
         inp.oninput = () => { state.headers[Number(inp.dataset.difH)] = inp.value; emit(); };
       }
+      for (const sel of hostEl.querySelectorAll("[data-dif-align]")) {
+        sel.onchange = () => {
+          if (!Array.isArray(state.alignments)) state.alignments = state.headers.map(() => "left");
+          state.alignments[Number(sel.dataset.difAlign)] = sel.value;
+          emit();
+        };
+      }
       for (const inp of hostEl.querySelectorAll("[data-dif-cell]")) {
         inp.oninput = () => {
           const [ri, ci] = inp.dataset.difCell.split(":").map(Number);
@@ -611,6 +590,7 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
         btn.onclick = () => {
           const ci = Number(btn.dataset.difRmCol);
           state.headers.splice(ci, 1);
+          if (Array.isArray(state.alignments)) state.alignments.splice(ci, 1);
           for (const r of state.rows) r.splice(ci, 1);
           paint();
           emit();
@@ -626,11 +606,12 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
 
   if (t === "relabel") {
     const paint = () => {
+      const useMasks = Boolean(state.useMasksSidecar);
       hostEl.innerHTML = `
         <div class="form-grid">
           <label class="field">
             <span>Image Path</span>
-            <input class="input" type="text" id="sf-rel-img" value="${esc(state.imagePath || "")}" placeholder="assets/masked_diagram.png" />
+            <input class="input" type="text" id="sf-rel-img" value="${esc(state.imagePath || "")}" placeholder="assets/diagram.png" />
           </label>
           <label class="field">
             <span>Prompt (optional)</span>
@@ -653,34 +634,54 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
               <option value="whiteout" ${state.style === "whiteout" ? "selected" : ""}>Whiteout</option>
             </select>
           </label>
+          <label class="field">
+            <span>Label Boxes Source</span>
+            <select class="select select-h30 full-width" id="sf-rel-src-mode">
+              <option value="inline" ${!useMasks ? "selected" : ""}>Inline Label Boxes</option>
+              <option value="masks" ${useMasks ? "selected" : ""}>Sidecar .meta.json (masksPath)</option>
+            </select>
+          </label>
+          ${useMasks ? `
+            <label class="field">
+              <span>Masks Sidecar Path (.meta.json)</span>
+              <input class="input" type="text" id="sf-rel-masks" value="${esc(state.masksPath || "")}" placeholder="assets/diagram.meta.json" />
+            </label>
+          ` : ""}
         </div>
         <div class="row gap-12 wrap mt-6" style="font-size:12px;">
           <label class="check-label"><input type="checkbox" id="sf-rel-fuzzy" ${state.fuzzy !== false ? "checked" : ""} /> Fuzzy matching</label>
           <label class="check-label"><input type="checkbox" id="sf-rel-cs" ${state.caseSensitive ? "checked" : ""} /> Case-sensitive</label>
         </div>
-        <div class="row-between mt-8">
-          <span class="muted" style="font-size:12px;">Label Boxes (${state.boxes.length}) &middot; Tip: use "Extract from PDF" above for visual mask drawing</span>
-          <button type="button" class="btn btn-xs btn-ghost" id="sf-rel-add">+ Add Box</button>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
-          ${state.boxes.map((b, idx) => `
-            <div class="card" style="padding:8px 10px;display:flex;flex-direction:column;gap:5px;">
-              <div class="row gap-6">
-                <input class="input input-sm" style="flex:1;" type="text" data-rel-lbl="${idx}" value="${esc(b.label)}" placeholder="Correct label" />
-                <input class="input input-sm" style="flex:1;" type="text" data-rel-ali="${idx}" value="${esc(b.aliasesText)}" placeholder="Aliases (comma-separated)" />
-                ${state.boxes.length > 1 ? `<button type="button" class="btn btn-xs btn-danger-ghost" data-rel-rm="${idx}">&times;</button>` : ""}
+        ${useMasks ? `
+          <label class="field mt-8">
+            <span>Include Filter Labels (optional, one per line; blank = all sidecar masks)</span>
+            <textarea class="textarea" id="sf-rel-include" rows="3" placeholder="Glomerulus&#10;Proximal tubule">${esc(state.includeText || "")}</textarea>
+          </label>
+        ` : `
+          <div class="row-between mt-8">
+            <span class="muted" style="font-size:12px;">Label Boxes (${state.boxes.length}) &middot; Tip: use "Extract from PDF" above for visual mask drawing</span>
+            <button type="button" class="btn btn-xs btn-ghost" id="sf-rel-add">+ Add Box</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+            ${state.boxes.map((b, idx) => `
+              <div class="card" style="padding:8px 10px;display:flex;flex-direction:column;gap:5px;">
+                <div class="row gap-6">
+                  <input class="input input-sm" style="flex:1;" type="text" data-rel-lbl="${idx}" value="${esc(b.label)}" placeholder="Correct label" />
+                  <input class="input input-sm" style="flex:1;" type="text" data-rel-ali="${idx}" value="${esc(b.aliasesText)}" placeholder="Aliases (comma-separated)" />
+                  ${state.boxes.length > 1 ? `<button type="button" class="btn btn-xs btn-danger-ghost" data-rel-rm="${idx}">&times;</button>` : ""}
+                </div>
+                <div class="row gap-6">
+                  ${["x", "y", "w", "h"].map((axis, ai) => `
+                    <label class="row gap-4 muted" style="font-size:11px;flex:1;">
+                      <span>${axis}</span>
+                      <input class="input input-sm" style="width:100%;" type="number" step="0.01" min="0" max="1" data-rel-rect="${idx}:${ai}" value="${b.rect?.[ai] ?? 0}" />
+                    </label>
+                  `).join("")}
+                </div>
               </div>
-              <div class="row gap-6">
-                ${["x", "y", "w", "h"].map((axis, ai) => `
-                  <label class="row gap-4 muted" style="font-size:11px;flex:1;">
-                    <span>${axis}</span>
-                    <input class="input input-sm" style="width:100%;" type="number" step="0.01" min="0" max="1" data-rel-rect="${idx}:${ai}" value="${b.rect?.[ai] ?? 0}" />
-                  </label>
-                `).join("")}
-              </div>
-            </div>
-          `).join("")}
-        </div>
+            `).join("")}
+          </div>
+        `}
         <label class="field mt-8">
           <span>Distractor Labels (optional, one per line)</span>
           <textarea class="textarea" id="sf-rel-dist" rows="2">${esc(state.distractorsText || "")}</textarea>
@@ -694,15 +695,27 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
       hostEl.querySelector("#sf-rel-prompt").oninput = (e) => { state.prompt = e.target.value; emit(); };
       hostEl.querySelector("#sf-rel-mode").onchange = (e) => { state.mode = e.target.value; emit(); };
       hostEl.querySelector("#sf-rel-style").onchange = (e) => { state.style = e.target.value; emit(); };
+      hostEl.querySelector("#sf-rel-src-mode").onchange = (e) => {
+        state.useMasksSidecar = e.target.value === "masks";
+        paint();
+        emit();
+      };
+      const masksInp = hostEl.querySelector("#sf-rel-masks");
+      if (masksInp) masksInp.oninput = (e) => { state.masksPath = e.target.value; emit(); };
+      const incTa = hostEl.querySelector("#sf-rel-include");
+      if (incTa) incTa.oninput = (e) => { state.includeText = e.target.value; emit(); };
       hostEl.querySelector("#sf-rel-fuzzy").onchange = (e) => { state.fuzzy = e.target.checked; emit(); };
       hostEl.querySelector("#sf-rel-cs").onchange = (e) => { state.caseSensitive = e.target.checked; emit(); };
       hostEl.querySelector("#sf-rel-dist").oninput = (e) => { state.distractorsText = e.target.value; emit(); };
       hostEl.querySelector("#sf-rel-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
-      hostEl.querySelector("#sf-rel-add").onclick = () => {
-        state.boxes.push({ label: `Label ${state.boxes.length + 1}`, aliasesText: "", rect: [0.15, 0.2, 0.22, 0.12] });
-        paint();
-        emit();
-      };
+      const addBtn = hostEl.querySelector("#sf-rel-add");
+      if (addBtn) {
+        addBtn.onclick = () => {
+          state.boxes.push({ label: `Label ${state.boxes.length + 1}`, aliasesText: "", rect: [0.15, 0.2, 0.22, 0.12] });
+          paint();
+          emit();
+        };
+      }
       for (const inp of hostEl.querySelectorAll("[data-rel-lbl]")) {
         inp.oninput = () => { state.boxes[Number(inp.dataset.relLbl)].label = inp.value; emit(); };
       }
@@ -722,104 +735,5 @@ export function renderInteractiveQuizForm(hostEl, t, state, emit, { parseSubForm
     };
     paint();
     return;
-  }
-
-  if (t === "case") {
-    const paint = () => {
-      hostEl.innerHTML = `
-        <div class="form-grid">
-          <label class="field">
-            <span>Case Title (optional)</span>
-            <input class="input" type="text" id="sf-cas-title" value="${esc(state.title || "")}" placeholder="e.g. Acute Chest Pain Vignette" />
-          </label>
-          <label class="field">
-            <span>Vignette Image Path (optional)</span>
-            <input class="input" type="text" id="sf-cas-img" value="${esc(state.imagePath || "")}" placeholder="assets/cxr.png" />
-          </label>
-        </div>
-        <label class="field mt-6">
-          <span>Shared Clinical Stem</span>
-          <textarea class="textarea" id="sf-cas-stem" rows="3" placeholder="A 62-year-old patient presents with...">${esc(state.stem || "")}</textarea>
-        </label>
-        <label class="field mt-6">
-          <span>Image Caption (optional)</span>
-          <input class="input input-sm" type="text" id="sf-cas-cap" value="${esc(state.caption || "")}" placeholder="Optional caption" />
-        </label>
-        <div class="row-between mt-10">
-          <strong style="font-size:12.5px;">Sub-Questions (${state.questions.length} &middot; minimum 2)</strong>
-          <button type="button" class="btn btn-xs btn-primary" id="sf-cas-add">+ Add Sub-Question</button>
-        </div>
-        <div id="sf-cas-subs" style="display:flex;flex-direction:column;gap:10px;margin-top:8px;">
-          ${state.questions.map((sub, idx) => `
-            <div class="card" style="padding:10px 12px;border-left:3px solid var(--accent);">
-              <div class="row-between gap-6 mb-6">
-                <div class="row gap-6">
-                  <span class="pill pill-accent">Q${idx + 1}</span>
-                  <select class="select select-h30" data-cas-topic="${idx}">
-                    ${CASE_SUB_TOPICS.map(([val, lbl]) => `<option value="${val}" ${sub.topic === val ? "selected" : ""}>${lbl}</option>`).join("")}
-                  </select>
-                </div>
-                ${state.questions.length > 2 ? `<button type="button" class="btn btn-xs btn-danger-ghost" data-cas-rm="${idx}">Remove</button>` : ""}
-              </div>
-              <div data-cas-sub-host="${idx}"></div>
-            </div>
-          `).join("")}
-        </div>
-        <label class="field mt-8">
-          <span>Case-Level Explanation (optional)</span>
-          <textarea class="textarea" id="sf-cas-exp" rows="2">${esc(state.explanation || "")}</textarea>
-        </label>
-      `;
-
-      hostEl.querySelector("#sf-cas-title").oninput = (e) => { state.title = e.target.value; emit(); };
-      hostEl.querySelector("#sf-cas-img").oninput = (e) => { state.imagePath = e.target.value; emit(); };
-      hostEl.querySelector("#sf-cas-stem").oninput = (e) => { state.stem = e.target.value; emit(); };
-      hostEl.querySelector("#sf-cas-cap").oninput = (e) => { state.caption = e.target.value; emit(); };
-      hostEl.querySelector("#sf-cas-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
-
-      hostEl.querySelector("#sf-cas-add").onclick = () => {
-        state.questions.push({
-          topic: "mcq",
-          data: { text: "", isMultiCorrect: false, options: [{ text: "", isCorrect: true }, { text: "", isCorrect: false }] }
-        });
-        paint();
-        emit();
-      };
-
-      for (const sel of hostEl.querySelectorAll("[data-cas-topic]")) {
-        sel.onchange = () => {
-          const idx = Number(sel.dataset.casTopic);
-          const nextTopic = sel.value;
-          const parsed = parseSubForm ? parseSubForm(nextTopic, {}) : { ok: false };
-          state.questions[idx] = { topic: nextTopic, data: parsed.ok ? {} : {} };
-          paint();
-          emit();
-        };
-      }
-      for (const btn of hostEl.querySelectorAll("[data-cas-rm]")) {
-        btn.onclick = () => {
-          state.questions.splice(Number(btn.dataset.casRm), 1);
-          paint();
-          emit();
-        };
-      }
-
-      // Recursively mount each sub-question's guided form!
-      if (parseSubForm && renderSubForm) {
-        for (let idx = 0; idx < state.questions.length; idx++) {
-          const sub = state.questions[idx];
-          const subHost = hostEl.querySelector(`[data-cas-sub-host="${idx}"]`);
-          if (!subHost) continue;
-          const parsed = parseSubForm(sub.topic, sub.data);
-          if (parsed.ok) {
-            renderSubForm(subHost, sub.topic, parsed.data, (serializedSub) => {
-              state.questions[idx].data = serializedSub;
-              emit();
-            });
-          }
-        }
-      }
-    };
-    paint();
   }
 }

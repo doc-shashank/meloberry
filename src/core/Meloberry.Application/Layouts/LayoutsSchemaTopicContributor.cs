@@ -20,7 +20,7 @@ public sealed class LayoutsSchemaTopicContributor : ISchemaTopicContributor
                 // mby layout reset <targetType> [property...] [--json]
                 """,
             Command: "mby layout <get|set|reset|edit> ...",
-            Summary: "Layout bounds and target property profiles (global, article, quiz, and 19 content specs).",
+            Summary: "Layout bounds and target property profiles (global, article, quiz, case-study, and 18 content specs).",
             DisallowUnmappedProperties: false,
             Fields:
             [

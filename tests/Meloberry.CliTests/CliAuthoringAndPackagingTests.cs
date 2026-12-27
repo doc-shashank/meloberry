@@ -138,7 +138,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         var contentDir = Path.Combine(ws, "content");
         Directory.CreateDirectory(contentDir);
         Directory.CreateDirectory(Path.Combine(ws, "assets"));
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "intro.md"), "## Overview\n\nAll 19 specs smoke test.");
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "intro.md"), "## Overview\n\nAll 18 specs + caseStudy smoke test.");
         await File.WriteAllTextAsync(Path.Combine(contentDir, "file_table.md"), "| Col1 | Col2 |\n| --- | --- |\n| X | Y |");
         await File.WriteAllTextAsync(Path.Combine(contentDir, "file_callout.md"), "Callout loaded from file.");
         await File.WriteAllTextAsync(Path.Combine(contentDir, "file_link.md"), "Hover definition loaded from file.");
@@ -147,16 +147,18 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         await File.WriteAllTextAsync(scriptPath, """
             from mby_builder import Session, blank, error
 
-            # Verify client-side validation catches missing assets, box note, pixel coords, 1-sub case, and conflicts
+            # Verify client-side validation catches missing assets, box note, pixel coords, empty case_study, and conflicts
             bad = Session("Bad Validation Check")
             with bad.article("Bad Art", id="Bad Comp!") as ba:
                 ba.diagram_explore("assets/missing.png", boxes=[{"label": "A", "rect": [120, 40, 80, 30]}])
             with bad.quiz("Bad Quiz", id="q_bad") as bq:
+                assert not hasattr(bq, "case"), "Legacy Quiz.case() must be removed in favor of Session.case_study()"
                 bq.mcq("Prompt", [("A", True), ("B", False)], image="assets/no_such_img.png")
                 bq.relabel("assets/fig1.png", boxes=[{"label": "P", "rect": [0.1, 0.1, 0.2, 0.2]}], include=["P"])
-                bq.case("Single sub-q case").add_mcq("Q?", [("A", True), ("B", False)])
                 fb_auto = bq.fill_blank(f"Auto ID uses component prefix: {blank('ok')}.")
                 assert fb_auto == "q_bad_fill_blank_1", fb_auto
+            with bad.case_study("Incomplete Case", id="cs_bad") as bcs:
+                bcs.text("Only vignette text without any questions.")
             bad_errs = bad.validate()
             assert any("Component 'Bad Art': id" in e for e in bad_errs), bad_errs
             assert any("requires a non-empty 'note'" in e for e in bad_errs), bad_errs
@@ -164,9 +166,9 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
             assert any("assets/missing.png" in e for e in bad_errs), bad_errs
             assert any("assets/no_such_img.png" in e for e in bad_errs), bad_errs
             assert any("'include' can only be used with 'masks'" in e for e in bad_errs), bad_errs
-            assert any("at least 2 sub-questions" in e for e in bad_errs), bad_errs
+            assert any("at least 1 quiz question" in e for e in bad_errs), bad_errs
 
-            s = Session("All 19 Specs Smoke", description="End-to-end Python SDK verification")
+            s = Session("All 18 Specs + CaseStudy Smoke", description="End-to-end Python SDK verification")
 
             with s.article("All 7 Article Blocks", id="art_all") as a:
                 a.text(file="content/intro.md", id="blk_text")
@@ -180,7 +182,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
                 a.link("card_a", "Definition for card A.", title="Card A", id="blk_link")
                 a.link("card_file", file="content/file_link.md", title="Card File", id="blk_link_file")
 
-            with s.quiz("All 12 Quiz Questions", id="quiz_all") as q:
+            with s.quiz("All 11 Quiz Questions", id="quiz_all") as q:
                 q.mcq("Pick correct:", [("Right", True), ("Wrong", False)], explanation="Because.", id="q_mcq")
                 q.flashcard("Front term", "Back definition", id="q_fc")
                 q.fill_blank(f"Answer is {blank('sodium', aliases=['Na+'])}.", id="q_fb")
@@ -192,6 +194,12 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
                 q.classify({"Group A": ["Item 1"], "Group B": ["Item 2"]}, id="q_cls")
                 q.match([("Term 1", "Def 1"), ("Term 2", "Def 2")], distractors=["Extra"], id="q_match")
                 q.numeric("Compute 2+2:", answer=4, tolerance=0, tolerance_mode="absolute", unit="units", id="q_num")
+
+            with s.case_study("Clinical Vignette", id="cs_all") as cs:
+                cs.text("A 58-year-old presents with substernal chest pain.", id="cs_vig")
+                cs.image("assets/fig1.png", caption="ECG", alt="ECG", id="cs_ecg")
+                cs.mcq("Most likely artery?", [("LAD", True), ("RCA", False)], id="cs_mcq")
+                cs.numeric("Normal heart rate lower bound?", answer=60, tolerance=5, tolerance_mode="absolute", unit="bpm", id="cs_num")
 
             assert s.validate() == []
             s.write("session.json")

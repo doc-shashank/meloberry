@@ -1,4 +1,5 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
+import { disallowsBakedObfuscation } from "./spec-presets.js";
 
 export function renderMaskStageHtml({
   figureDetail,
@@ -105,8 +106,9 @@ export function renderMaskStageHtml({
   `;
 }
 
-export function renderMaskInspectorHtml({ figureDetail, extractOpts, activeMaskIndex, labelOverrides }) {
+export function renderMaskInspectorHtml({ figureDetail, context, extractOpts, activeMaskIndex, labelOverrides }) {
   const masks = figureDetail?.labelMasks || [];
+  const lockUnmasked = disallowsBakedObfuscation(context?.specTopic);
   return `
     <div style="display:flex;flex-direction:column;gap:8px;">
       <div class="row-between">
@@ -125,7 +127,7 @@ export function renderMaskInspectorHtml({ figureDetail, extractOpts, activeMaskI
           <input id="wbMaskColor" type="color" class="input input-sm" style="padding:2px;height:30px;" value="${esc(extractOpts.maskColorHex || "#18181b")}" />
         </label>
       </div>
-      <label class="check-label"><input type="checkbox" id="wbOptMask" ${extractOpts.obfuscateLabels ? "checked" : ""} /> Apply masks to exported image</label>
+      <label class="check-label" ${lockUnmasked ? 'title="Interactive relabel and diagram-explore specs require an unmasked image with client-side overlays."' : ""}><input type="checkbox" id="wbOptMask" ${!lockUnmasked && extractOpts.obfuscateLabels ? "checked" : ""} ${lockUnmasked ? "disabled" : ""} /> Apply masks to exported image${lockUnmasked ? ' <span class="muted">(unmasked for interactive overlay)</span>' : ""}</label>
       <label class="check-label"><input type="checkbox" id="wbOptTightMasks" ${extractOpts.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
     </div>
 

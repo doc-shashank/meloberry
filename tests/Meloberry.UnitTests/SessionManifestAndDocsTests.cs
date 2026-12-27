@@ -45,6 +45,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
 
         var sdk = files["mby_builder.py"];
         var indexDoc = files["docs/INDEX.md"];
+        var pythonDoc = files["docs/python-sdk.md"];
         var blocksDoc = files["docs/article-blocks.md"];
         var questionsDoc = files["docs/quiz-questions.md"];
         var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.4.0", ".", CliCommandCount: 12), registry);
@@ -52,7 +53,11 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         Assert.Contains("class Session:", sdk);
         Assert.Contains("class Article(_ComponentBase):", sdk);
         Assert.Contains("class Quiz(_ComponentBase):", sdk);
-        Assert.Contains("class CaseBuilder:", sdk);
+        Assert.Contains("class CaseStudy(_ComponentBase):", sdk);
+        Assert.DoesNotContain("class CaseBuilder:", sdk);
+        Assert.DoesNotContain("def case(", sdk);
+        Assert.Contains("case_study(", pythonDoc);
+        Assert.DoesNotContain("q.case(", pythonDoc);
 
         foreach (var module in registry.All)
         {
@@ -69,10 +74,6 @@ public sealed class SessionManifestAndDocsTests : IDisposable
             else if (string.Equals(module.Category, "question", StringComparison.OrdinalIgnoreCase))
             {
                 Assert.Contains(topicToken, questionsDoc);
-                if (!string.Equals(module.Topic, "case", StringComparison.OrdinalIgnoreCase))
-                {
-                    Assert.Contains($"def add_{pyMethod}(", sdk);
-                }
             }
         }
     }
