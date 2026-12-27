@@ -10,7 +10,6 @@ public static class RpcJson
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 }
@@ -18,15 +17,15 @@ public static class RpcJson
 public sealed record RpcRequestEnvelope(
     string? Id,
     string? Method,
-    JsonElement? Params = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Params = null);
 
 public sealed record RpcErrorPayload(
     string Code,
     string Message,
     string Type,
-    string? Path = null,
-    string? Hint = null,
-    object? Data = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Path = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hint = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Data = null)
 {
     public static RpcErrorPayload FromDomainError(Error error) =>
         new(error.Code, error.Description, error.Type.ToString().ToLowerInvariant(), error.Path, error.Hint, error.Data);
@@ -35,8 +34,8 @@ public sealed record RpcErrorPayload(
 public sealed record RpcResponseEnvelope(
     string? Id,
     bool Ok,
-    object? Data = null,
-    RpcErrorPayload? Error = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Data = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RpcErrorPayload? Error = null)
 {
     public static RpcResponseEnvelope Success(string? id, object? data) => new(id, true, data, null);
     public static RpcResponseEnvelope Failure(string? id, RpcErrorPayload error) => new(id, false, null, error);

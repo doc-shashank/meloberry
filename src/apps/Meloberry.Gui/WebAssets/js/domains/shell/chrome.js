@@ -149,7 +149,9 @@ export function updateTitlebarCenter(stepperCfg, controllers) {
   }
 }
 
-export function updateChrome() {
+export function updateChrome(_state = appState, reason = "init") {
+  if (reason === "pdf-progress") return;
+
   const wsDir = appState.activeWorkspaceDir || "";
   const activeSession = appState.activeSession || null;
   const sessionTitle = activeSession?.title || appState.draft?.title || "";
@@ -218,7 +220,9 @@ export function updateChrome() {
     analyticsBadge.classList.toggle("hidden", due <= 0);
   }
 
-  renderNotifications();
+  if (!reason || reason === "init" || reason === "notifications") {
+    renderNotifications();
+  }
 }
 
 export function bindTitlebarDragAndMaximize() {

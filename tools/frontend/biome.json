@@ -99,6 +99,7 @@
       "createZoomableImageNode",
       "renderMcqFeedback",
       "attachFlashcardFlip",
+      "appendCitationBadge",
       "INITIAL_COMPONENT",
       "EDITOR_CSRF_TOKEN",
       "TRANSPORT_MODE",

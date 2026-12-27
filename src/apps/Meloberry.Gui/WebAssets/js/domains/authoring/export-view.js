@@ -1,16 +1,19 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { appState, addNotification, getEffectiveExportDirectory } from "../../core/state.js";
 import { mountCustomSelect } from "../../core/dropdown.js";
+import { closeDynamicOverlayById } from "../../core/modal.js";
 
 function openReadinessBlockingModal(issues, { onJumpToSpec, onForceExport } = {}) {
-  const existing = document.getElementById("finReadinessModalOverlay");
-  if (existing) existing.remove();
+  closeDynamicOverlayById("finReadinessModalOverlay");
 
   const overlay = document.createElement("div");
   overlay.id = "finReadinessModalOverlay";
   overlay.className = "modal-backdrop";
 
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     window.removeEventListener("keydown", onKey, true);
     overlay.remove();
   };
@@ -21,6 +24,7 @@ function openReadinessBlockingModal(issues, { onJumpToSpec, onForceExport } = {}
       close();
     }
   };
+  overlay._closeModal = close;
   window.addEventListener("keydown", onKey, true);
 
   overlay.innerHTML = `
@@ -320,6 +324,7 @@ export function renderExportView(hostEl, options = {}) {
   paint();
   const cleanup = () => {
     disposed = true;
+    closeDynamicOverlayById("finReadinessModalOverlay");
     destroyControls();
   };
   return cleanup;

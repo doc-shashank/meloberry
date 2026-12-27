@@ -17,6 +17,8 @@ internal static unsafe partial class NativeMethods
     internal const uint WM_DPICHANGED = 0x02E0;
     internal const uint WM_APP_INVOKE = 0x8001;
 
+    internal const nuint SIZE_MINIMIZED = 1;
+
     internal const int HTCAPTION = 2;
     internal const int HTLEFT = 10;
     internal const int HTRIGHT = 11;
@@ -377,13 +379,15 @@ internal static unsafe partial class NativeMethods
         _ = SetProcessDpiAwarenessContext(new nint(-4));
     }
 
-    internal static void TryApplyDarkMicaChrome(nint hwnd)
+    internal static void TryApplyMicaChrome(nint hwnd, bool dark)
     {
-        TrySetDarkMode(hwnd, dark: true);
+        TrySetDarkMode(hwnd, dark);
 
         int backdrop = DWMSBT_MAINWINDOW;
         _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(int));
     }
+
+    internal static void TryApplyDarkMicaChrome(nint hwnd) => TryApplyMicaChrome(hwnd, dark: true);
 
     internal static void TrySetDarkMode(nint hwnd, bool dark)
     {

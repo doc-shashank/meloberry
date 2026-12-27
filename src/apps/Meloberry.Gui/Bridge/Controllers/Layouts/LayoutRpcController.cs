@@ -34,13 +34,16 @@ public sealed class LayoutRpcController(
             {
                 var targetType = RpcParams.GetString(parameters, "targetType");
                 var property = RpcParams.GetString(parameters, "property");
-                var value = RpcParams.GetString(parameters, "value");
                 if (string.IsNullOrWhiteSpace(targetType)) return RpcParams.MissingParam("targetType");
                 if (string.IsNullOrWhiteSpace(property)) return RpcParams.MissingParam("property");
-                if (value is null) return RpcParams.MissingParam("value");
+                if (!RpcParams.TryGetProperty(parameters, "value", out var valueEl) || valueEl.ValueKind == JsonValueKind.Null)
+                    return RpcParams.MissingParam("value");
+
+                var parsedRes = TryParseLayoutPropertyValue(targetType, property, valueEl);
+                if (!parsedRes.IsSuccess) return parsedRes.Error!;
 
                 return RpcParams.Box(await setLayoutPropertyHandler.HandleAsync(
-                    new SetLayoutPropertyCommand(targetType, property, value),
+                    new SetLayoutPropertyCommand(targetType, property, parsedRes.Value),
                     cancellationToken));
             }
 
@@ -61,15 +64,9 @@ public sealed class LayoutRpcController(
                     var propMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var kv in targetProp.Value.EnumerateObject())
                     {
-                        var spec = LayoutBoundsCatalog.FindSpec(targetProp.Name, kv.Name);
-                        if (kv.Value.ValueKind == JsonValueKind.String)
-                            propMap[kv.Name] = kv.Value.GetString() ?? string.Empty;
-                        else if (spec?.ValueType == LayoutPropertyType.Integer && kv.Value.ValueKind == JsonValueKind.Number)
-                            propMap[kv.Name] = kv.Value.GetRawText();
-                        else if (spec?.ValueType == LayoutPropertyType.Boolean && kv.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                            propMap[kv.Name] = kv.Value.ValueKind == JsonValueKind.True ? "true" : "false";
-                        else
-                            return new Error("Rpc.InvalidParams", $"{targetProp.Name}.{kv.Name}: Value has incompatible JSON type '{kv.Value.ValueKind}'.", ErrorType.Validation);
+                        var parsedRes = TryParseLayoutPropertyValue(targetProp.Name, kv.Name, kv.Value);
+                        if (!parsedRes.IsSuccess) return parsedRes.Error!;
+                        propMap[kv.Name] = parsedRes.Value;
                     }
                     profiles[targetProp.Name] = propMap;
                 }
@@ -101,5 +98,21 @@ public sealed class LayoutRpcController(
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported layout method '{method}'.", ErrorType.NotFound);
         }
+    }
+
+    private static Result<string> TryParseLayoutPropertyValue(string targetType, string property, JsonElement valueEl)
+    {
+        var spec = LayoutBoundsCatalog.FindSpec(targetType, property);
+        if (valueEl.ValueKind == JsonValueKind.String)
+            return Result<string>.Success(valueEl.GetString() ?? string.Empty);
+        if (spec?.ValueType == LayoutPropertyType.Integer && valueEl.ValueKind == JsonValueKind.Number)
+            return Result<string>.Success(valueEl.GetRawText());
+        if (spec?.ValueType == LayoutPropertyType.Boolean && valueEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            return Result<string>.Success(valueEl.ValueKind == JsonValueKind.True ? "true" : "false");
+
+        return new Error(
+            "Rpc.InvalidParams",
+            $"{targetType}.{property}: Value has incompatible JSON type '{valueEl.ValueKind}'.",
+            ErrorType.Validation);
     }
 }

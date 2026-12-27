@@ -8,14 +8,22 @@ export function bindLiveEvents({ controllers, notifyWorkspaceSwitched, openPdfWo
     const nextDir = payload?.workspacePath;
     if (!nextDir) return;
     let nextDraft = null;
+    let nextSessionId = "";
     try {
       const editorRes = await rpc.call("session.editor.get", { workspacePath: nextDir });
       nextDraft = editorRes?.session || null;
+      nextSessionId = editorRes?.sessionId || nextDraft?.sessionId || "";
     } catch {
       nextDraft = null;
+      nextSessionId = "";
     }
+    const matchedSession = nextSessionId
+      ? (appState.sessionsCatalog || []).find((s) => s.id === nextSessionId) || null
+      : null;
     recordRecentWorkspace(nextDir);
     setState({
+      activeSessionId: nextSessionId,
+      activeSession: matchedSession,
       activeWorkspaceDir: nextDir,
       agentsContract: { exists: false, path: "" },
       draft: nextDraft,
@@ -31,7 +39,6 @@ export function bindLiveEvents({ controllers, notifyWorkspaceSwitched, openPdfWo
 
   rpc.on("pdf.progress", (payload) => {
     setState({ pdfProgress: payload || null }, "pdf-progress");
-    controllers["pdf-workbench"]?.setProgress?.(payload);
   });
 
   rpc.on("shell.window.stateChanged", (payload) => {
@@ -43,6 +50,17 @@ export function bindLiveEvents({ controllers, notifyWorkspaceSwitched, openPdfWo
   window.addEventListener("message", async (ev) => {
     const msg = ev?.data;
     if (!msg || typeof msg !== "object" || msg.type !== "meloberry.openCitation" || !msg.citation) return;
+
+    const viewerWin = document.getElementById("vw-frame")?.contentWindow || null;
+    const canvasWin = document.getElementById("orgCanvasFrame")?.contentWindow || null;
+    const isTrustedSource = Boolean(ev.source && (ev.source === viewerWin || ev.source === canvasWin));
+    const origin = String(ev.origin || "");
+    const isTrustedOrigin =
+      origin === "null" ||
+      origin === window.location.origin ||
+      /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin);
+    if (!isTrustedSource || !isTrustedOrigin) return;
+
     const cite = msg.citation;
     try {
       const resolved = await rpc.call("pdf.citation.open", {

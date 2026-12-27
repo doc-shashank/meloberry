@@ -22,6 +22,21 @@ export function createOrganizeCanvasController(hostEl, {
   let renameCompId = "";
   let hoverActionsTimer = null;
   let loadSeq = 0;
+  let activeRailDragCancel = null;
+
+  const normalizeCompKind = (kind) => {
+    const k = String(kind || "article").toLowerCase();
+    if (k === "casestudy" || k === "case-study") return "casestudy";
+    return k === "quiz" ? "quiz" : "article";
+  };
+  const compKindLabel = (kind) => {
+    const norm = normalizeCompKind(kind);
+    return norm === "casestudy" ? "Case Study" : (norm === "quiz" ? "Quiz" : "Article");
+  };
+  const compKindIcon = (kind) => {
+    const norm = normalizeCompKind(kind);
+    return norm === "casestudy" ? "viewer" : norm;
+  };
 
   const getActiveComponents = () => getDraft()?.components || [];
 
@@ -29,7 +44,8 @@ export function createOrganizeCanvasController(hostEl, {
     const comps = getActiveComponents();
     let comp = comps.find((c) => c.id === activeComponentId) || comps[0] || null;
     activeComponentId = comp?.id || "";
-    if (comp?.kind === "quiz") {
+    const normKind = normalizeCompKind(comp?.kind);
+    if (normKind === "quiz") {
       const specs = comp.orderedItems || [];
       const q = specs.find((s) => s.id === activeQuestionSpecId) || specs[0] || null;
       activeQuestionSpecId = q?.id || "";
@@ -67,7 +83,8 @@ export function createOrganizeCanvasController(hostEl, {
     clearTimeout(hoverActionsTimer);
     hoverActionsTimer = null;
 
-    const addSpecLabel = comp.kind === "quiz" ? "Add Question" : "Add Block";
+    const normKind = normalizeCompKind(comp.kind);
+    const addSpecLabel = normKind === "quiz" ? "Add Question" : "Add Block";
     bar.innerHTML = `
       <button type="button" class="cv-rail-action-icon" data-cv-add-spec="${esc(comp.id)}" title="${esc(addSpecLabel)}" aria-label="${esc(addSpecLabel)}">
         <span class="icon-slot" data-icon="ui/add-block"></span>
@@ -476,7 +493,7 @@ export function createOrganizeCanvasController(hostEl, {
 
     pop.innerHTML = `
       <div class="row-between gap-6">
-        <strong style="font-size:12px;">Rename ${comp.kind === "quiz" ? "Quiz" : "Article"}</strong>
+        <strong style="font-size:12px;">Rename ${esc(compKindLabel(comp.kind))}</strong>
         <button type="button" class="btn btn-xs btn-ghost" id="cvRenameClose" aria-label="Close">&times;</button>
       </div>
       <div class="row gap-6">
@@ -602,24 +619,35 @@ export function createOrganizeCanvasController(hostEl, {
         }
       };
 
-      const finish = () => {
+      const finish = (commit = true) => {
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("blur", onCancel);
+        if (activeRailDragCancel === onCancel) activeRailDragCancel = null;
         if (!dragging) return;
         suppressClick = true;
         setTimeout(() => { suppressClick = false; }, 60);
         ghost?.remove();
+        ghost = null;
         wrap.classList.remove("dragging");
-        const finalIndex = Array.from(card.children).indexOf(wrap);
-        if (finalIndex >= 0 && finalIndex !== startIndex) {
-          void mutate({ op: "move-comp", componentId: compId, targetIndex: finalIndex });
+        if (commit && !disposed) {
+          const finalIndex = Array.from(card.children).indexOf(wrap);
+          if (finalIndex >= 0 && finalIndex !== startIndex) {
+            void mutate({ op: "move-comp", componentId: compId, targetIndex: finalIndex });
+          }
         }
       };
 
+      const onPointerUp = () => finish(true);
+      const onCancel = () => finish(false);
+
+      activeRailDragCancel?.();
+      activeRailDragCancel = onCancel;
       window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", finish);
-      window.addEventListener("pointercancel", finish);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("blur", onCancel);
     });
   };
 
@@ -633,9 +661,11 @@ export function createOrganizeCanvasController(hostEl, {
       ${comps.length > 0 ? `
         <div class="cv-rail-card" id="cvRailCard" role="tablist" aria-label="Components">
           ${comps.map((c, idx) => {
-            const kind = String(c.kind || "article").toLowerCase() === "quiz" ? "quiz" : "article";
+            const kind = normalizeCompKind(c.kind);
+            const kindText = compKindLabel(kind);
+            const iconKey = compKindIcon(kind);
             const isActive = c.id === activeComponentId;
-            const label = c.title || (kind === "quiz" ? "Quiz" : "Article");
+            const label = c.title || kindText;
             return `
               <div class="cv-rail-comp-wrap ${isActive ? "is-active" : ""}" data-rail-comp-id="${esc(c.id)}">
                 <button
@@ -644,8 +674,8 @@ export function createOrganizeCanvasController(hostEl, {
                   aria-selected="${isActive ? "true" : "false"}"
                   class="cv-rail-comp-btn kind-${kind} ${isActive ? "active" : ""}"
                   data-cv-comp="${esc(c.id)}"
-                  title="${idx + 1}. ${esc(label)} (${kind === "quiz" ? "Quiz" : "Article"}) — drag to reorder">
-                  <span class="icon-slot" data-icon="ui/${kind}"></span>
+                  title="${idx + 1}. ${esc(label)} (${esc(kindText)}) — drag to reorder">
+                  <span class="icon-slot" data-icon="ui/${iconKey}"></span>
                   <span class="cv-rail-index">${idx + 1}</span>
                 </button>
               </div>
@@ -656,7 +686,7 @@ export function createOrganizeCanvasController(hostEl, {
 
       <div class="cv-rail-util-stack">
         <div class="menu-wrap" id="cvAddSlideWrap">
-          <button type="button" class="cv-rail-util-btn primary" id="cvAddCompBtn" title="Add Article or Quiz" aria-label="Add Article or Quiz">
+          <button type="button" class="cv-rail-util-btn primary" id="cvAddCompBtn" title="Add Article, Quiz, or Case Study" aria-label="Add Article, Quiz, or Case Study">
             <span class="icon-slot" data-icon="ui/plus"></span>
           </button>
           <div id="cvAddSlideMenu" class="dropdown-menu cv-rail-add-menu ${addSlideMenuOpen ? "" : "hidden"}">
@@ -667,6 +697,10 @@ export function createOrganizeCanvasController(hostEl, {
             <button type="button" class="dropdown-item dropdown-item-row" id="cvOptAddQuiz">
               <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
               <small>Practice questions</small>
+            </button>
+            <button type="button" class="dropdown-item dropdown-item-row" id="cvOptAddCaseStudy">
+              <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/viewer"></span><span>Case Study</span></span>
+              <small>Vignette + questions</small>
             </button>
           </div>
         </div>
@@ -710,6 +744,10 @@ export function createOrganizeCanvasController(hostEl, {
     rail.querySelector("#cvOptAddQuiz")?.addEventListener("click", () => {
       closeAddSlideMenu();
       onAddComponent?.("quiz");
+    });
+    rail.querySelector("#cvOptAddCaseStudy")?.addEventListener("click", () => {
+      closeAddSlideMenu();
+      onAddComponent?.("case-study");
     });
   };
 
@@ -876,6 +914,8 @@ export function createOrganizeCanvasController(hostEl, {
     },
     dispose() {
       disposed = true;
+      activeRailDragCancel?.();
+      activeRailDragCancel = null;
       clearTimeout(hoverActionsTimer);
       window.removeEventListener("message", onWindowMessage);
       window.removeEventListener("blur", onWindowBlur);

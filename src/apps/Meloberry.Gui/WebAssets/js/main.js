@@ -1,4 +1,5 @@
 import { rpc, toast } from "./core/rpc.js";
+import { closeAllDynamicModals } from "./core/modal.js";
 import {
   appState,
   subscribe,
@@ -18,7 +19,7 @@ import {
   bindTitlebarDragAndMaximize
 } from "./domains/shell/chrome.js";
 import { bindNotificationControls } from "./domains/shell/notifications.js";
-import { bindSettingsModalControls, refreshToolchainStatus } from "./domains/shell/settings-modal.js";
+import { bindSettingsModalControls, closeSettingsModal, refreshToolchainStatus } from "./domains/shell/settings-modal.js";
 import { probeAgentsContract, bindWorkspaceMenuControls } from "./domains/shell/workspace-menu.js";
 import { bindLiveEvents } from "./domains/shell/live-events.js";
 import { createHomeLibraryController } from "./domains/home-library/home-view.js";
@@ -52,7 +53,7 @@ function notifyWorkspaceSwitched(originView = null) {
 }
 
 async function openManagedSessionForEdit(sessionId) {
-  if (!sessionId) return;
+  if (!sessionId) return false;
   try {
     await ensureSchemaCatalog();
     const res = await rpc.call("session.open", { sessionId });
@@ -73,8 +74,10 @@ async function openManagedSessionForEdit(sessionId) {
     notifyWorkspaceSwitched("create");
     controllers.create?.openExistingSession?.();
     switchView("create");
+    return true;
   } catch (err) {
     toast(err?.message || "Failed to open session.", "error");
+    return false;
   }
 }
 
@@ -101,7 +104,7 @@ async function checkoutAiWorkbenchForSession(sessionId, sessionTitle = "") {
       sessionId,
       targetDirectory: picked.path,
       copyUploads: true,
-      copyDraftSnapshot: true
+      copySessionJson: true
     });
     setState({
       activation: { agentsMdPath: res.agentsMdPath, workspacePath: res.targetDirectory },
@@ -125,8 +128,8 @@ async function checkoutAiWorkbenchForSession(sessionId, sessionTitle = "") {
 }
 
 function closeOverlayModals() {
+  closeSettingsModal();
   for (const id of [
-    "settingsModal",
     "inspectAgentsModal",
     "agentPromptModal",
     "glossaryPopover",
@@ -135,6 +138,7 @@ function closeOverlayModals() {
   ]) {
     $(id)?.classList.add("hidden");
   }
+  closeAllDynamicModals();
   const inputPromptModal = $("inputPromptModal");
   if (inputPromptModal && !inputPromptModal.classList.contains("hidden")) {
     $("btnInputModalCancel")?.click();
@@ -347,7 +351,7 @@ function bindShellControls() {
   bindNotificationControls({ closeHeaderPopovers });
   bindWorkspaceMenuControls({
     closeHeaderPopovers,
-    onOpenSessionForEdit: (id) => void openManagedSessionForEdit(id),
+    onOpenSessionForEdit: (id) => openManagedSessionForEdit(id),
     onCheckoutAiWorkbench: (id, title) => void checkoutAiWorkbenchForSession(id, title)
   });
 
@@ -386,7 +390,13 @@ function bindShellControls() {
       e.stopImmediatePropagation();
       return;
     }
-    for (const id of ["settingsModal", "inspectAgentsModal", "agentPromptModal", "glossaryPopover"]) {
+    const settingsModal = $("settingsModal");
+    if (settingsModal && !settingsModal.classList.contains("hidden")) {
+      closeSettingsModal();
+      e.stopImmediatePropagation();
+      return;
+    }
+    for (const id of ["inspectAgentsModal", "agentPromptModal", "glossaryPopover"]) {
       const el = $(id);
       if (el && !el.classList.contains("hidden")) {
         el.classList.add("hidden");
@@ -425,6 +435,9 @@ function bindShellControls() {
 async function boot() {
   document.documentElement.dataset.theme = appState.theme;
   appState.openPdfWorkbench = openPdfWorkbench;
+  appState.openSpecEditor = (compId, specId) => {
+    controllers.create?.openSpec?.(compId, specId);
+  };
 
   controllers.landing = createHomeLibraryController($("view-landing"), {
     onCreateNew: () => {
@@ -483,7 +496,6 @@ async function boot() {
     }
   });
 
-  updateMaximizeButton(true);
   updateChrome();
   switchView("landing");
   void hydrateIcons(document);
@@ -514,13 +526,21 @@ async function boot() {
       const initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";
       if (hostInfo?.workspaceSpecifiedByCli && initialWorkspaceDir) {
         let initialDraft = null;
+        let initialSessionId = "";
         try {
           const editorRes = await rpc.call("session.editor.get", { workspacePath: initialWorkspaceDir });
           initialDraft = editorRes?.session || null;
+          initialSessionId = editorRes?.sessionId || initialDraft?.sessionId || "";
         } catch {
           initialDraft = null;
+          initialSessionId = "";
         }
+        const matchedSession = initialSessionId
+          ? (appState.sessionsCatalog || []).find((s) => s.id === initialSessionId) || null
+          : null;
         setState({
+          activeSessionId: initialSessionId,
+          activeSession: matchedSession,
           activeWorkspaceDir: initialWorkspaceDir,
           draft: initialDraft
         }, "boot-workspace");
@@ -537,7 +557,10 @@ async function boot() {
   sessionsListPromise
     .then((res) => {
       const list = Array.isArray(res?.sessions) ? res.sessions : [];
-      setState({ sessionsCatalog: list }, "sessions-catalog");
+      const matchedActive = appState.activeSessionId
+        ? list.find((s) => s.id === appState.activeSessionId) || null
+        : appState.activeSession;
+      setState({ sessionsCatalog: list, activeSession: matchedActive }, "sessions-catalog");
     })
     .catch(() => {});
 

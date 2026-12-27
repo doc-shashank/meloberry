@@ -47,6 +47,8 @@ public static class GuiServiceRegistration
                 "Meloberry.Gui",
                 sp.GetServices<IEngineCapabilityContributor>())));
 
+        services.AddSingleton<ApprovedAssetPathRegistry>();
+        services.AddScoped<AssetPathConfinement>();
         services.AddSingleton<RpcRouter>();
 
         RegisterController<WorkflowRpcController>(services, WorkflowRpcController.SupportedMethods);

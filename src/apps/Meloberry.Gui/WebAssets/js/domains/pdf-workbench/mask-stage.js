@@ -142,8 +142,8 @@ export function renderMaskInspectorHtml({ figureDetail, context, extractOpts, ac
           <input id="wbMaskColor" type="color" class="input input-sm" style="padding:2px;height:30px;" value="${esc(extractOpts.maskColorHex || "#18181b")}" />
         </label>
       </div>
-      <label class="check-label" ${lockUnmasked ? 'title="Interactive relabel and diagram-explore specs require an unmasked image with client-side overlays."' : ""}><input type="checkbox" id="wbOptMask" ${!lockUnmasked && extractOpts.obfuscateLabels ? "checked" : ""} ${lockUnmasked ? "disabled" : ""} /> Apply masks to exported image${lockUnmasked ? ' <span class="muted">(unmasked for interactive overlay)</span>' : ""}</label>
-      <label class="check-label"><input type="checkbox" id="wbOptTightMasks" ${extractOpts.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
+      <label class="check-label" ${lockUnmasked ? 'title="Interactive relabel and diagram-explore specs require an unmasked image with client-side overlays."' : ""}><input type="checkbox" id="wbOptMask" data-wb-opt="obfuscateLabels" ${!lockUnmasked && extractOpts.obfuscateLabels ? "checked" : ""} ${lockUnmasked ? "disabled" : ""} /> Apply masks to exported image${lockUnmasked ? ' <span class="muted">(unmasked for interactive overlay)</span>' : ""}</label>
+      <label class="check-label"><input type="checkbox" id="wbOptTightMasks" data-wb-opt="tightLabelMasks" ${extractOpts.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
     </div>
 
     <div class="menu-divider"></div>
@@ -193,7 +193,9 @@ export function bindMaskStageInteractions(containerEl, {
   refreshFigureMaskStage,
   render
 }) {
-  if (stage !== "masks") return;
+  if (stage !== "masks") return () => {};
+
+  let activeCancel = null;
 
   containerEl.querySelector("#wbTabCanvas")?.addEventListener("click", () => {
     setMaskTab("canvas");
@@ -288,12 +290,13 @@ export function bindMaskStageInteractions(containerEl, {
   const frame = containerEl.querySelector("#wbMaskFrame");
   const overlay = containerEl.querySelector("#wbMaskOverlay");
   const figBox = figureDetail?.boundingBoxPts;
-  if (!frame || !overlay || !figBox) return;
+  if (!frame || !overlay || !figBox) return () => {};
 
   if (getMaskDrawMode() === "rect") {
     overlay.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
+      activeCancel?.();
       const rect = frame.getBoundingClientRect();
       const sx = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
       const sy = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
@@ -312,10 +315,18 @@ export function bindMaskStageInteractions(containerEl, {
         ghost.style.width = `${Math.abs(cx - sx)}px`;
         ghost.style.height = `${Math.abs(cy - sy)}px`;
       };
-      const onUp = async () => {
+      const detach = () => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", cancelDraw);
+        if (activeCancel === cancelDraw) activeCancel = null;
         ghost.remove();
+      };
+      const cancelDraw = () => {
+        detach();
+      };
+      const onUp = async () => {
+        detach();
         if (Math.abs(cx - sx) < 4 || Math.abs(cy - sy) < 4) return;
         const xPts = figBox.x + (Math.min(sx, cx) / rect.width) * figBox.width;
         const yPts = figBox.y + (Math.min(sy, cy) / rect.height) * figBox.height;
@@ -338,8 +349,10 @@ export function bindMaskStageInteractions(containerEl, {
           toast(err.message, "error");
         }
       };
+      activeCancel = cancelDraw;
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", cancelDraw);
     });
   } else if (getMaskDrawMode() === "poly") {
     const updatePolyDraftInPlace = () => {
@@ -402,4 +415,6 @@ export function bindMaskStageInteractions(containerEl, {
       void commitPolygonMask();
     });
   }
+
+  return () => { activeCancel?.(); };
 }

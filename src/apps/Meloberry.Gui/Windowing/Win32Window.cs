@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using Meloberry.Gui.Bridge;
 
 namespace Meloberry.Gui.Windowing;
@@ -10,6 +11,7 @@ namespace Meloberry.Gui.Windowing;
 public sealed class Win32Window : IShellWindowBridge, IDisposable
 {
     internal const string WindowClassName = "MeloberryGuiHostWindowClass";
+    internal const int MaxWorkspaceHandoffBytes = 64 * 1024;
     internal static readonly nint WorkspaceHandoffCopyDataToken = new(0x4D425901);
     private static readonly ConcurrentDictionary<nint, Win32Window> ActiveWindows = new();
     private static readonly ConcurrentDictionary<string, byte> RegisteredClasses = new(StringComparer.Ordinal);
@@ -73,7 +75,8 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
 
         ActiveWindows[Hwnd] = this;
         SyncContext = new Win32SynchronizationContext(Hwnd);
-        NativeMethods.TryApplyDarkMicaChrome(Hwnd);
+        // Align initial DWM light/dark mode with the light Berry surface brush to avoid a dark frame flash on boot.
+        NativeMethods.TryApplyMicaChrome(Hwnd, dark: false);
 
         if (_borderlessChrome)
         {
@@ -139,7 +142,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         if (Hwnd == 0) return false;
         bool currentlyMaximized = NativeMethods.IsZoomed(Hwnd);
         _ = NativeMethods.ShowWindow(Hwnd, currentlyMaximized ? NativeMethods.SW_RESTORE : NativeMethods.SW_MAXIMIZE);
-        return !currentlyMaximized;
+        return NativeMethods.IsZoomed(Hwnd);
     }
 
     public void Close()
@@ -417,6 +420,23 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         return true;
     }
 
+    internal static bool TryDecodeWorkspaceHandoffPayload(ReadOnlySpan<byte> payload, out string workspacePath)
+    {
+        workspacePath = string.Empty;
+        if (payload.IsEmpty || payload.Length > MaxWorkspaceHandoffBytes || (payload.Length & 1) != 0)
+            return false;
+
+        var decoded = Encoding.Unicode.GetString(payload).TrimEnd('\0');
+        if (string.IsNullOrWhiteSpace(decoded) || decoded.Contains('\0'))
+            return false;
+
+        workspacePath = decoded;
+        return true;
+    }
+
+    internal static bool ShouldEmitResize(nuint sizeType, int width, int height) =>
+        sizeType != NativeMethods.SIZE_MINIMIZED && width > 0 && height > 0;
+
     private unsafe nint HandleMessage(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
         switch (msg)
@@ -430,11 +450,13 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
                 if (lParam != 0)
                 {
                     var cds = *(NativeMethods.COPYDATASTRUCT*)lParam;
-                    if (cds.DwData == WorkspaceHandoffCopyDataToken && cds.LpData != 0 && cds.CbData >= sizeof(char))
+                    if (cds.DwData == WorkspaceHandoffCopyDataToken &&
+                        cds.LpData != 0 &&
+                        cds.CbData >= sizeof(char) &&
+                        cds.CbData <= MaxWorkspaceHandoffBytes)
                     {
-                        var charCount = Math.Max(0, (cds.CbData / sizeof(char)) - 1);
-                        var raw = new string((char*)cds.LpData, 0, charCount).TrimEnd('\0');
-                        if (!string.IsNullOrWhiteSpace(raw))
+                        var span = new ReadOnlySpan<byte>((void*)cds.LpData, cds.CbData);
+                        if (TryDecodeWorkspaceHandoffPayload(span, out var raw))
                         {
                             SyncContext?.Post(_ => WorkspaceHandoffRequested?.Invoke(raw), null);
                         }
@@ -473,7 +495,8 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
                 int height = (int)((lParam >> 16) & 0xFFFF);
                 try
                 {
-                    Resized?.Invoke(width, height);
+                    if (ShouldEmitResize(wParam, width, height))
+                        Resized?.Invoke(width, height);
                     bool isMaximized = NativeMethods.IsZoomed(hwnd);
                     if (isMaximized != _lastMaximized)
                     {

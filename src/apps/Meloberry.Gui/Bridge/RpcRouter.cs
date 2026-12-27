@@ -30,6 +30,7 @@ public sealed class RpcRouter : IDisposable
     }
 
     public IReadOnlyCollection<string> RegisteredMethods => _methodToController.Keys;
+    public event Action<string, RpcResponseEnvelope>? RpcDispatched;
 
     public async Task<RpcResponseEnvelope> DispatchAsync(string rawJson, CancellationToken cancellationToken = default)
     {
@@ -52,36 +53,43 @@ public sealed class RpcRouter : IDisposable
                 new RpcErrorPayload("Rpc.InvalidRequest", "RPC request must include a non-empty 'method'.", "validation"));
         }
 
-        if (!_methodToController.TryGetValue(request.Method.Trim(), out var controllerType))
+        var methodName = request.Method.Trim();
+        if (!_methodToController.TryGetValue(methodName, out var controllerType))
         {
-            return RpcResponseEnvelope.Failure(
+            var notFound = RpcResponseEnvelope.Failure(
                 request.Id,
                 new RpcErrorPayload("Rpc.MethodNotFound", $"Unknown RPC method '{request.Method}'.", "notfound"));
+            RpcDispatched?.Invoke(methodName, notFound);
+            return notFound;
         }
 
+        RpcResponseEnvelope envelope;
         try
         {
             using var scope = _scopeFactory.CreateScope();
             var controller = (IRpcController)scope.ServiceProvider.GetRequiredService(controllerType);
             var parameters = request.Params is { ValueKind: JsonValueKind.Object } obj ? obj : (JsonElement?)null;
-            var result = await controller.InvokeAsync(request.Method.Trim(), parameters, cancellationToken);
+            var result = await controller.InvokeAsync(methodName, parameters, cancellationToken);
 
-            return result.IsSuccess
+            envelope = result.IsSuccess
                 ? RpcResponseEnvelope.Success(request.Id, result.Value)
                 : RpcResponseEnvelope.Failure(request.Id, result.Error!);
         }
         catch (OperationCanceledException)
         {
-            return RpcResponseEnvelope.Failure(
+            envelope = RpcResponseEnvelope.Failure(
                 request.Id,
                 new RpcErrorPayload("Rpc.Cancelled", "The RPC operation was cancelled.", "failure"));
         }
         catch (Exception ex)
         {
-            return RpcResponseEnvelope.Failure(
+            envelope = RpcResponseEnvelope.Failure(
                 request.Id,
                 new RpcErrorPayload("Rpc.UnhandledException", ex.Message, "failure"));
         }
+
+        RpcDispatched?.Invoke(methodName, envelope);
+        return envelope;
     }
 
     private void OnTransportMessageReceived(string rawJson)

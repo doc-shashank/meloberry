@@ -138,9 +138,11 @@ public sealed class ReviewRpcController(
                 var outputPath = RpcParams.GetString(parameters, "outputPath");
                 if (string.IsNullOrWhiteSpace(outputPath))
                 {
-                    var exportDir = RpcParams.GetString(parameters, "defaultExportDirectory")
+                    var rawExportDir = RpcParams.GetString(parameters, "defaultExportDirectory")
                         ?? ShellRpcController.ResolveDefaultExportDirectory();
-                    Directory.CreateDirectory(exportDir);
+                    var dirRes = GuiControllerHelpers.TryEnsureExportDirectory(rawExportDir);
+                    if (!dirRes.IsSuccess) return dirRes.Error!;
+                    var exportDir = dirRes.Value;
                     outputPath = Path.Combine(exportDir, $"review-deck-{DateTime.UtcNow:yyyyMMdd}.mbypkg");
                 }
 
@@ -169,15 +171,25 @@ public sealed class ReviewRpcController(
 
                 var allWorkspaces = await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, cancellationToken);
                 int totalReconciled = 0;
+                int scannedWorkspaces = 0;
+                int skippedDamagedWorkspaces = 0;
                 foreach (var ws in allWorkspaces)
                 {
+                    if (string.Equals(ws.Status, "Damaged", StringComparison.OrdinalIgnoreCase))
+                    {
+                        skippedDamagedWorkspaces++;
+                        continue;
+                    }
+
+                    scannedWorkspaces++;
                     totalReconciled += await reconcileRefKeyWorkflow.ReconcileWorkspaceAsync(ws.Id, null, cancellationToken);
                 }
 
                 return Result<object?>.Success(new
                 {
                     reconciledCount = totalReconciled,
-                    scannedWorkspaces = allWorkspaces.Count
+                    scannedWorkspaces,
+                    skippedDamagedWorkspaces
                 });
             }
 

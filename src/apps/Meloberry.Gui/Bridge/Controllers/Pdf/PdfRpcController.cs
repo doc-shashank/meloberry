@@ -45,7 +45,9 @@ public sealed class PdfRpcController(
     BatchApplyPdfItemsHandler batchApplyPdfItemsHandler,
     UnpackPdfToSessionHandler unpackPdfToSessionHandler,
     ResolvePdfCitationTargetHandler resolvePdfCitationTargetHandler,
-    IAssetPreviewHost? assetPreviewHost = null) : IRpcController
+    IAssetPreviewHost? assetPreviewHost = null,
+    IStoragePathProvider? storagePathProvider = null,
+    ApprovedAssetPathRegistry? approvedAssetPaths = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -207,7 +209,12 @@ public sealed class PdfRpcController(
                 return RpcParams.Box(await pdfPort.GetCacheStatusAsync(cancellationToken));
 
             case "pdf.cache.clear":
-                return RpcParams.Box(await pdfPort.ClearCacheAsync(cancellationToken));
+            {
+                var clearRes = await pdfPort.ClearCacheAsync(cancellationToken);
+                if (clearRes.IsSuccess)
+                    assetPreviewHost?.ClearRegisteredAssets(storagePathProvider?.PdfCacheDirectory);
+                return RpcParams.Box(clearRes);
+            }
 
             case "pdf.doc.ingest":
                 return await HandleDocIngestAsync(parameters, cancellationToken);
@@ -530,8 +537,12 @@ public sealed class PdfRpcController(
         if (string.IsNullOrWhiteSpace(figureId)) return RpcParams.MissingParam("figureId");
 
         List<PdfPoint>? polygon = null;
-        if (RpcParams.TryGetProperty(parameters, "polygon", out var polyEl) && polyEl.ValueKind == JsonValueKind.Array)
+        bool hasPolygonProp = RpcParams.TryGetProperty(parameters, "polygon", out var polyEl) && polyEl.ValueKind != JsonValueKind.Null;
+        if (hasPolygonProp)
         {
+            if (polyEl.ValueKind != JsonValueKind.Array)
+                return new Error("Rpc.InvalidParams", "Parameter 'polygon' must be an array of at least 3 points.", ErrorType.Validation);
+
             polygon = [];
             foreach (var ptEl in polyEl.EnumerateArray())
             {
@@ -547,12 +558,18 @@ public sealed class PdfRpcController(
                     polygon.Add(new PdfPoint(ox, oy));
                 }
             }
+
+            if (polygon.Count < 3)
+                return new Error("Rpc.InvalidParams", "Parameter 'polygon' must contain at least 3 valid [x, y] points.", ErrorType.Validation);
         }
 
         double x = RpcParams.GetNullableDouble(parameters, "x") ?? 0;
         double y = RpcParams.GetNullableDouble(parameters, "y") ?? 0;
         double w = RpcParams.GetNullableDouble(parameters, "width") ?? 0;
         double h = RpcParams.GetNullableDouble(parameters, "height") ?? 0;
+
+        if (polygon is null && (w <= 0 || h <= 0))
+            return new Error("Rpc.InvalidParams", "Provide either a polygon with at least 3 points or positive 'width' and 'height' box dimensions.", ErrorType.Validation);
 
         var res = await addFigureMaskHandler.HandleAsync(
             new AddFigureMaskCommand(
@@ -564,7 +581,7 @@ public sealed class PdfRpcController(
                 LabelText: RpcParams.GetString(parameters, "labelText") ?? RpcParams.GetString(parameters, "label"),
                 Style: RpcParams.GetString(parameters, "style"),
                 ColorHex: RpcParams.GetString(parameters, "colorHex"),
-                Polygon: polygon is { Count: >= 3 } ? polygon : null),
+                Polygon: polygon),
             ct);
         return RpcParams.Box(res);
     }
@@ -577,7 +594,8 @@ public sealed class PdfRpcController(
         var explicitOutDir = RpcParams.GetString(parameters, "outputDirectory");
         if (string.IsNullOrWhiteSpace(explicitOutDir) && RpcParams.GetBool(parameters, "useTempOutput"))
         {
-            explicitOutDir = Path.Combine(Path.GetTempPath(), "meloberry-pdf-preview", DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff"));
+            PruneExpiredTempPreviewDirs();
+            explicitOutDir = Path.Combine(AssetPathConfinement.PdfPreviewTempRoot, DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff"));
         }
 
         var res = await extractFiguresHandler.HandleAsync(
@@ -612,6 +630,11 @@ public sealed class PdfRpcController(
             ct);
 
         if (!res.IsSuccess) return res.Error!;
+
+        if (!string.IsNullOrWhiteSpace(explicitOutDir))
+            approvedAssetPaths?.ApproveDirectory(explicitOutDir);
+        if (!string.IsNullOrWhiteSpace(res.Value.OutputDirectory))
+            approvedAssetPaths?.ApproveDirectory(res.Value.OutputDirectory);
 
         var mapped = (res.Value.RawFigures ?? [])
             .Select(f => new
@@ -715,11 +738,14 @@ public sealed class PdfRpcController(
             return RpcParams.MissingParam("items");
 
         var items = new List<BatchPdfQueueItem>();
+        int idx = 0;
         foreach (var itemEl in itemsEl.EnumerateArray())
         {
-            if (itemEl.ValueKind != JsonValueKind.Object) continue;
+            if (itemEl.ValueKind != JsonValueKind.Object)
+                return new Error("Rpc.InvalidParams", $"items[{idx}] must be a JSON object.", ErrorType.Validation);
             var figId = RpcParams.GetString(itemEl, "figureId") ?? RpcParams.GetString(itemEl, "target");
-            if (string.IsNullOrWhiteSpace(figId)) continue;
+            if (string.IsNullOrWhiteSpace(figId))
+                return new Error("Rpc.InvalidParams", $"items[{idx}] requires a non-empty 'figureId' or 'target'.", ErrorType.Validation);
 
             Dictionary<int, string>? itemOverrides = null;
             if (RpcParams.TryGetProperty(itemEl, "labelOverrides", out var ovEl) && ovEl.ValueKind == JsonValueKind.Object)
@@ -727,8 +753,8 @@ public sealed class PdfRpcController(
                 itemOverrides = new Dictionary<int, string>();
                 foreach (var prop in ovEl.EnumerateObject())
                 {
-                    if (int.TryParse(prop.Name, out int idx) && prop.Value.ValueKind == JsonValueKind.String)
-                        itemOverrides[idx] = prop.Value.GetString() ?? string.Empty;
+                    if (int.TryParse(prop.Name, out int ovIdx) && prop.Value.ValueKind == JsonValueKind.String)
+                        itemOverrides[ovIdx] = prop.Value.GetString() ?? string.Empty;
                 }
             }
 
@@ -739,7 +765,11 @@ public sealed class PdfRpcController(
                 EquationLatex: RpcParams.GetString(itemEl, "equationLatex"),
                 PreferEquationImage: RpcParams.GetBool(itemEl, "preferEquationImage"),
                 LabelOverrides: itemOverrides));
+            idx++;
         }
+
+        if (items.Count == 0)
+            return new Error("Rpc.InvalidParams", "Parameter 'items' must contain at least one queue entry.", ErrorType.Validation);
 
         var res = await batchApplyPdfItemsHandler.HandleAsync(
             new BatchApplyPdfItemsCommand(
@@ -838,5 +868,32 @@ public sealed class PdfRpcController(
             ct);
 
         return RpcParams.Box(res);
+    }
+
+    private static void PruneExpiredTempPreviewDirs()
+    {
+        try
+        {
+            var root = AssetPathConfinement.PdfPreviewTempRoot;
+            if (!Directory.Exists(root)) return;
+
+            var cutoffUtc = DateTime.UtcNow.AddHours(-2);
+            var dirs = new DirectoryInfo(root)
+                .GetDirectories()
+                .OrderByDescending(d => d.LastWriteTimeUtc)
+                .ToList();
+
+            for (int i = 0; i < dirs.Count; i++)
+            {
+                if (i >= 24 || dirs[i].LastWriteTimeUtc < cutoffUtc)
+                {
+                    try { dirs[i].Delete(recursive: true); } catch { }
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort temp cleanup.
+        }
     }
 }

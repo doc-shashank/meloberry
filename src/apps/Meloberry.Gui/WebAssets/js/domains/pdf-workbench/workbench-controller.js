@@ -85,6 +85,13 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
 
   let onKeyDownHandler = null;
   let onDocClickHandler = null;
+  let cleanupPageStage = null;
+  let cleanupMaskStage = null;
+  let docReqSeq = 0;
+  let pageRenderSeq = 0;
+  let maskStageSeq = 0;
+  let outlineReqSeq = 0;
+  let sessionPickerSeq = 0;
 
   const isStandalone = () => !context?.specId;
   const getPageFigures = (pageNum) =>
@@ -125,6 +132,33 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
     }
   };
 
+  const updateProgressInPlace = (payload) => {
+    const stageName = String(payload?.stage || "").toLowerCase();
+    const msg = String(payload?.message || "");
+    const isTerminal =
+      stageName.endsWith(".completed") ||
+      stageName.endsWith(".done") ||
+      stageName.endsWith(".failed") ||
+      stageName === "completed" ||
+      stageName === "done";
+
+    if (stageName === "model.download") {
+      modelProgressMsg = isTerminal ? "" : msg;
+      const modelProgEl = containerEl.querySelector("#wbModelProgress");
+      if (modelProgEl) {
+        modelProgEl.textContent = modelProgressMsg;
+        modelProgEl.classList.toggle("hidden", !modelProgressMsg);
+      }
+    }
+
+    busyMessage = isTerminal ? "" : msg;
+    const bannerEl = containerEl.querySelector("#wbBusyBannerText");
+    if (bannerEl) {
+      bannerEl.textContent = busyMessage;
+      bannerEl.classList.toggle("hidden", !busyMessage);
+    }
+  };
+
   subscribe((state, reason) => {
     if (reason === "pdf-model-changed") {
       void loadModelCatalog().then(() => {
@@ -133,14 +167,8 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
         }
         if (active) render();
       });
-    } else if (reason === "pdf-progress" && state.pdfProgress?.message) {
-      if (state.pdfProgress.stage === "model.download") {
-        modelProgressMsg = state.pdfProgress.message;
-      }
-      if (active) {
-        busyMessage = state.pdfProgress.message;
-        render();
-      }
+    } else if (reason === "pdf-progress" && state.pdfProgress) {
+      updateProgressInPlace(state.pdfProgress);
     }
   });
 
@@ -178,17 +206,22 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
   };
 
   const loadSessionsForPicker = async () => {
+    const seq = ++sessionPickerSeq;
     sessionListLoading = true;
     render();
     try {
       const res = await rpc.call("session.list", { includeAll: true });
+      if (seq !== sessionPickerSeq) return;
       sessionList = Array.isArray(res?.sessions) ? res.sessions : [];
       setState({ sessionsCatalog: sessionList }, "sessions-catalog");
     } catch {
+      if (seq !== sessionPickerSeq) return;
       sessionList = Array.isArray(appState.sessionsCatalog) ? appState.sessionsCatalog : [];
     } finally {
-      sessionListLoading = false;
-      if (active) render();
+      if (seq === sessionPickerSeq) {
+        sessionListLoading = false;
+        if (active) render();
+      }
     }
   };
 
@@ -201,10 +234,13 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
 
   const loadOutline = async () => {
     if (!docState?.documentId) return;
+    const seq = ++outlineReqSeq;
+    const targetDocId = docState.documentId;
     outlineState = { source: "", nodes: [], loading: true };
     render();
     try {
-      const res = await rpc.call("pdf.doc.outline", { documentId: docState.documentId });
+      const res = await rpc.call("pdf.doc.outline", { documentId: targetDocId });
+      if (seq !== outlineReqSeq || docState?.documentId !== targetDocId) return;
       const nodes = Array.isArray(res?.nodes) ? res.nodes : [];
       outlineState = { source: res?.source || "none", nodes, loading: false };
       selectedOutlineKeys = new Set();
@@ -212,10 +248,11 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
         selectedOutlineKeys.add(`${n.title}::${n.startPage}-${n.endPage}`);
       }
     } catch (err) {
+      if (seq !== outlineReqSeq) return;
       outlineState = { source: "none", nodes: [], loading: false };
       toast(err?.message || "Failed to load PDF outline.", "error");
     } finally {
-      if (active) render();
+      if (seq === outlineReqSeq && active) render();
     }
   };
 
@@ -565,6 +602,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
 
   const loadDocument = async (pdfPath, { refresh = false, password = undefined, targetPage = null, targetFigureId = "" } = {}) => {
     if (!pdfPath) return;
+    const seq = ++docReqSeq;
     selectedPdfPath = pdfPath;
     passwordPrompt = null;
     activePopover = null;
@@ -578,6 +616,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
         refresh,
         password
       });
+      if (seq !== docReqSeq) return;
       docState = res;
       stage = "page";
       pageDrawMode = false;
@@ -615,9 +654,11 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
         currentPage = 1;
       }
       await renderCurrentPage();
+      if (seq !== docReqSeq) return;
       const sel = getSelectedFigure();
       if (sel) void ensureEquationLoaded(sel);
     } catch (err) {
+      if (seq !== docReqSeq) return;
       const code = String(err?.code || "");
       const msg = String(err?.message || "Failed to index PDF.");
       if (code === "Document.PasswordRequired" || code === "Document.InvalidPassword" || /password/i.test(msg)) {
@@ -627,8 +668,10 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
         toast(msg, "error");
       }
     } finally {
-      busyMessage = "";
-      if (active) render();
+      if (seq === docReqSeq) {
+        busyMessage = "";
+        if (active) render();
+      }
     }
   };
 
@@ -649,21 +692,29 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
 
   const renderCurrentPage = async () => {
     if (!docState?.documentId) return;
-    busyMessage = `Rendering page ${currentPage}...`;
+    const seq = ++pageRenderSeq;
+    const targetDocId = docState.documentId;
+    const targetPageNum = currentPage;
+    busyMessage = `Rendering page ${targetPageNum}...`;
     render();
     try {
-      renderedPage = await rpc.call("pdf.page.render", {
-        documentId: docState.documentId,
-        pageNumber: currentPage,
+      const rendered = await rpc.call("pdf.page.render", {
+        documentId: targetDocId,
+        pageNumber: targetPageNum,
         dpi: 144,
         overlay: false
       });
+      if (seq !== pageRenderSeq || docState?.documentId !== targetDocId) return;
+      renderedPage = rendered;
     } catch (err) {
+      if (seq !== pageRenderSeq) return;
       toast(err.message || "Failed to render PDF page.", "error");
       renderedPage = null;
     } finally {
-      busyMessage = "";
-      if (active) render();
+      if (seq === pageRenderSeq) {
+        busyMessage = "";
+        if (active) render();
+      }
     }
   };
 
@@ -683,13 +734,15 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
 
   const refreshFigureMaskStage = async () => {
     if (!selectedFigureId) return;
+    const seq = ++maskStageSeq;
+    const targetFigId = selectedFigureId;
     busyMessage = "Rendering cropped figure & masks...";
     render();
     try {
       const [detailRes, extractRes] = await Promise.all([
-        rpc.call("pdf.doc.get", { figureId: selectedFigureId, view: "full" }),
+        rpc.call("pdf.doc.get", { figureId: targetFigId, view: "full" }),
         rpc.call("pdf.figure.extract", {
-          figureId: selectedFigureId,
+          figureId: targetFigId,
           useTempOutput: true,
           dpi: extractOpts.dpi,
           format: extractOpts.format,
@@ -702,6 +755,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
           preserveVectors: extractOpts.preserveVectors
         })
       ]);
+      if (seq !== maskStageSeq || selectedFigureId !== targetFigId) return;
 
       figureDetail = detailRes?.figure || null;
       const firstPrev = extractRes?.previews?.[0] || null;
@@ -724,10 +778,13 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
       }
       labelOverrides = nextOverrides;
     } catch (err) {
+      if (seq !== maskStageSeq) return;
       toast(err.message || "Failed to load figure mask editor.", "error");
     } finally {
-      busyMessage = "";
-      if (active) render();
+      if (seq === maskStageSeq) {
+        busyMessage = "";
+        if (active) render();
+      }
     }
   };
 
@@ -807,8 +864,9 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
         preferEquationImage: Boolean(equationByFig.get(selectedFigureId)?.preferImage)
       });
 
-      if (res?.draft) {
-        setState({ draft: res.draft }, "pdf-workbench-applied");
+      const updated = res?.session;
+      if (updated) {
+        setState({ draft: updated }, "pdf-workbench-applied");
       }
       toast(`Applied extracted figure to ${context.specLabel || context.specTopic}.`, "ok");
       const appliedCallback = context?.onApplied;
@@ -871,7 +929,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
           <strong>Layout Detection Model</strong>
           <span class="muted" style="font-size:11px;">${modelCatalog?.runtimeInstalled ? "ONNX Ready" : "Fallback"}</span>
         </div>
-        ${modelProgressMsg ? `<div class="pdf-wb-model-progress">${esc(modelProgressMsg)}</div>` : ""}
+        <div id="wbModelProgress" class="pdf-wb-model-progress ${modelProgressMsg ? "" : "hidden"}">${esc(modelProgressMsg)}</div>
         <div class="pdf-wb-popover-list">
           ${models.map((m) => {
             const isAct = m.id === activeCatId;
@@ -951,10 +1009,10 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
           </label>
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;">
-          <label class="check-label"><input type="checkbox" id="wbOptMask" ${!lockUnmasked && extractOpts.obfuscateLabels ? "checked" : ""} ${lockUnmasked ? "disabled" : ""} /> Mask detected labels in image</label>
+          <label class="check-label"><input type="checkbox" id="wbPopOptMask" data-wb-opt="obfuscateLabels" ${!lockUnmasked && extractOpts.obfuscateLabels ? "checked" : ""} ${lockUnmasked ? "disabled" : ""} /> Mask detected labels in image</label>
           <label class="check-label"><input type="checkbox" id="wbOptCoords" ${extractOpts.emitCoords ? "checked" : ""} /> Pre-load label coordinates</label>
           <label class="check-label"><input type="checkbox" id="wbOptCaption" ${extractOpts.includeCaption ? "checked" : ""} /> Bake caption into bitmap</label>
-          <label class="check-label"><input type="checkbox" id="wbOptTightMasks" ${extractOpts.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
+          <label class="check-label"><input type="checkbox" id="wbPopOptTightMasks" data-wb-opt="tightLabelMasks" ${extractOpts.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
           <label class="check-label"><input type="checkbox" id="wbOptSplit" ${extractOpts.splitPanels ? "checked" : ""} /> Split multi-panel subfigures (A, B, C)</label>
           <label class="check-label"><input type="checkbox" id="wbOptVectors" ${extractOpts.preserveVectors ? "checked" : ""} /> Preserve crisp vector SVG</label>
         </div>
@@ -1078,6 +1136,11 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
       rightInspectorCollapsed ? "right-collapsed" : ""
     ].filter(Boolean).join(" ");
 
+    cleanupPageStage?.();
+    cleanupPageStage = null;
+    cleanupMaskStage?.();
+    cleanupMaskStage = null;
+
     containerEl.innerHTML = `
       <div class="pdf-wb-shell">
         <div class="pdf-wb-topbar">
@@ -1117,7 +1180,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
               </div>
             ` : ""}
 
-            ${busyMessage ? `<span class="pill" style="font-size:11px;">${esc(busyMessage)}</span>` : ""}
+            <span id="wbBusyBannerText" class="pill ${busyMessage ? "" : "hidden"}" style="font-size:11px;">${esc(busyMessage)}</span>
           </div>
 
           <div class="row gap-6 wrap">
@@ -1656,10 +1719,15 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
     containerEl.querySelector("#wbOptFormat")?.addEventListener("change", (e) => {
       extractOpts.format = e.target.value || "png";
     });
-    containerEl.querySelector("#wbOptMask")?.addEventListener("change", (e) => {
-      extractOpts.obfuscateLabels = disallowsBakedObfuscation(context?.specTopic) ? false : e.target.checked;
-      if (stage === "masks") render();
-    });
+    for (const cb of containerEl.querySelectorAll("[data-wb-opt='obfuscateLabels']")) {
+      cb.addEventListener("change", (e) => {
+        extractOpts.obfuscateLabels = disallowsBakedObfuscation(context?.specTopic) ? false : e.target.checked;
+        for (const other of containerEl.querySelectorAll("[data-wb-opt='obfuscateLabels']")) {
+          if (other !== e.target) other.checked = extractOpts.obfuscateLabels;
+        }
+        if (stage === "masks") render();
+      });
+    }
     containerEl.querySelector("#wbOptCoords")?.addEventListener("change", (e) => {
       extractOpts.emitCoords = e.target.checked;
     });
@@ -1672,9 +1740,14 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
     containerEl.querySelector("#wbOptVectors")?.addEventListener("change", (e) => {
       extractOpts.preserveVectors = e.target.checked;
     });
-    containerEl.querySelector("#wbOptTightMasks")?.addEventListener("change", (e) => {
-      extractOpts.tightLabelMasks = e.target.checked;
-    });
+    for (const cb of containerEl.querySelectorAll("[data-wb-opt='tightLabelMasks']")) {
+      cb.addEventListener("change", (e) => {
+        extractOpts.tightLabelMasks = e.target.checked;
+        for (const other of containerEl.querySelectorAll("[data-wb-opt='tightLabelMasks']")) {
+          if (other !== e.target) other.checked = extractOpts.tightLabelMasks;
+        }
+      });
+    }
     const onMaskStyleChange = (e) => {
       extractOpts.maskStyle = e.target.value || "solid";
       if (stage === "masks") render();
@@ -1726,7 +1799,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
       render();
     });
 
-    bindPageBoxInteractions(containerEl, {
+    cleanupPageStage = bindPageBoxInteractions(containerEl, {
       pageFigs,
       renderedPage,
       docState,
@@ -1743,7 +1816,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
       render
     });
 
-    bindMaskStageInteractions(containerEl, {
+    cleanupMaskStage = bindMaskStageInteractions(containerEl, {
       stage,
       selectedFigureId,
       figureDetail,
@@ -1813,9 +1886,8 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
       return `PDF Workbench · ${context.specLabel || context.specTopic}`;
     },
     setProgress: (payload) => {
-      if (!active || !payload?.message) return;
-      busyMessage = payload.message;
-      render();
+      if (!active || !payload) return;
+      updateProgressInPlace(payload);
     },
     clearCacheState: () => {
       docState = null;
@@ -1830,6 +1902,10 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
       onKeyDownHandler = (e) => {
         if (!active) return;
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          const target = e.target;
+          const tag = target?.tagName || "";
+          if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || target?.isContentEditable) return;
+          if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
           e.preventDefault();
           void handleApplyOrExport();
         }
@@ -1845,6 +1921,10 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
     onDeactivate: () => {
       active = false;
       activePopover = null;
+      cleanupPageStage?.();
+      cleanupPageStage = null;
+      cleanupMaskStage?.();
+      cleanupMaskStage = null;
       if (onKeyDownHandler) {
         window.removeEventListener("keydown", onKeyDownHandler);
         onKeyDownHandler = null;

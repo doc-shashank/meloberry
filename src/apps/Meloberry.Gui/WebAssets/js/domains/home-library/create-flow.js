@@ -104,9 +104,6 @@ export function createCreateFlowController(
       toast("Add at least one component before exporting.", "warn");
       return;
     }
-    if (stage === "organize") {
-      triggerAutoLocalSync(true);
-    }
     const prevIdx = STAGE_ORDER.indexOf(stage);
     const nextIdx = STAGE_ORDER.indexOf(nextStage);
     slideDir = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx
@@ -537,6 +534,14 @@ export function createCreateFlowController(
     goBack,
     startNewSession,
     openExistingSession,
+    openSpec: (compId, specId) => {
+      if (stage !== "organize") {
+        stage = "organize";
+        slideDir = "none";
+        render();
+      }
+      cleanupStage?.openSpec?.(compId, specId);
+    },
     onDeactivate: () => {
       active = false;
       renderToken++;

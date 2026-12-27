@@ -417,7 +417,7 @@
     const savedValuesByProfile = {};
 
     const $ = id => document.getElementById(id);
-    const edStageEl = $('edStage'), previewStageEl = $('previewStage'), previewScrollEl = $('previewScroll');
+    const edStageEl = $('edStage'), previewStageEl = $('previewStage');
     const specPickerBtn = $('specPickerBtn'), specPickerCat = $('specPickerCat'), specPickerLabel = $('specPickerLabel');
     const specPickerMenu = $('specPickerMenu'), specSearchInput = $('specSearchInput'), specPickerList = $('specPickerList');
     const stageBreadcrumbEl = $('stageBreadcrumb'), stageHintEl = $('stageHint'), imageScopeHostEl = $('imageScopeHost'), stageQuickActionsEl = $('stageQuickActions');
@@ -443,14 +443,6 @@
       window.addEventListener('beforeunload', e => { if (isDirty) { e.preventDefault(); e.returnValue = ''; } });
     }
 
-    function hasProfileChanges(p) {
-      const keys = new Set([...Object.keys(valuesByProfile[p] || {}), ...Object.keys(savedValuesByProfile[p] || {})]);
-      return Array.from(keys).some(k => String(valuesByProfile[p]?.[k] ?? '') !== String(savedValuesByProfile[p]?.[k] ?? ''));
-    }
-    function hasProfileNonDefault(p) {
-      const specs = specsByProfile[p] || {};
-      return Object.keys(specs).some(k => String(valuesByProfile[p]?.[k] ?? specs[k].defaultValue) !== String(specs[k].defaultValue));
-    }
     function hasUnsavedChanges() {
       return allProfileKeys.some(p => {
         const keys = new Set([...Object.keys(valuesByProfile[p] || {}), ...Object.keys(savedValuesByProfile[p] || {})]);
