@@ -1,37 +1,21 @@
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Meloberry.Application.Media;
 using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
+using SkiaSharp;
 
 namespace Meloberry.Infrastructure.Media;
 
 /// <summary>
-/// Zero-NuGet native Windows GDI+ raster image processor providing header dimension probing,
+/// Cross-platform SkiaSharp raster image processor providing header dimension probing,
 /// persistent SHA-256 cached thumbnail generation (<c>{Uploads}/.thumbs/</c>), and web-ready
-/// image downscaling / JPEG compression.
+/// image downscaling / compression (PNG, JPEG, WebP).
 /// </summary>
 public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions) : IImageProcessor
 {
-    private const int PixelFormatAlphaFlag = 0x00040000;
-    private const int PixelFormat24bppRgb = 0x00021808;
-    private const int PixelFormat32bppArgb = 0x0026200A;
-    private const int InterpolationModeHighQualityBicubic = 7;
-    private const int SmoothingModeHighQuality = 4;
-    private const int PixelOffsetModeHighQuality = 4;
-    private const int CompositingQualityHighQuality = 2;
-    private const int EncoderParameterValueTypeLong = 4;
+    private static readonly SKSamplingOptions HighQualitySampling = new(SKCubicResampler.Mitchell);
 
-    private static readonly Guid PngEncoderClsid = new("557CF406-1A04-11D3-9A73-0000F81EF32E");
-    private static readonly Guid JpegEncoderClsid = new("557CF401-1A04-11D3-9A73-0000F81EF32E");
-    private static readonly Guid EncoderQualityGuid = new("1D5BE4B5-FA4A-452D-9CDD-5DB35105E7EB");
-
-    private static readonly Lock InitLock = new();
-    private static bool _gdiInitialized;
-    private static bool _gdiAvailable;
-    private static nint _gdiToken;
-
-    public bool IsSupported => OperatingSystem.IsWindows() && EnsureGdiPlusInitialized();
+    public bool IsSupported => true;
 
     public Task<Result<ImageDimensions>> ProbeDimensionsAsync(
         string filePath,
@@ -44,17 +28,15 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
         if (MediaFileProbe.TryProbeRasterDimensions(filePath, out int w, out int h))
             return Task.FromResult(Result<ImageDimensions>.Success(new ImageDimensions(w, h)));
 
-        if (IsSupported && TryLoadGdiImage(filePath, out nint img))
+        try
         {
-            try
-            {
-                if (GdipGetImageWidth(img, out uint gw) == 0 && GdipGetImageHeight(img, out uint gh) == 0 && gw > 0 && gh > 0)
-                    return Task.FromResult(Result<ImageDimensions>.Success(new ImageDimensions((int)gw, (int)gh)));
-            }
-            finally
-            {
-                _ = GdipDisposeImage(img);
-            }
+            using var codec = SKCodec.Create(filePath);
+            if (codec is not null && codec.Info.Width > 0 && codec.Info.Height > 0)
+                return Task.FromResult(Result<ImageDimensions>.Success(new ImageDimensions(codec.Info.Width, codec.Info.Height)));
+        }
+        catch
+        {
+            // Fall through to validation error
         }
 
         return Task.FromResult(Result<ImageDimensions>.Failure(
@@ -99,21 +81,12 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
             return new ThumbnailResult(fullSource, origW, origH, FromCache: true);
         }
 
-        if (!IsSupported)
-        {
-            return new ThumbnailResult(
-                fullSource,
-                origW > 0 ? origW : targetMax,
-                origH > 0 ? origH : targetMax,
-                FromCache: false);
-        }
-
         return await Task.Run<Result<ThumbnailResult>>(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!TryLoadGdiImage(fullSource, out nint srcImg))
+            using var srcBmp = TryDecodeBitmap(fullSource);
+            if (srcBmp is null || srcBmp.Width <= 0 || srcBmp.Height <= 0)
             {
-                // Format unsupported by GDI+ (e.g., WebP) -> fall back safely to original file
                 return new ThumbnailResult(
                     fullSource,
                     origW > 0 ? origW : targetMax,
@@ -121,41 +94,32 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
                     FromCache: false);
             }
 
+            var (tw, th) = ComputeFitDimensions(srcBmp.Width, srcBmp.Height, targetMax);
+            bool hasAlpha = HasMeaningfulAlpha(srcBmp);
+            string destPath = hasAlpha ? thumbPng : thumbJpg;
+            string tmpPath = Path.Combine(thumbsDir, $".tmp_{Guid.NewGuid():N}{(hasAlpha ? ".png" : ".jpg")}");
+
             try
             {
-                if (GdipGetImageWidth(srcImg, out uint sw) != 0 || GdipGetImageHeight(srcImg, out uint sh) != 0 || sw == 0 || sh == 0)
-                    return new Error("Media.DecodeFailed", $"Failed to inspect '{fullSource}' dimensions.", ErrorType.Failure);
-
-                var (tw, th) = ComputeFitDimensions((int)sw, (int)sh, targetMax);
-                bool hasAlpha = HasMeaningfulAlpha(srcImg, (int)sw, (int)sh);
-                string destPath = hasAlpha ? thumbPng : thumbJpg;
-                string tmpPath = Path.Combine(thumbsDir, $".tmp_{Guid.NewGuid():N}{(hasAlpha ? ".png" : ".jpg")}");
+                var format = hasAlpha ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Jpeg;
+                var saveErr = RenderResizedToFile(srcBmp, tw, th, tmpPath, format, quality: 82, preserveAlpha: hasAlpha);
+                if (saveErr is not null)
+                    return saveErr;
 
                 try
                 {
-                    var saveErr = RenderResizedToFile(srcImg, tw, th, tmpPath, asJpeg: !hasAlpha, jpegQuality: 82, preserveAlpha: hasAlpha);
-                    if (saveErr is not null)
-                        return saveErr;
-
-                    try
-                    {
-                        File.Move(tmpPath, destPath, overwrite: true);
-                    }
-                    catch (IOException) when (File.Exists(destPath))
-                    {
-                        TryDeleteFile(tmpPath);
-                    }
-
-                    return new ThumbnailResult(destPath, tw, th, FromCache: false);
+                    File.Move(tmpPath, destPath, overwrite: true);
                 }
-                finally
+                catch (IOException) when (File.Exists(destPath))
                 {
                     TryDeleteFile(tmpPath);
                 }
+
+                return new ThumbnailResult(destPath, tw, th, FromCache: false);
             }
             finally
             {
-                _ = GdipDisposeImage(srcImg);
+                TryDeleteFile(tmpPath);
             }
         }, cancellationToken);
     }
@@ -192,18 +156,11 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
                 WasModified: false);
         }
 
-        if (!IsSupported)
-        {
-            return new Error(
-                "Media.ImageProcessingUnavailable",
-                "Native image optimization requires Windows GDI+.",
-                ErrorType.Failure);
-        }
-
         return await Task.Run<Result<ImageOptimizationResult>>(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!TryLoadGdiImage(fullSource, out nint srcImg))
+            using var srcBmp = TryDecodeBitmap(fullSource);
+            if (srcBmp is null || srcBmp.Width <= 0 || srcBmp.Height <= 0)
             {
                 return new Error(
                     "Media.InvalidImage",
@@ -211,82 +168,82 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
                     ErrorType.Validation);
             }
 
-            try
+            int origW = srcBmp.Width;
+            int origH = srcBmp.Height;
+            int maxDim = Math.Clamp(opts.MaxDimensionPx, 256, 8192);
+            int quality = Math.Clamp(opts.JpegQuality, 40, 100);
+            var (targetW, targetH) = ComputeFitDimensions(origW, origH, maxDim);
+            bool needsResize = targetW < origW || targetH < origH;
+
+            bool isBmp = srcExt == ".bmp";
+            bool isPng = srcExt == ".png";
+            bool isJpg = srcExt is ".jpg" or ".jpeg";
+            bool isWebp = srcExt == ".webp";
+            bool hasAlpha = HasMeaningfulAlpha(srcBmp);
+            bool convertToJpeg = isJpg ||
+                (opts.ConvertLargePngPhotosToJpeg && (isPng || isBmp) && !hasAlpha);
+
+            string desiredExt = convertToJpeg
+                ? ".jpg"
+                : (isWebp ? ".webp" : (isBmp ? ".png" : srcExt));
+            if (desiredExt is not (".jpg" or ".png" or ".webp"))
+                desiredExt = ".png";
+
+            if (!needsResize && !isBmp && !convertToJpeg && (isPng || isWebp))
             {
-                if (GdipGetImageWidth(srcImg, out uint sw) != 0 || GdipGetImageHeight(srcImg, out uint sh) != 0 || sw == 0 || sh == 0)
-                    return new Error("Media.DecodeFailed", $"Could not read dimensions of '{fullSource}'.", ErrorType.Failure);
-
-                int origW = (int)sw;
-                int origH = (int)sh;
-                int maxDim = Math.Clamp(opts.MaxDimensionPx, 256, 8192);
-                int quality = Math.Clamp(opts.JpegQuality, 40, 100);
-                var (targetW, targetH) = ComputeFitDimensions(origW, origH, maxDim);
-                bool needsResize = targetW < origW || targetH < origH;
-
-                bool isBmp = srcExt == ".bmp";
-                bool isPng = srcExt == ".png";
-                bool isJpg = srcExt is ".jpg" or ".jpeg";
-                bool hasAlpha = HasMeaningfulAlpha(srcImg, origW, origH);
-                bool convertToJpeg = isJpg ||
-                    (opts.ConvertLargePngPhotosToJpeg && (isPng || isBmp) && !hasAlpha);
-
-                string desiredExt = convertToJpeg ? ".jpg" : (isBmp ? ".png" : srcExt);
-                if (desiredExt is not (".jpg" or ".png"))
-                    desiredExt = ".png";
-
-                Directory.CreateDirectory(fullDestDir);
-                string actualDest = Path.Combine(fullDestDir, $"opt_{Guid.NewGuid():N}{desiredExt}");
-
-                if (!needsResize && !isBmp && !convertToJpeg && isPng)
-                {
-                    return new ImageOptimizationResult(
-                        OutputFilePath: fullSource,
-                        OutputExtension: srcExt,
-                        OriginalBytes: origBytes,
-                        OptimizedBytes: origBytes,
-                        OriginalWidth: origW,
-                        OriginalHeight: origH,
-                        OptimizedWidth: origW,
-                        OptimizedHeight: origH,
-                        WasModified: false);
-                }
-
-                var saveErr = RenderResizedToFile(srcImg, targetW, targetH, actualDest, asJpeg: desiredExt == ".jpg", jpegQuality: quality, preserveAlpha: hasAlpha);
-                if (saveErr is not null)
-                    return saveErr;
-
-                long newBytes = new FileInfo(actualDest).Length;
-                bool formatConverted = !string.Equals(desiredExt, srcExt, StringComparison.OrdinalIgnoreCase);
-                if (!formatConverted && newBytes >= origBytes)
-                {
-                    TryDeleteFile(actualDest);
-                    return new ImageOptimizationResult(
-                        OutputFilePath: fullSource,
-                        OutputExtension: srcExt,
-                        OriginalBytes: origBytes,
-                        OptimizedBytes: origBytes,
-                        OriginalWidth: origW,
-                        OriginalHeight: origH,
-                        OptimizedWidth: origW,
-                        OptimizedHeight: origH,
-                        WasModified: false);
-                }
-
                 return new ImageOptimizationResult(
-                    OutputFilePath: actualDest,
-                    OutputExtension: desiredExt,
+                    OutputFilePath: fullSource,
+                    OutputExtension: srcExt,
                     OriginalBytes: origBytes,
-                    OptimizedBytes: newBytes,
+                    OptimizedBytes: origBytes,
                     OriginalWidth: origW,
                     OriginalHeight: origH,
-                    OptimizedWidth: targetW,
-                    OptimizedHeight: targetH,
-                    WasModified: true);
+                    OptimizedWidth: origW,
+                    OptimizedHeight: origH,
+                    WasModified: false);
             }
-            finally
+
+            Directory.CreateDirectory(fullDestDir);
+            string actualDest = Path.Combine(fullDestDir, $"opt_{Guid.NewGuid():N}{desiredExt}");
+
+            var targetFormat = desiredExt switch
             {
-                _ = GdipDisposeImage(srcImg);
+                ".jpg" => SKEncodedImageFormat.Jpeg,
+                ".webp" => SKEncodedImageFormat.Webp,
+                _ => SKEncodedImageFormat.Png
+            };
+
+            var saveErr = RenderResizedToFile(srcBmp, targetW, targetH, actualDest, targetFormat, quality, preserveAlpha: hasAlpha);
+            if (saveErr is not null)
+                return saveErr;
+
+            long newBytes = new FileInfo(actualDest).Length;
+            bool formatConverted = !string.Equals(desiredExt, srcExt, StringComparison.OrdinalIgnoreCase);
+            if (!formatConverted && newBytes >= origBytes)
+            {
+                TryDeleteFile(actualDest);
+                return new ImageOptimizationResult(
+                    OutputFilePath: fullSource,
+                    OutputExtension: srcExt,
+                    OriginalBytes: origBytes,
+                    OptimizedBytes: origBytes,
+                    OriginalWidth: origW,
+                    OriginalHeight: origH,
+                    OptimizedWidth: origW,
+                    OptimizedHeight: origH,
+                    WasModified: false);
             }
+
+            return new ImageOptimizationResult(
+                OutputFilePath: actualDest,
+                OutputExtension: desiredExt,
+                OriginalBytes: origBytes,
+                OptimizedBytes: newBytes,
+                OriginalWidth: origW,
+                OriginalHeight: origH,
+                OptimizedWidth: targetW,
+                OptimizedHeight: targetH,
+                WasModified: true);
         }, cancellationToken);
     }
 
@@ -324,141 +281,76 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
         return Convert.ToHexStringLower(hash);
     }
 
-    private static bool HasMeaningfulAlpha(nint srcImg, int width, int height)
+    private static SKBitmap? TryDecodeBitmap(string filePath)
     {
-        if (GdipGetImagePixelFormat(srcImg, out int fmt) != 0)
-            return false;
-        if ((fmt & PixelFormatAlphaFlag) == 0)
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return SKBitmap.Decode(fs);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool HasMeaningfulAlpha(SKBitmap srcBmp)
+    {
+        if (srcBmp.AlphaType == SKAlphaType.Opaque)
             return false;
 
-        // Sample an up to 16x16 grid across the image to detect true transparency quickly
+        int width = srcBmp.Width;
+        int height = srcBmp.Height;
         int stepX = Math.Max(1, width / 16);
         int stepY = Math.Max(1, height / 16);
         for (int y = 0; y < height; y += stepY)
         {
             for (int x = 0; x < width; x += stepX)
             {
-                if (GdipBitmapGetPixel(srcImg, x, y, out uint argb) == 0)
-                {
-                    if ((argb >> 24) < 250)
-                        return true;
-                }
+                if (srcBmp.GetPixel(x, y).Alpha < 250)
+                    return true;
             }
         }
         return false;
     }
 
-    private static Error? RenderResizedToFile(nint srcImg, int targetW, int targetH, string destPath, bool asJpeg, int jpegQuality, bool preserveAlpha = true)
+    private static Error? RenderResizedToFile(
+        SKBitmap srcBmp,
+        int targetW,
+        int targetH,
+        string destPath,
+        SKEncodedImageFormat format,
+        int quality,
+        bool preserveAlpha)
     {
-        int pixelFormat = (!asJpeg && !preserveAlpha) ? PixelFormat24bppRgb : PixelFormat32bppArgb;
-        if (GdipCreateBitmapFromScan0(targetW, targetH, 0, pixelFormat, nint.Zero, out nint destBmp) != 0 || destBmp == nint.Zero)
-            return new Error("Media.EncodeFailed", "Failed to allocate destination bitmap.", ErrorType.Failure);
+        bool opaqueOutput = format == SKEncodedImageFormat.Jpeg || !preserveAlpha;
+        var destInfo = new SKImageInfo(
+            targetW,
+            targetH,
+            SKColorType.Rgba8888,
+            opaqueOutput ? SKAlphaType.Opaque : SKAlphaType.Premul);
 
-        try
+        using var destBmp = new SKBitmap(destInfo);
+        using (var canvas = new SKCanvas(destBmp))
         {
-            if (GdipGetImageGraphicsContext(destBmp, out nint gfx) != 0 || gfx == nint.Zero)
-                return new Error("Media.EncodeFailed", "Failed to create graphics context.", ErrorType.Failure);
-
-            try
-            {
-                _ = GdipSetInterpolationMode(gfx, InterpolationModeHighQualityBicubic);
-                _ = GdipSetSmoothingMode(gfx, SmoothingModeHighQuality);
-                _ = GdipSetPixelOffsetMode(gfx, PixelOffsetModeHighQuality);
-                _ = GdipSetCompositingQuality(gfx, CompositingQualityHighQuality);
-
-                if (asJpeg)
-                    _ = GdipGraphicsClear(gfx, 0xFFFFFFFFu);
-
-                if (GdipDrawImageRectI(gfx, srcImg, 0, 0, targetW, targetH) != 0)
-                    return new Error("Media.EncodeFailed", "Failed to render resized bitmap.", ErrorType.Failure);
-            }
-            finally
-            {
-                _ = GdipDeleteGraphics(gfx);
-            }
-
-            if (asJpeg)
-            {
-                var clsid = JpegEncoderClsid;
-                nint qualityValPtr = Marshal.AllocHGlobal(sizeof(long));
-                nint encParamsPtr = nint.Zero;
-                try
-                {
-                    Marshal.WriteInt64(qualityValPtr, Math.Clamp(jpegQuality, 1, 100));
-                    var ep = new SingleEncoderParameters
-                    {
-                        Count = 1,
-                        Parameter = new EncoderParameterNative
-                        {
-                            Guid = EncoderQualityGuid,
-                            NumberOfValues = 1,
-                            Type = EncoderParameterValueTypeLong,
-                            Value = qualityValPtr
-                        }
-                    };
-                    encParamsPtr = Marshal.AllocHGlobal(Marshal.SizeOf<SingleEncoderParameters>());
-                    Marshal.StructureToPtr(ep, encParamsPtr, fDeleteOld: false);
-
-                    int saveStatus = GdipSaveImageToFile(destBmp, destPath, ref clsid, encParamsPtr);
-                    if (saveStatus != 0)
-                        return new Error("Media.EncodeFailed", $"GDI+ JPEG save failed with status {saveStatus}.", ErrorType.Failure);
-                }
-                finally
-                {
-                    if (encParamsPtr != nint.Zero) Marshal.FreeHGlobal(encParamsPtr);
-                    Marshal.FreeHGlobal(qualityValPtr);
-                }
-            }
+            if (opaqueOutput)
+                canvas.Clear(SKColors.White);
             else
-            {
-                var clsid = PngEncoderClsid;
-                int saveStatus = GdipSaveImageToFile(destBmp, destPath, ref clsid, nint.Zero);
-                if (saveStatus != 0)
-                    return new Error("Media.EncodeFailed", $"GDI+ PNG save failed with status {saveStatus}.", ErrorType.Failure);
-            }
+                canvas.Clear(SKColors.Transparent);
 
-            return null;
+            using var srcImg = SKImage.FromBitmap(srcBmp);
+            var destRect = new SKRect(0, 0, targetW, targetH);
+            canvas.DrawImage(srcImg, destRect, HighQualitySampling);
         }
-        finally
-        {
-            _ = GdipDisposeImage(destBmp);
-        }
-    }
 
-    private static bool TryLoadGdiImage(string filePath, out nint image)
-    {
-        image = nint.Zero;
-        try
-        {
-            int status = GdipLoadImageFromFile(filePath, out image);
-            return status == 0 && image != nint.Zero;
-        }
-        catch
-        {
-            image = nint.Zero;
-            return false;
-        }
-    }
+        using var outImg = SKImage.FromBitmap(destBmp);
+        using var encoded = outImg.Encode(format, Math.Clamp(quality, 1, 100));
+        if (encoded is null)
+            return new Error("Media.EncodeFailed", $"SkiaSharp failed to encode {format} image.", ErrorType.Failure);
 
-    private static bool EnsureGdiPlusInitialized()
-    {
-        if (_gdiInitialized) return _gdiAvailable;
-        lock (InitLock)
-        {
-            if (_gdiInitialized) return _gdiAvailable;
-            try
-            {
-                var input = new GdiplusStartupInput { GdiplusVersion = 1 };
-                int status = GdiplusStartup(out _gdiToken, ref input, out _);
-                _gdiAvailable = status == 0;
-            }
-            catch
-            {
-                _gdiAvailable = false;
-            }
-            _gdiInitialized = true;
-            return _gdiAvailable;
-        }
+        using var outStream = File.Open(destPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        encoded.SaveTo(outStream);
+        return null;
     }
 
     private static void TryDeleteFile(string path)
@@ -470,87 +362,4 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
         }
         catch { }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct GdiplusStartupInput
-    {
-        public uint GdiplusVersion;
-        public nint DebugEventCallback;
-        public int SuppressBackgroundThread;
-        public int SuppressExternalCodecs;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct GdiplusStartupOutput
-    {
-        public nint NotificationHook;
-        public nint NotificationUnhook;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct EncoderParameterNative
-    {
-        public Guid Guid;
-        public uint NumberOfValues;
-        public uint Type;
-        public nint Value;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SingleEncoderParameters
-    {
-        public uint Count;
-        public EncoderParameterNative Parameter;
-    }
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdiplusStartup(out nint token, ref GdiplusStartupInput input, out GdiplusStartupOutput output);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
-    private static extern int GdipLoadImageFromFile(string filename, out nint image);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipGetImageWidth(nint image, out uint width);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipGetImageHeight(nint image, out uint height);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipGetImagePixelFormat(nint image, out int format);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipBitmapGetPixel(nint bitmap, int x, int y, out uint argb);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipCreateBitmapFromScan0(int width, int height, int stride, int format, nint scan0, out nint bitmap);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipGetImageGraphicsContext(nint image, out nint graphics);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipSetInterpolationMode(nint graphics, int interpolationMode);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipSetSmoothingMode(nint graphics, int smoothingMode);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipSetPixelOffsetMode(nint graphics, int pixelOffsetMode);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipSetCompositingQuality(nint graphics, int compositingQuality);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipGraphicsClear(nint graphics, uint color);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipDrawImageRectI(nint graphics, nint image, int x, int y, int width, int height);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
-    private static extern int GdipSaveImageToFile(nint image, string filename, ref Guid clsidEncoder, nint encoderParams);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipDeleteGraphics(nint graphics);
-
-    [DllImport("gdiplus.dll", ExactSpelling = true)]
-    private static extern int GdipDisposeImage(nint image);
 }

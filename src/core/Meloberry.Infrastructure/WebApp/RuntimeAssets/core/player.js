@@ -633,6 +633,8 @@ bindLongPress(nextBtn, { delayMs: 550, preventContextMenu: false, canTrigger: ()
 continueSessionBtn.addEventListener('click', () => earlyFinishModal.classList.add('hidden'));
 finishBtn.addEventListener('click', () => { earlyFinishModal.classList.add('hidden'); openFinishScreen(true); });
 let _searchIndexCache = null;
+let _miniSearchCache = null;
+let _searchEntryById = null;
 function getSearchIndex() {
   if (_searchIndexCache) return _searchIndexCache;
   const entries = [];
@@ -654,6 +656,7 @@ function getSearchIndex() {
         if (rawText) {
           const badge = b.kind === 'table' ? 'TABLE' : (b.kind === 'callout' ? 'CALLOUT' : (b.kind === 'diagram-explore' ? 'DIAGRAM' : (b.kind === 'reveal' ? 'REVEAL' : (b.kind === 'image' ? 'FIGURE' : 'ARTICLE'))));
           entries.push({
+            id: entries.length,
             slideIdx, qIdx: null, blockId: b.id, leafId: slide.id, kind: 'article', badge,
             componentTitle: slideName, title: b.title || b.table?.title || b.diagramExplore?.title || b.reveal?.title || slideName,
             refKey: slide.refKey || '', titleLower: (slideName + ' ' + (b.title || '')).toLowerCase(),
@@ -673,6 +676,7 @@ function getSearchIndex() {
         const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
         if (rawText) {
           entries.push({
+            id: entries.length,
             slideIdx, qIdx: null, blockId: b.id, leafId: slide.id, kind: 'article', badge: 'CASE VIGNETTE',
             componentTitle: slideName, title: b.title || slideName,
             refKey: slide.refKey || '', titleLower: (slideName + ' ' + (b.title || '')).toLowerCase(),
@@ -686,6 +690,7 @@ function getSearchIndex() {
         const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
         if (rawText) {
           entries.push({
+            id: entries.length,
             slideIdx, qIdx, blockId: null, leafId: q.id, kind: 'question', badge: `Q${qIdx + 1} • ${getHumanKindLabel(q.kind).toUpperCase()}`,
             componentTitle: slideName, title: `${slideName} • Q${qIdx + 1}`,
             refKey: q.refKey || '', titleLower: (slideName + ' q' + (qIdx + 1) + ' ' + getHumanKindLabel(q.kind)).toLowerCase(),
@@ -700,6 +705,7 @@ function getSearchIndex() {
         const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
         if (rawText) {
           entries.push({
+            id: entries.length,
             slideIdx, qIdx, blockId: null, leafId: q.id, kind: 'question', badge: `Q${qIdx + 1} • ${getHumanKindLabel(q.kind).toUpperCase()}`,
             componentTitle: slideName, title: `${slideName} • Q${qIdx + 1}`,
             refKey: q.refKey || '', titleLower: (slideName + ' q' + (qIdx + 1) + ' ' + getHumanKindLabel(q.kind)).toLowerCase(),
@@ -713,6 +719,7 @@ function getSearchIndex() {
       const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
       if (rawText) {
         entries.push({
+          id: entries.length,
           slideIdx, qIdx: null, blockId: null, leafId: slide.id, kind: 'question', badge: getHumanKindLabel(slide.kind).toUpperCase(),
           componentTitle: slideName, title: slideName,
           refKey: slide.refKey || '', titleLower: (slideName + ' ' + getHumanKindLabel(slide.kind)).toLowerCase(),
@@ -722,7 +729,74 @@ function getSearchIndex() {
     }
   });
   _searchIndexCache = entries;
+  _searchEntryById = new Map(entries.map(e => [e.id, e]));
+  if (typeof MiniSearch === 'function') {
+    const engine = new MiniSearch({
+      idField: 'id',
+      fields: ['title', 'refKey', 'componentTitle', 'rawText'],
+      storeFields: [],
+      searchOptions: {
+        boost: { title: 3, refKey: 2.5, componentTitle: 1.5, rawText: 1 },
+        prefix: true,
+        fuzzy: term => (term.length > 3 ? 0.2 : false),
+        combineWith: 'AND'
+      }
+    });
+    engine.addAll(entries);
+    _miniSearchCache = engine;
+  }
   return entries;
+}
+
+function querySearchEntries(rawQ, tokens) {
+  const allEntries = getSearchIndex();
+  if (!rawQ || tokens.length === 0) {
+    return { entries: allEntries, highlightTermsById: null };
+  }
+  const q = rawQ.toLowerCase();
+  const highlightTermsById = new Map();
+  if (_miniSearchCache && _searchEntryById) {
+    let hits = _miniSearchCache.search(rawQ, {
+      boost: { title: 3, refKey: 2.5, componentTitle: 1.5, rawText: 1 },
+      prefix: true,
+      fuzzy: term => (term.length > 3 ? 0.2 : false),
+      combineWith: 'AND'
+    });
+    if (hits.length === 0 && tokens.length > 1) {
+      hits = _miniSearchCache.search(rawQ, {
+        boost: { title: 3, refKey: 2.5, componentTitle: 1.5, rawText: 1 },
+        prefix: true,
+        fuzzy: 0.25,
+        combineWith: 'OR'
+      });
+    }
+    const seen = new Set();
+    const entries = [];
+    for (const hit of hits) {
+      const entry = _searchEntryById.get(hit.id);
+      if (!entry || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      entries.push(entry);
+      const terms = Array.isArray(hit.terms) && hit.terms.length > 0 ? hit.terms : tokens;
+      highlightTermsById.set(entry.id, terms);
+    }
+    // Supplement with exact substring matches for symbolic/formula tokens MiniSearch strips
+    for (const entry of allEntries) {
+      if (seen.has(entry.id)) continue;
+      if (tokens.every(t => entry.lower.includes(t) || entry.titleLower.includes(t) || (entry.refKey && entry.refKey.toLowerCase().includes(t)))) {
+        seen.add(entry.id);
+        entries.push(entry);
+        highlightTermsById.set(entry.id, tokens);
+      }
+    }
+    return { entries, highlightTermsById };
+  }
+  const matched = allEntries
+    .filter(item => tokens.every(t => item.lower.includes(t) || item.titleLower.includes(t)))
+    .map(item => ({ item, score: scoreSearchEntry(item, tokens, q) }))
+    .sort((a, b) => b.score - a.score || a.item.slideIdx - b.item.slideIdx)
+    .map(x => x.item);
+  return { entries: matched, highlightTermsById: null };
 }
 
 let activeSearchIdx = 0;
@@ -764,12 +838,8 @@ function matchesSearchFilter(item, filterId) {
   return true;
 }
 
-function renderSearchFilters(tokens) {
+function renderSearchFilters(textMatched) {
   if (!searchFiltersEl) return;
-  const idx = getSearchIndex();
-  const textMatched = tokens.length === 0
-    ? idx
-    : idx.filter(item => tokens.every(t => item.lower.includes(t)));
   searchFiltersEl.innerHTML = '';
   SEARCH_FILTERS.forEach(f => {
     const count = textMatched.filter(it => matchesSearchFilter(it, f.id)).length;
@@ -860,19 +930,11 @@ function renderSearchResults() {
   if (searchClearBtn) searchClearBtn.classList.toggle('hidden', rawQ.length === 0);
   const q = rawQ.toLowerCase();
   const tokens = q.split(/\s+/).filter(Boolean);
-  renderSearchFilters(tokens);
+  const { entries: textMatched, highlightTermsById } = querySearchEntries(rawQ, tokens);
+  renderSearchFilters(textMatched);
 
-  const filtered = getSearchIndex().filter(item =>
-    matchesSearchFilter(item, activeSearchFilter) &&
-    (tokens.length === 0 || tokens.every(t => item.lower.includes(t))));
-
-  currentSearchMatches = tokens.length === 0
-    ? filtered.slice(0, 40)
-    : filtered
-        .map(item => ({ item, score: scoreSearchEntry(item, tokens, q) }))
-        .sort((a, b) => b.score - a.score || a.item.slideIdx - b.item.slideIdx)
-        .map(x => x.item)
-        .slice(0, 40);
+  const filtered = textMatched.filter(item => matchesSearchFilter(item, activeSearchFilter));
+  currentSearchMatches = filtered.slice(0, 40);
 
   if (activeSearchIdx >= currentSearchMatches.length) activeSearchIdx = Math.max(0, currentSearchMatches.length - 1);
   if (searchMetaEl) {
@@ -890,7 +952,8 @@ function renderSearchResults() {
     return;
   }
   currentSearchMatches.forEach((item, idx) => {
-    searchResultsEl.appendChild(buildSearchItemButton(item, idx, tokens));
+    const matchTokens = highlightTermsById?.get(item.id) || tokens;
+    searchResultsEl.appendChild(buildSearchItemButton(item, idx, matchTokens));
   });
 }
 

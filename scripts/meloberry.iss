@@ -77,6 +77,7 @@ Type: filesandordirs; Name: "{app}\docs"
 
 [Files]
 Source: "..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app\meloberry\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\docs\GUI.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\cli\*.md"; DestDir: "{app}\docs\cli"; Flags: ignoreversion

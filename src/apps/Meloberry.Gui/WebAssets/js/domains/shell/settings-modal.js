@@ -168,6 +168,17 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
         </div>
       </div>
     </section>
+
+    <section class="card settings-block">
+      <div class="row-between gap-8 wrap" style="margin-bottom:8px;">
+        <h3 style="margin:0;">Open Source Notice</h3>
+        <button id="btnSettingsCopyOssNotice" class="btn btn-xs btn-ghost" type="button" disabled>Copy Full Notice</button>
+      </div>
+      <div class="muted" style="font-size:12px;margin-bottom:10px;">
+        Meloberry incorporates the following external open-source libraries under their respective licenses.
+      </div>
+      <div id="settingsOssNoticeHost" class="muted" style="font-size:12px;">Loading open-source attributions...</div>
+    </section>
   `;
 
   body.querySelector("#btnSettingsCopyCliPath")?.addEventListener("click", async () => {
@@ -435,6 +446,61 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
       }
     });
   });
+
+  rpc.call("shell.notices.get")
+    .then((notice) => {
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const host = body.querySelector("#settingsOssNoticeHost");
+      const copyBtn = body.querySelector("#btnSettingsCopyOssNotice");
+      if (!host) return;
+      const libs = Array.isArray(notice?.libraries) ? notice.libraries : [];
+      const fullText = String(notice?.noticeText || "");
+      if (libs.length === 0 && !fullText) {
+        host.textContent = "Open-source notice unavailable.";
+        return;
+      }
+
+      host.innerHTML = `
+        <div class="settings-oss-list">
+          ${libs
+            .map(
+              (lib) => `
+            <div class="settings-oss-item">
+              <div class="settings-status-row-head">
+                <strong style="font-size:12.5px;">${esc(lib.name)}</strong>
+                <div class="row gap-6 wrap">
+                  <span class="pill">${esc(lib.version)}</span>
+                  <span class="pill pill-accent">${esc(lib.license)}</span>
+                </div>
+              </div>
+              <div class="muted" style="font-size:11.5px;">${esc(lib.purpose)}</div>
+              ${lib.url ? `<div class="settings-path-text" title="${esc(lib.url)}">${esc(lib.url)}</div>` : ""}
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+        ${fullText ? `
+          <details class="settings-pdf-details" style="margin-top:10px;">
+            <summary>Full Third-Party License Notice (NOTICE.txt)</summary>
+            <pre class="settings-oss-pre">${esc(fullText)}</pre>
+          </details>
+        ` : ""}
+      `;
+
+      if (copyBtn && fullText) {
+        copyBtn.disabled = false;
+        copyBtn.addEventListener("click", async () => {
+          if (await copyToClipboard(fullText)) toast("Open Source Notice copied to clipboard.", "ok");
+          else toast("Could not copy Open Source Notice.", "warn");
+        });
+      }
+    })
+    .catch(() => {
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const host = body.querySelector("#settingsOssNoticeHost");
+      if (host) host.textContent = "Open-source notice unavailable.";
+    });
 
   modal.classList.remove("hidden");
 }

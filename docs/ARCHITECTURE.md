@@ -8,11 +8,11 @@ Meloberry is a **2D Matrix Modular Monolith** combining **Horizontal Clean Archi
 
 | Layer / Project | TFM | Allowed Dependencies | Forbidden Dependencies |
 | :--- | :--- | :--- | :--- |
-| `Meloberry.Domain` | `net10.0` | None (pure .NET BCL) | Any project/NuGet package (`PDFiumCore`, `Microsoft.ML.OnnxRuntime`, `Markdig`, `Microsoft.Data.Sqlite`), `System.Console`, public entity ctors/setters |
-| `Meloberry.Application` | `net10.0` | `Meloberry.Domain`, `Microsoft.Extensions.DependencyInjection.Abstractions` | Infrastructure, CLI, GUI, SQLite, Markdig, `PDFiumCore`, `Microsoft.ML.OnnxRuntime`, `System.Console`, `Environment.GetEnvironmentVariable`, `Directory.GetCurrentDirectory` |
-| `Meloberry.Infrastructure` | `net10.0` | `Meloberry.Application`, `Markdig`, `Microsoft.Data.Sqlite`, `PDFiumCore`, `Microsoft.ML.OnnxRuntime.Managed`, DI Abstractions | CLI, GUI |
-| `Meloberry.Cli` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), DI | Infrastructure / `PDFiumCore` / `Microsoft.ML.OnnxRuntime` outside `Hosting/`, WinRT |
-| `Meloberry.Gui` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), `Microsoft.Web.WebView2`, DI | WinForms, WPF, WinRT, Infrastructure / SQLite / `PDFiumCore` / `Microsoft.ML.OnnxRuntime` outside `Hosting/` |
+| `Meloberry.Domain` | `net10.0` | None (pure .NET BCL) | Any project/NuGet package (`PDFiumCore`, `Microsoft.ML.OnnxRuntime`, `Markdig`, `Microsoft.Data.Sqlite`, `SkiaSharp`), `System.Console`, public entity ctors/setters |
+| `Meloberry.Application` | `net10.0` | `Meloberry.Domain`, `Microsoft.Extensions.DependencyInjection.Abstractions` | Infrastructure, CLI, GUI, SQLite, Markdig, `PDFiumCore`, `Microsoft.ML.OnnxRuntime`, `SkiaSharp`, `System.Console`, `Environment.GetEnvironmentVariable`, `Directory.GetCurrentDirectory` |
+| `Meloberry.Infrastructure` | `net10.0` | `Meloberry.Application`, `Markdig`, `Microsoft.Data.Sqlite`, `PDFiumCore`, `Microsoft.ML.OnnxRuntime.Managed`, `SkiaSharp`, DI Abstractions | CLI, GUI, raw `gdiplus.dll` P/Invoke |
+| `Meloberry.Cli` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), DI | Infrastructure / `PDFiumCore` / `Microsoft.ML.OnnxRuntime` / `SkiaSharp` outside `Hosting/`, WinRT |
+| `Meloberry.Gui` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), `Microsoft.Web.WebView2`, DI | WinForms, WPF, WinRT, Infrastructure / SQLite / `PDFiumCore` / `Microsoft.ML.OnnxRuntime` / `SkiaSharp` outside `Hosting/` |
 
 ---
 

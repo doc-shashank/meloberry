@@ -14,7 +14,8 @@ public sealed class HttpLocalWebHost(
     {
         var norm = relativePath.Replace('\\', '/').TrimStart('/');
         return norm.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) ||
-               norm.StartsWith("katex/fonts/", StringComparison.OrdinalIgnoreCase);
+               norm.StartsWith("katex/fonts/", StringComparison.OrdinalIgnoreCase) ||
+               norm.StartsWith("minisearch/", StringComparison.OrdinalIgnoreCase);
     }
 
     public Uri ReserveEphemeralPreviewUri() =>
