@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Meloberry.Application.Media;
 using Meloberry.Application.Pdf.Analysis;
+using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Cli.Abstractions;
