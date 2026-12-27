@@ -135,8 +135,9 @@ export function bindPageBoxInteractions(containerEl, {
 }) {
   const frame = containerEl.querySelector("#wbPageFrame");
   const overlay = containerEl.querySelector("#wbPageOverlay");
-  if (!frame || !overlay || !renderedPage) return;
+  if (!frame || !overlay || !renderedPage) return () => {};
 
+  let activeCancel = null;
   const pw = Number(frame.dataset.pw) || renderedPage.pageWidthPts || 612;
   const ph = Number(frame.dataset.ph) || renderedPage.pageHeightPts || 792;
 
@@ -144,6 +145,7 @@ export function bindPageBoxInteractions(containerEl, {
     overlay.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
+      activeCancel?.();
       const rect = frame.getBoundingClientRect();
       const startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
       const startY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
@@ -163,10 +165,18 @@ export function bindPageBoxInteractions(containerEl, {
         ghost.style.width = `${Math.abs(curX - startX)}px`;
         ghost.style.height = `${Math.abs(curY - startY)}px`;
       };
-      const onUp = async () => {
+      const detach = () => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", cancelDraw);
+        if (activeCancel === cancelDraw) activeCancel = null;
         ghost.remove();
+      };
+      const cancelDraw = () => {
+        detach();
+      };
+      const onUp = async () => {
+        detach();
         const wPx = Math.abs(curX - startX);
         const hPx = Math.abs(curY - startY);
         if (wPx < 8 || hPx < 8) return;
@@ -193,10 +203,12 @@ export function bindPageBoxInteractions(containerEl, {
         }
         render();
       };
+      activeCancel = cancelDraw;
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", cancelDraw);
     });
-    return;
+    return () => { activeCancel?.(); };
   }
 
   for (const boxEl of overlay.querySelectorAll("[data-box-fig]")) {
@@ -216,6 +228,7 @@ export function bindPageBoxInteractions(containerEl, {
         }
       }
 
+      activeCancel?.();
       const rect = frame.getBoundingClientRect();
       const startClientX = e.clientX;
       const startClientY = e.clientY;
@@ -254,9 +267,23 @@ export function bindPageBoxInteractions(containerEl, {
         boxEl.style.height = `${(height / ph) * 100}%`;
       };
 
-      const onUp = async () => {
+      const detachDrag = () => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", cancelDrag);
+        if (activeCancel === cancelDrag) activeCancel = null;
+      };
+
+      const cancelDrag = () => {
+        detachDrag();
+        boxEl.style.left = `${(orig.x / pw) * 100}%`;
+        boxEl.style.top = `${(orig.y / ph) * 100}%`;
+        boxEl.style.width = `${(orig.width / pw) * 100}%`;
+        boxEl.style.height = `${(orig.height / ph) * 100}%`;
+      };
+
+      const onUp = async () => {
+        detachDrag();
         if (!moved) return;
         try {
           await rpc.call("pdf.figure.patch", {
@@ -273,8 +300,12 @@ export function bindPageBoxInteractions(containerEl, {
         render();
       };
 
+      activeCancel = cancelDrag;
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", cancelDrag);
     });
   }
+
+  return () => { activeCancel?.(); };
 }

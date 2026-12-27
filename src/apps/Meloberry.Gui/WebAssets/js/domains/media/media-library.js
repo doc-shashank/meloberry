@@ -2,16 +2,19 @@ import { rpc, toast, esc } from "../../core/rpc.js";
 import { appState } from "../../core/state.js";
 import { hydrateIcons } from "../../core/icons.js";
 import { formatBytes } from "../../core/utils.js";
+import { openConfirmModal, closeDynamicOverlayById } from "../../core/modal.js";
 
 function openAssetUsageModal(asset) {
-  const existing = document.getElementById("mediaUsageModalOverlay");
-  if (existing) existing.remove();
+  closeDynamicOverlayById("mediaUsageModalOverlay");
 
   const overlay = document.createElement("div");
   overlay.id = "mediaUsageModalOverlay";
   overlay.className = "modal-backdrop";
 
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     window.removeEventListener("keydown", onKey, true);
     overlay.remove();
   };
@@ -22,6 +25,7 @@ function openAssetUsageModal(asset) {
       close();
     }
   };
+  overlay._closeModal = close;
   window.addEventListener("keydown", onKey, true);
 
   const sessions = Array.isArray(asset?.sessions) ? asset.sessions : [];
@@ -85,21 +89,28 @@ export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench }
   let searchQuery = "";
   let libraryData = null;
   let openMenuSha = "";
+  let refreshSeq = 0;
 
   const refreshLibrary = async () => {
+    const seq = ++refreshSeq;
     loadingLibrary = true;
     if (active && !libraryData) render();
     try {
-      libraryData = await rpc.call("media.library.get", {
+      const res = await rpc.call("media.library.get", {
         mediaKind: kindFilter === "all" ? undefined : kindFilter,
         includeThumbnails: true,
         thumbnailSizePx: 320
       });
+      if (seq !== refreshSeq) return;
+      libraryData = res;
     } catch (err) {
+      if (seq !== refreshSeq) return;
       toast(err.message || "Failed to load Media Library.", "error");
     } finally {
-      loadingLibrary = false;
-      if (active) render();
+      if (seq === refreshSeq) {
+        loadingLibrary = false;
+        if (active) render();
+      }
     }
   };
 
@@ -162,24 +173,18 @@ export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench }
     `;
   };
 
-  const render = () => {
-    const uniqueCount = Number(libraryData?.uniqueAssetCount || 0);
-    const orphanCount = Number(libraryData?.orphanAssetCount || 0);
-    const storedBytes = Number(libraryData?.storedBytes || 0);
-    const vaultDir = libraryData?.vaultDirectory || appState.hostInfo?.uploadsDirectory || "";
-    const filtered = getFilteredAssets();
-    const bySha = new Map(filtered.map((a) => [a.sha256, a]));
-
+  const buildGalleryHtml = (filtered) => {
     const imageAssets = filtered.filter((a) => String(a.mediaKind || "").toLowerCase() === "image");
     const docAssets = filtered.filter((a) => String(a.mediaKind || "").toLowerCase() !== "image");
 
-    let galleryHtml = "";
     if (loadingLibrary && !libraryData) {
-      galleryHtml = `<div class="muted" style="padding:24px;text-align:center;">Loading Vault assets...</div>`;
-    } else if (filtered.length === 0) {
-      galleryHtml = `<div class="readiness-empty-state">No media assets match this filter yet. Click Upload to Vault to add images, PDFs, or Markdown files.</div>`;
-    } else if (kindFilter === "all") {
-      galleryHtml = `
+      return `<div class="muted" style="padding:24px;text-align:center;">Loading Vault assets...</div>`;
+    }
+    if (filtered.length === 0) {
+      return `<div class="readiness-empty-state">No media assets match this filter yet. Click Upload to Vault to add images, PDFs, or Markdown files.</div>`;
+    }
+    if (kindFilter === "all") {
+      return `
         ${imageAssets.length > 0 ? `
           <div class="ml-gallery-section">
             <h3 class="ml-section-heading">Images <span class="muted ml-tabular">(${imageAssets.length})</span></h3>
@@ -193,9 +198,148 @@ export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench }
           </div>
         ` : ""}
       `;
-    } else {
-      galleryHtml = `<div class="ml-visual-grid">${filtered.map(renderCard).join("")}</div>`;
     }
+    return `<div class="ml-visual-grid">${filtered.map(renderCard).join("")}</div>`;
+  };
+
+  const renderGalleryOnly = () => {
+    const galleryEl = containerEl.querySelector(".ml-gallery-body");
+    if (!galleryEl) return;
+    const filtered = getFilteredAssets();
+    const bySha = new Map(filtered.map((a) => [a.sha256, a]));
+    galleryEl.innerHTML = buildGalleryHtml(filtered);
+    hydrateIcons(galleryEl);
+    bindGalleryEvents(galleryEl, bySha);
+  };
+
+  const bindGalleryEvents = (galleryEl, bySha) => {
+    for (const card of galleryEl.querySelectorAll("[data-ml-card]")) {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".ml-card-menu-wrap")) return;
+        const asset = bySha.get(card.dataset.mlCard);
+        if (asset) openAssetUsageModal(asset);
+      });
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          if (e.target.closest(".ml-card-menu-wrap")) return;
+          e.preventDefault();
+          const asset = bySha.get(card.dataset.mlCard);
+          if (asset) openAssetUsageModal(asset);
+        }
+      });
+    }
+
+    for (const btn of galleryEl.querySelectorAll("[data-ml-menu-toggle]")) {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sha = btn.dataset.mlMenuToggle;
+        openMenuSha = openMenuSha === sha ? "" : sha;
+        renderGalleryOnly();
+      });
+    }
+
+    for (const btn of galleryEl.querySelectorAll("[data-ml-pdf-wb]")) {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const pdfPath = btn.dataset.mlPdfWb;
+        openMenuSha = "";
+        if (!pdfPath) return;
+        const opener = onOpenPdfWorkbench || appState.openPdfWorkbench;
+        opener?.({ returnView: "media-library", pdfPath });
+      });
+    }
+
+    for (const btn of galleryEl.querySelectorAll("[data-ml-opt]")) {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const sha = btn.dataset.mlOpt;
+        openMenuSha = "";
+        if (!sha) return;
+        busyKey = sha;
+        renderGalleryOnly();
+        try {
+          const res = await rpc.call("media.asset.optimize", {
+            sha256: sha,
+            maxDimensionPx: 1920,
+            jpegQuality: 85,
+            convertOpaquePngToJpeg: false
+          });
+          if (res?.modified) {
+            toast(`Optimized: saved ${formatBytes(res.savedBytes) || `${res.savedBytes} B`} (${res.optimizedWidth}x${res.optimizedHeight}).`, "ok");
+            await refreshLibrary();
+          } else {
+            toast(res?.message || "Image is already optimal.", "info");
+          }
+        } catch (err) {
+          toast(err.message, "error");
+        } finally {
+          busyKey = "";
+          if (active) render();
+        }
+      });
+    }
+
+    for (const btn of galleryEl.querySelectorAll("[data-ml-open]")) {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const p = btn.dataset.mlOpen;
+        openMenuSha = "";
+        renderGalleryOnly();
+        if (!p) return;
+        try {
+          await rpc.call("shell.openFile", { path: p });
+        } catch (err) {
+          toast(err?.message || "Could not open file.", "error");
+        }
+      });
+    }
+
+    for (const btn of galleryEl.querySelectorAll("[data-ml-del]")) {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const sha = btn.dataset.mlDel;
+        openMenuSha = "";
+        if (!sha) return;
+        const asset = bySha.get(sha);
+        const name = asset ? getAssetDisplayName(asset) : sha.slice(0, 12);
+        const refCount = Number(asset?.referenceCount || 0);
+        const confirmed = await openConfirmModal({
+          title: "Remove Asset from Vault",
+          message: `Permanently delete "${name}" from the Media Vault?`,
+          detail: refCount > 0
+            ? `This asset is currently referenced by ${refCount} session link${refCount === 1 ? "" : "s"}. Deleting it cannot be undone.`
+            : "This permanently removes the file from disk and cannot be undone.",
+          confirmLabel: "Remove",
+          danger: true
+        });
+        if (!confirmed) {
+          renderGalleryOnly();
+          return;
+        }
+        busyKey = sha;
+        renderGalleryOnly();
+        try {
+          await rpc.call("media.asset.delete", { sha256: sha });
+          toast("Removed asset from Vault.", "ok");
+          await refreshLibrary();
+        } catch (err) {
+          toast(err.message, "error");
+        } finally {
+          busyKey = "";
+          if (active) render();
+        }
+      });
+    }
+  };
+
+  const render = () => {
+    const uniqueCount = Number(libraryData?.uniqueAssetCount || 0);
+    const orphanCount = Number(libraryData?.orphanAssetCount || 0);
+    const storedBytes = Number(libraryData?.storedBytes || 0);
+    const vaultDir = libraryData?.vaultDirectory || appState.hostInfo?.uploadsDirectory || "";
+    const filtered = getFilteredAssets();
+    const bySha = new Map(filtered.map((a) => [a.sha256, a]));
+    const galleryHtml = buildGalleryHtml(filtered);
 
     containerEl.innerHTML = `
       <div class="media-lib-shell">
@@ -303,124 +447,19 @@ export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench }
     }
 
     containerEl.querySelector("#ml-search")?.addEventListener("input", (e) => {
-      const pos = e.target.selectionStart;
       searchQuery = e.target.value || "";
-      render();
-      const input = containerEl.querySelector("#ml-search");
-      if (input) {
-        input.focus();
-        if (typeof pos === "number") input.setSelectionRange(pos, pos);
-      }
+      renderGalleryOnly();
     });
 
-    for (const card of containerEl.querySelectorAll("[data-ml-card]")) {
-      card.addEventListener("click", (e) => {
-        if (e.target.closest(".ml-card-menu-wrap")) return;
-        const asset = bySha.get(card.dataset.mlCard);
-        if (asset) openAssetUsageModal(asset);
-      });
-      card.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          if (e.target.closest(".ml-card-menu-wrap")) return;
-          e.preventDefault();
-          const asset = bySha.get(card.dataset.mlCard);
-          if (asset) openAssetUsageModal(asset);
-        }
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-ml-menu-toggle]")) {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const sha = btn.dataset.mlMenuToggle;
-        openMenuSha = openMenuSha === sha ? "" : sha;
-        render();
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-ml-pdf-wb]")) {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const pdfPath = btn.dataset.mlPdfWb;
-        openMenuSha = "";
-        if (!pdfPath) return;
-        const opener = onOpenPdfWorkbench || appState.openPdfWorkbench;
-        opener?.({ returnView: "media-library", pdfPath });
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-ml-opt]")) {
-      btn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const sha = btn.dataset.mlOpt;
-        openMenuSha = "";
-        if (!sha) return;
-        busyKey = sha;
-        render();
-        try {
-          const res = await rpc.call("media.asset.optimize", {
-            sha256: sha,
-            maxDimensionPx: 1920,
-            jpegQuality: 85,
-            convertOpaquePngToJpeg: false
-          });
-          if (res?.modified) {
-            toast(`Optimized: saved ${formatBytes(res.savedBytes) || `${res.savedBytes} B`} (${res.optimizedWidth}x${res.optimizedHeight}).`, "ok");
-            await refreshLibrary();
-          } else {
-            toast(res?.message || "Image is already optimal.", "info");
-          }
-        } catch (err) {
-          toast(err.message, "error");
-        } finally {
-          busyKey = "";
-          if (active) render();
-        }
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-ml-open]")) {
-      btn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const p = btn.dataset.mlOpen;
-        openMenuSha = "";
-        render();
-        if (!p) return;
-        try {
-          await rpc.call("shell.openFile", { path: p });
-        } catch (err) {
-          toast(err?.message || "Could not open file.", "error");
-        }
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-ml-del]")) {
-      btn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const sha = btn.dataset.mlDel;
-        openMenuSha = "";
-        if (!sha) return;
-        busyKey = sha;
-        render();
-        try {
-          await rpc.call("media.asset.delete", { sha256: sha });
-          toast("Removed asset from Vault.", "ok");
-          await refreshLibrary();
-        } catch (err) {
-          toast(err.message, "error");
-        } finally {
-          busyKey = "";
-          if (active) render();
-        }
-      });
-    }
+    const galleryEl = containerEl.querySelector(".ml-gallery-body");
+    if (galleryEl) bindGalleryEvents(galleryEl, bySha);
   };
 
   document.addEventListener("click", (e) => {
     if (!active || !openMenuSha) return;
     if (!e.target.closest(".ml-card-menu-wrap")) {
       openMenuSha = "";
-      render();
+      renderGalleryOnly();
     }
   });
 
@@ -433,11 +472,12 @@ export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench }
     onDeactivate: () => {
       active = false;
       openMenuSha = "";
+      closeDynamicOverlayById("mediaUsageModalOverlay");
     },
     onEscape: () => {
       if (openMenuSha) {
         openMenuSha = "";
-        render();
+        renderGalleryOnly();
         return true;
       }
       return false;

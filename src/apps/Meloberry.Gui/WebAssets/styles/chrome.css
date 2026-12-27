@@ -151,6 +151,7 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
 
 /* Notification Bell & Popover */
 .notif-wrap { position: relative; }
+#btnTopbarAnalytics { position: relative; }
 .notif-badge {
   position: absolute;
   top: -4px;

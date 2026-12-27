@@ -14,7 +14,9 @@ public sealed class ShellRpcController(
     IAssetPreviewHost? assetPreviewHost = null,
     GuiHostOptions? hostOptions = null,
     IStoragePathProvider? storagePathProvider = null,
-    IOpenSourceNoticeProvider? openSourceNoticeProvider = null) : IRpcController
+    IOpenSourceNoticeProvider? openSourceNoticeProvider = null,
+    AssetPathConfinement? assetPathConfinement = null,
+    ApprovedAssetPathRegistry? approvedAssetPaths = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -39,6 +41,9 @@ public sealed class ShellRpcController(
         if (method.Equals("shell.toolchain.status", StringComparison.OrdinalIgnoreCase))
             return await HandleToolchainStatusAsync(cancellationToken);
 
+        if (method.Equals("shell.assets.map", StringComparison.OrdinalIgnoreCase))
+            return await HandleMapAssetsAsync(parameters, cancellationToken);
+
         Result<object?> result = method.ToLowerInvariant() switch
         {
             "shell.window.minimize" => RunAction(windowBridge.Minimize),
@@ -46,13 +51,7 @@ public sealed class ShellRpcController(
             "shell.window.close" => RunAction(windowBridge.Close),
             "shell.window.drag" => RunAction(windowBridge.BeginDragMove),
             "shell.window.settheme" => RunAction(() => windowBridge.SetTheme(RpcParams.GetString(parameters, "theme") ?? "berry")),
-            "shell.dialog.openfile" => Result<object?>.Success(new
-            {
-                path = windowBridge.ShowOpenFileDialog(
-                    RpcParams.GetString(parameters, "title"),
-                    RpcParams.GetString(parameters, "filter"),
-                    RpcParams.GetString(parameters, "initialDirectory") ?? activeWorkspaceDirectory.ActiveDirectory)
-            }),
+            "shell.dialog.openfile" => HandleOpenFileDialog(parameters),
             "shell.dialog.savefile" => Result<object?>.Success(new
             {
                 path = windowBridge.ShowSaveFileDialog(
@@ -61,13 +60,9 @@ public sealed class ShellRpcController(
                     RpcParams.GetString(parameters, "defaultFileName"),
                     RpcParams.GetString(parameters, "initialDirectory") ?? activeWorkspaceDirectory.ActiveDirectory)
             }),
-            "shell.dialog.openfolder" => Result<object?>.Success(new
-            {
-                path = windowBridge.ShowFolderDialog(RpcParams.GetString(parameters, "title"))
-            }),
+            "shell.dialog.openfolder" => HandleOpenFolderDialog(parameters),
             "shell.openpath" => HandleOpenPath(parameters),
             "shell.openfile" => HandleOpenFile(parameters),
-            "shell.assets.map" => HandleMapAssets(parameters),
             "shell.host.info" => Result<object?>.Success(new
             {
                 metadata = hostMetadataProvider.GetMetadata(),
@@ -136,7 +131,26 @@ public sealed class ShellRpcController(
         return Path.Combine(Path.GetTempPath(), "MeloberryExports");
     }
 
-    private Result<object?> HandleMapAssets(JsonElement? parameters)
+    private Result<object?> HandleOpenFileDialog(JsonElement? parameters)
+    {
+        var path = windowBridge.ShowOpenFileDialog(
+            RpcParams.GetString(parameters, "title"),
+            RpcParams.GetString(parameters, "filter"),
+            RpcParams.GetString(parameters, "initialDirectory") ?? activeWorkspaceDirectory.ActiveDirectory);
+        if (!string.IsNullOrWhiteSpace(path))
+            approvedAssetPaths?.ApproveFile(path);
+        return Result<object?>.Success(new { path });
+    }
+
+    private Result<object?> HandleOpenFolderDialog(JsonElement? parameters)
+    {
+        var path = windowBridge.ShowFolderDialog(RpcParams.GetString(parameters, "title"));
+        if (!string.IsNullOrWhiteSpace(path))
+            approvedAssetPaths?.ApproveDirectory(path);
+        return Result<object?>.Success(new { path });
+    }
+
+    private async Task<Result<object?>> HandleMapAssetsAsync(JsonElement? parameters, CancellationToken cancellationToken)
     {
         var directoryPath = RpcParams.GetString(parameters, "directoryPath");
         var filePaths = RpcParams.GetStringList(parameters, "filePaths");
@@ -145,20 +159,55 @@ public sealed class ShellRpcController(
         if (string.IsNullOrWhiteSpace(directoryPath) && (filePaths is null || filePaths.Count == 0) && string.IsNullOrWhiteSpace(singleFilePath))
             return RpcParams.MissingParam("directoryPath");
 
-        string? baseUrl = null;
-        if (!string.IsNullOrWhiteSpace(directoryPath))
-            baseUrl = assetPreviewHost?.MapAssetDirectory(directoryPath);
+        string? validatedDir = directoryPath;
+        if (!string.IsNullOrWhiteSpace(directoryPath) && assetPathConfinement is not null)
+        {
+            var check = await assetPathConfinement.ValidatePathAsync(directoryPath, allowDirectory: true, allowTempPreview: true, cancellationToken);
+            if (!check.IsSuccess) return check.Error!;
+            validatedDir = check.Value;
+        }
 
-        string? fileUrl = null;
-        if (!string.IsNullOrWhiteSpace(singleFilePath))
-            fileUrl = assetPreviewHost?.BuildAssetUrl(singleFilePath);
+        string? validatedSingleFile = singleFilePath;
+        if (!string.IsNullOrWhiteSpace(singleFilePath) && assetPathConfinement is not null)
+        {
+            var check = await assetPathConfinement.ValidatePathAsync(singleFilePath, allowDirectory: false, allowTempPreview: true, cancellationToken);
+            if (!check.IsSuccess) return check.Error!;
+            validatedSingleFile = check.Value;
+        }
 
-        Dictionary<string, string?>? mappedFiles = null;
+        List<(string OriginalKey, string ValidatedPath)>? validatedFileList = null;
         if (filePaths is not null)
         {
-            mappedFiles = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            validatedFileList = new List<(string, string)>(filePaths.Count);
             foreach (var f in filePaths)
-                mappedFiles[f] = assetPreviewHost?.BuildAssetUrl(f);
+            {
+                if (assetPathConfinement is not null)
+                {
+                    var check = await assetPathConfinement.ValidatePathAsync(f, allowDirectory: false, allowTempPreview: true, cancellationToken);
+                    if (!check.IsSuccess) return check.Error!;
+                    validatedFileList.Add((f, check.Value));
+                }
+                else
+                {
+                    validatedFileList.Add((f, f));
+                }
+            }
+        }
+
+        string? baseUrl = null;
+        if (!string.IsNullOrWhiteSpace(validatedDir))
+            baseUrl = assetPreviewHost?.MapAssetDirectory(validatedDir);
+
+        string? fileUrl = null;
+        if (!string.IsNullOrWhiteSpace(validatedSingleFile))
+            fileUrl = assetPreviewHost?.BuildAssetUrl(validatedSingleFile);
+
+        Dictionary<string, string?>? mappedFiles = null;
+        if (validatedFileList is not null)
+        {
+            mappedFiles = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (origKey, validPath) in validatedFileList)
+                mappedFiles[origKey] = assetPreviewHost?.BuildAssetUrl(validPath);
         }
 
         return Result<object?>.Success(new

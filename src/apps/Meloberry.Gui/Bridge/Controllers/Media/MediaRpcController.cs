@@ -16,7 +16,8 @@ public sealed class MediaRpcController(
     PruneUnusedSessionAssetsHandler pruneUnusedAssetsHandler,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
     IAssetPreviewHost? assetPreviewHost = null,
-    IStoragePathProvider? storagePathProvider = null) : IRpcController
+    IStoragePathProvider? storagePathProvider = null,
+    AssetPathConfinement? assetPathConfinement = null) : IRpcController
 {
     private const long MaxReadableTextBytes = 2L * 1024 * 1024;
     private static readonly HashSet<string> AllowedTextExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -279,7 +280,31 @@ public sealed class MediaRpcController(
                 var rawPath = RpcParams.GetString(parameters, "filePath");
                 if (string.IsNullOrWhiteSpace(rawPath)) return RpcParams.MissingParam("filePath");
 
-                var fullPath = Path.GetFullPath(rawPath.Trim());
+                string fullPath;
+                if (assetPathConfinement is not null)
+                {
+                    var confined = await assetPathConfinement.ValidatePathAsync(
+                        rawPath,
+                        allowDirectory: false,
+                        allowTempPreview: false,
+                        cancellationToken: cancellationToken);
+                    if (!confined.IsSuccess) return confined.Error!;
+                    fullPath = confined.Value;
+                }
+                else
+                {
+                    if (rawPath.Contains('\0'))
+                        return new Error("Security.InvalidPath", "Path cannot contain null characters.", ErrorType.Validation);
+                    try
+                    {
+                        fullPath = Path.GetFullPath(rawPath.Trim());
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                    {
+                        return new Error("Security.InvalidPath", $"Path '{rawPath}' is not a valid filesystem path.", ErrorType.Validation);
+                    }
+                }
+
                 var ext = Path.GetExtension(fullPath);
                 if (!AllowedTextExtensions.Contains(ext))
                     return new Error("Media.UnsupportedTextFile", $"Reading '{ext}' files via media.file.readText is not allowed.", ErrorType.Validation);

@@ -12,16 +12,26 @@ function prefersReducedMotion() {
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+function cancelNavTransition(el) {
+  if (!el) return;
+  if (typeof el._navCancel === "function") {
+    const fn = el._navCancel;
+    el._navCancel = null;
+    fn();
+  }
+  if (el._navCleanupTimer) {
+    clearTimeout(el._navCleanupTimer);
+    el._navCleanupTimer = null;
+  }
+}
+
 /**
  * Performs an Android Navigation-style dual-pane horizontal transition between two top-level .view-panel elements.
  */
 export function transitionViewPanels(viewportEl, prevPanel, nextPanel, direction = "none") {
   const panels = Array.from((viewportEl || document).querySelectorAll(".view-panel"));
   for (const p of panels) {
-    if (p._navCleanupTimer) {
-      clearTimeout(p._navCleanupTimer);
-      p._navCleanupTimer = null;
-    }
+    cancelNavTransition(p);
     p.classList.remove(...NAV_ANIM_CLASSES);
   }
 
@@ -54,30 +64,44 @@ export function transitionViewPanels(viewportEl, prevPanel, nextPanel, direction
   nextPanel.classList.add(enterCls);
   prevPanel.classList.add(exitCls);
 
-  const finish = () => {
+  let settled = false;
+  const cleanupListeners = () => {
+    nextPanel.removeEventListener("animationend", onAnimEnd);
+    prevPanel.removeEventListener("animationend", onAnimEnd);
     if (prevPanel._navCleanupTimer) {
       clearTimeout(prevPanel._navCleanupTimer);
       prevPanel._navCleanupTimer = null;
     }
+    if (prevPanel._navCancel === cancel) prevPanel._navCancel = null;
+    if (nextPanel._navCancel === cancel) nextPanel._navCancel = null;
+  };
+
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    cleanupListeners();
     prevPanel.classList.remove(...NAV_ANIM_CLASSES);
     prevPanel.style.removeProperty("--chrome-offset");
     nextPanel.classList.remove(...NAV_ANIM_CLASSES);
   };
 
+  const cancel = () => {
+    if (settled) return;
+    settled = true;
+    cleanupListeners();
+    prevPanel.style.removeProperty("--chrome-offset");
+  };
+
   const onAnimEnd = (e) => {
     if (e.target !== nextPanel && e.target !== prevPanel) return;
-    nextPanel.removeEventListener("animationend", onAnimEnd);
-    prevPanel.removeEventListener("animationend", onAnimEnd);
     finish();
   };
 
+  prevPanel._navCancel = cancel;
+  nextPanel._navCancel = cancel;
   nextPanel.addEventListener("animationend", onAnimEnd);
   prevPanel.addEventListener("animationend", onAnimEnd);
-  prevPanel._navCleanupTimer = setTimeout(() => {
-    nextPanel.removeEventListener("animationend", onAnimEnd);
-    prevPanel.removeEventListener("animationend", onAnimEnd);
-    finish();
-  }, 320);
+  prevPanel._navCleanupTimer = setTimeout(finish, 320);
 }
 
 /**
@@ -103,10 +127,7 @@ export function createSlidingPager(hostEl, { viewportClass = "wf-nav-viewport", 
     if (!viewport) return;
     for (const child of Array.from(viewport.children)) {
       if (child !== activePage) {
-        if (child._navCleanupTimer) {
-          clearTimeout(child._navCleanupTimer);
-          child._navCleanupTimer = null;
-        }
+        cancelNavTransition(child);
         child.remove();
       }
     }
@@ -128,10 +149,7 @@ export function createSlidingPager(hostEl, { viewportClass = "wf-nav-viewport", 
         vp.appendChild(page);
         activePage = page;
       } else {
-        if (prevPage._navCleanupTimer) {
-          clearTimeout(prevPage._navCleanupTimer);
-          prevPage._navCleanupTimer = null;
-        }
+        cancelNavTransition(prevPage);
         prevPage.className = pageClass;
         prevPage.inert = false;
         prevPage.setAttribute("aria-hidden", "false");
@@ -142,6 +160,7 @@ export function createSlidingPager(hostEl, { viewportClass = "wf-nav-viewport", 
     }
 
     clearOldExitingPages();
+    cancelNavTransition(prevPage);
 
     const prevScrollTop = prevPage.scrollTop;
     prevPage.inert = true;
@@ -161,31 +180,44 @@ export function createSlidingPager(hostEl, { viewportClass = "wf-nav-viewport", 
     nextPage.classList.add(enterCls);
     prevPage.classList.add(exitCls);
 
-    const finalize = () => {
+    let settled = false;
+    const cleanupListeners = () => {
+      nextPage.removeEventListener("animationend", onAnimEnd);
+      prevPage.removeEventListener("animationend", onAnimEnd);
       if (prevPage._navCleanupTimer) {
         clearTimeout(prevPage._navCleanupTimer);
         prevPage._navCleanupTimer = null;
       }
+      if (prevPage._navCancel === cancel) prevPage._navCancel = null;
+      if (nextPage._navCancel === cancel) nextPage._navCancel = null;
+    };
+
+    const finalize = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
       nextPage.classList.remove(...NAV_ANIM_CLASSES);
       if (prevPage.parentElement === vp && prevPage !== activePage) {
         prevPage.remove();
       }
     };
 
+    const cancel = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+    };
+
     const onAnimEnd = (e) => {
       if (e.target !== nextPage && e.target !== prevPage) return;
-      nextPage.removeEventListener("animationend", onAnimEnd);
-      prevPage.removeEventListener("animationend", onAnimEnd);
       finalize();
     };
 
+    prevPage._navCancel = cancel;
+    nextPage._navCancel = cancel;
     nextPage.addEventListener("animationend", onAnimEnd);
     prevPage.addEventListener("animationend", onAnimEnd);
-    prevPage._navCleanupTimer = setTimeout(() => {
-      nextPage.removeEventListener("animationend", onAnimEnd);
-      prevPage.removeEventListener("animationend", onAnimEnd);
-      finalize();
-    }, 320);
+    prevPage._navCleanupTimer = setTimeout(finalize, 320);
 
     return nextPage;
   };

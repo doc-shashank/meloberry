@@ -25,7 +25,7 @@ public sealed class Win32SynchronizationContext(nint hwnd) : SynchronizationCont
         _ = TryPost(d, state);
     }
 
-    private bool TryPost(SendOrPostCallback d, object? state)
+    internal bool TryPost(SendOrPostCallback d, object? state)
     {
         if (hwnd == 0 || Volatile.Read(ref _closed))
             return false;

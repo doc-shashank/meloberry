@@ -25,11 +25,12 @@ export function positionPopover(popEl, anchorEl) {
   const r = anchorEl.getBoundingClientRect();
   const pw = popEl.offsetWidth || 320;
   const ph = popEl.offsetHeight || 360;
-  const left = Math.min(window.innerWidth - pw - 12, Math.max(12, r.left));
+  const left = Math.max(12, Math.min(window.innerWidth - pw - 12, r.left));
   let top = r.bottom + 6;
   if (top + ph > window.innerHeight - 12) {
-    top = Math.max(12, r.top - ph - 6);
+    top = Math.max(12, Math.min(window.innerHeight - ph - 12, r.top - ph - 6));
   }
+  top = Math.max(12, top);
   popEl.style.left = `${left}px`;
   popEl.style.top = `${top}px`;
 }

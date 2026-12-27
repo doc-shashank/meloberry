@@ -15,6 +15,15 @@ const $ = (id) => document.getElementById(id);
 let settingsReqId = 0;
 let settingsUnsub = null;
 
+export function closeSettingsModal() {
+  settingsReqId++;
+  if (settingsUnsub) {
+    settingsUnsub();
+    settingsUnsub = null;
+  }
+  $("settingsModal")?.classList.add("hidden");
+}
+
 export async function refreshToolchainStatus() {
   if (!rpc.isAvailable) return appState.toolchain;
   try {
@@ -47,6 +56,10 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
   const modal = $("settingsModal");
   const body = $("settingsModalBody");
   if (!modal || !body) return;
+  const wasOpen = !modal.classList.contains("hidden");
+  const prevScrollTop = wasOpen ? body.scrollTop : 0;
+  const prevAdvancedOpen = wasOpen && Boolean(body.querySelector("#settingsPdfAdvancedDetails")?.open);
+  const prevOssOpen = wasOpen && Boolean(body.querySelector("#settingsOssNoticeDetails")?.open);
   const myReqId = ++settingsReqId;
 
   const themes = [
@@ -64,7 +77,11 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
     ? `${meta.productName} · ${meta.runtime || ".NET Desktop"}`
     : "";
 
-  const reopen = () => openSettingsModal({ onClearPdfCache });
+  const isStale = () => myReqId !== settingsReqId || modal.classList.contains("hidden");
+  const reopen = () => {
+    if (isStale()) return;
+    openSettingsModal({ onClearPdfCache });
+  };
 
   body.innerHTML = `
     <section class="card settings-block">
@@ -139,7 +156,7 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
           </div>
           <div id="settingsPdfCacheInfo" class="muted" style="font-size:11.5px;">Checking PDF document cache...</div>
 
-          <details class="settings-pdf-details" id="settingsPdfAdvancedDetails">
+          <details class="settings-pdf-details" id="settingsPdfAdvancedDetails" ${prevAdvancedOpen ? "open" : ""}>
             <summary>Extraction Defaults &amp; Model Thresholds</summary>
             <div id="settingsPdfAdvancedHost" class="muted" style="font-size:12px;margin-top:8px;">Loading PDF defaults and ONNX model settings...</div>
           </details>
@@ -425,14 +442,18 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
       if (progEl && message) progEl.textContent = message;
     };
 
+    const prevModelSelectValue = isCustomActive ? "__current_custom__" : (activeCatId || "");
+
     const pickCustomModel = async () => {
       try {
         const res = await rpc.call("shell.dialog.openFile", {
           title: "Select Custom Layout ONNX Model",
           filter: "ONNX Models (*.onnx)|*.onnx"
         });
+        if (isStale()) return;
         if (!res?.path) {
-          reopen();
+          const sel = host.querySelector("#spdfModelSelect");
+          if (sel) sel.value = prevModelSelectValue;
           return;
         }
         setModelBusy(true, "Validating custom ONNX model...");
@@ -444,11 +465,13 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
         setState({ pdfModelInfo: updated }, "pdf-model-changed");
         await refreshToolchainStatus();
         toast("Updated layout ONNX model.", "ok");
-        reopen();
+        if (!isStale()) reopen();
       } catch (err) {
         toast(err.message, "error");
+        if (isStale()) return;
         setModelBusy(false);
-        reopen();
+        const sel = host.querySelector("#spdfModelSelect");
+        if (sel) sel.value = prevModelSelectValue;
       }
     };
 
@@ -464,13 +487,15 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
         const updated = await rpc.call("pdf.model.selectCatalog", { catalogModelId: chosen });
         setState({ pdfModelInfo: updated }, "pdf-model-changed");
         await refreshToolchainStatus();
-        if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+        if (isStale()) return;
         toast(`Active layout model: ${updated?.modelName || chosen}.`, "ok");
         reopen();
       } catch (err) {
         toast(err.message || "Failed to activate layout model.", "error");
+        if (isStale()) return;
         setModelBusy(false);
-        reopen();
+        const sel = host.querySelector("#spdfModelSelect");
+        if (sel) sel.value = prevModelSelectValue;
       }
     });
 
@@ -505,7 +530,7 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
       try {
         await rpc.call("pdf.config.reset");
         toast("Reset PDF extraction defaults.", "ok");
-        reopen();
+        if (!isStale()) reopen();
       } catch (err) {
         toast(err.message, "error");
       }
@@ -518,12 +543,16 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
         setState({ pdfModelInfo: updated }, "pdf-model-changed");
         await refreshToolchainStatus();
         toast("Reset layout model to Built-in Geometric.", "ok");
-        reopen();
+        if (!isStale()) reopen();
       } catch (err) {
         toast(err.message, "error");
-        setModelBusy(false);
+        if (!isStale()) setModelBusy(false);
       }
     });
+
+    if (wasOpen && prevScrollTop > 0) {
+      body.scrollTop = prevScrollTop;
+    }
   });
 
   if (settingsUnsub) {
@@ -576,7 +605,7 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
             .join("")}
         </div>
         ${fullText ? `
-          <details class="settings-pdf-details" style="margin-top:10px;">
+          <details id="settingsOssNoticeDetails" class="settings-pdf-details" style="margin-top:10px;" ${prevOssOpen ? "open" : ""}>
             <summary>Full Third-Party License Notice (NOTICE.txt)</summary>
             <pre class="settings-oss-pre">${esc(fullText)}</pre>
           </details>
@@ -590,6 +619,9 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
           else toast("Could not copy Open Source Notice.", "warn");
         });
       }
+      if (wasOpen && prevScrollTop > 0) {
+        body.scrollTop = prevScrollTop;
+      }
     })
     .catch(() => {
       if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
@@ -598,6 +630,9 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
     });
 
   modal.classList.remove("hidden");
+  if (wasOpen && prevScrollTop > 0) {
+    body.scrollTop = prevScrollTop;
+  }
 }
 
 export function bindSettingsModalControls({ closeHeaderPopovers, onClearPdfCache }) {
@@ -605,8 +640,8 @@ export function bindSettingsModalControls({ closeHeaderPopovers, onClearPdfCache
     closeHeaderPopovers();
     openSettingsModal({ onClearPdfCache });
   });
-  $("btnCloseSettings")?.addEventListener("click", () => $("settingsModal")?.classList.add("hidden"));
+  $("btnCloseSettings")?.addEventListener("click", () => closeSettingsModal());
   $("settingsModal")?.addEventListener("click", (e) => {
-    if (e.target === $("settingsModal")) $("settingsModal")?.classList.add("hidden");
+    if (e.target === $("settingsModal")) closeSettingsModal();
   });
 }

@@ -136,9 +136,10 @@ export function createHomeLibraryController(
       active = true;
       if (activatedOnce) {
         subPrompt = pickSubPrompt(subPrompt);
+        const subEl = containerEl.querySelector(".home-sub");
+        if (subEl) subEl.textContent = subPrompt;
       }
       activatedOnce = true;
-      render();
     },
     onDeactivate: () => {
       active = false;

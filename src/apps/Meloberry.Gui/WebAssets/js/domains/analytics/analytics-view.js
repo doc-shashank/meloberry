@@ -104,16 +104,16 @@ export function createAnalyticsController(
           leechesOnly
         })
       ]);
-      if (mySeq !== reqSeq) return;
+      if (!active || mySeq !== reqSeq) return;
       dashboard = dashRes;
       insights = insRes;
     } catch (err) {
-      if (mySeq !== reqSeq) return;
+      if (!active || mySeq !== reqSeq) return;
       errorMessage = err?.message || "Failed to load analytics data.";
     } finally {
       if (mySeq === reqSeq) {
         loading = false;
-        render();
+        if (active) render();
       }
     }
   };
@@ -330,6 +330,7 @@ export function createAnalyticsController(
     }
     const defaultDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
     const totalCards = Number(dashboard?.kpis?.totalTrackedCards || 0);
+    const dueTodayCount = Number(dashboard?.kpis?.dueTodayCount || 0);
 
     return `
       <form id="anExamForm" class="an-exam-form">
@@ -356,7 +357,7 @@ export function createAnalyticsController(
           Exam Cram decks launch in <strong>non-destructive practice mode</strong> by default — session accuracy is logged without shortening long-term SRS intervals.
         </div>
         <div class="row gap-8 wrap">
-          <button type="button" class="btn btn-h30 btn-ghost" id="btnExportReviewPackExam" ${totalCards === 0 ? "disabled" : ""}>Export Review Pack (.mbypkg)</button>
+          <button type="button" class="btn btn-h30 btn-ghost" id="btnExportReviewPackExam" ${dueTodayCount === 0 ? "disabled" : ""} title="${dueTodayCount === 0 ? "No due review cards to export" : "Export due review pack (.mbypkg)"}">Export Review Pack (.mbypkg)</button>
           <button type="button" class="btn btn-h30 btn-primary" id="btnLaunchCramFromExam" ${totalCards === 0 ? "disabled" : ""}>Launch Weakest Items Cram Deck</button>
         </div>
       </div>
@@ -365,19 +366,28 @@ export function createAnalyticsController(
         : `<div class="an-rows">
             ${targets.map((t) => {
               const targetMs = new Date(t.targetDateUtc).getTime();
-              const daysLeft = Math.max(0, Math.ceil((targetMs - Date.now()) / 86400_000));
+              const hasValidDate = Number.isFinite(targetMs);
+              const daysLeft = hasValidDate ? Math.max(0, Math.ceil((targetMs - Date.now()) / 86400_000)) : null;
               const wsTopicCards = (dashboard?.topicMastery || [])
                 .filter((tm) => tm.workspaceId === t.workspaceId)
                 .reduce((acc, tm) => acc + Number(tm.cardCount || 0), 0);
-              const pace = daysLeft > 0 ? Math.ceil(Math.max(1, wsTopicCards) / daysLeft) : wsTopicCards;
-              const urgencyCls = daysLeft <= 5 ? "an-sig-bad" : (daysLeft <= 14 ? "an-sig-warn" : "an-sig-ok");
+              const pace = hasValidDate
+                ? (daysLeft > 0 ? Math.ceil(Math.max(1, wsTopicCards) / daysLeft) : wsTopicCards)
+                : null;
+              const urgencyCls = !hasValidDate
+                ? "an-sig-muted"
+                : (daysLeft <= 5 ? "an-sig-bad" : (daysLeft <= 14 ? "an-sig-warn" : "an-sig-ok"));
+              const countdownLabel = hasValidDate
+                ? `${daysLeft} day${daysLeft === 1 ? "" : "s"} left`
+                : "Date TBD";
+              const paceLabel = hasValidDate ? `${pace} card(s)/day` : "—";
               const wsTitle = wsOptions.find((w) => w.id === t.workspaceId)?.title || t.workspaceId;
               return `
                 <div class="an-row">
                   <div class="an-row-main">
                     <div class="an-row-stem">${esc(t.examName)}</div>
                     <div class="an-row-meta an-tabular">
-                      ${esc(wsTitle)} &middot; <span class="${urgencyCls}">${daysLeft} day${daysLeft === 1 ? "" : "s"} left</span> (${esc(formatShortDate(t.targetDateUtc))}) &middot; Recommended pace: ${pace} card(s)/day (cap ${t.dailyCap})
+                      ${esc(wsTitle)} &middot; <span class="${urgencyCls}">${countdownLabel}</span> (${esc(hasValidDate ? formatShortDate(t.targetDateUtc) : "Date TBD")}) &middot; Recommended pace: ${paceLabel} (cap ${t.dailyCap})
                     </div>
                   </div>
                   <div class="an-row-actions" style="flex-direction:row;">

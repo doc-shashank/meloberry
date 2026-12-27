@@ -1,6 +1,7 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { addNotification } from "../../core/state.js";
 import { formatBytes } from "../../core/utils.js";
+import { closeDynamicOverlayById } from "../../core/modal.js";
 
 /**
  * Direct-import entry point for Sessions page:
@@ -71,8 +72,7 @@ export function openPackageImportModal({
   onOpenSessionForEdit,
   onStudySession
 } = {}) {
-  const existing = document.getElementById("pkgImportModalOverlay");
-  if (existing) existing.remove();
+  closeDynamicOverlayById("pkgImportModalOverlay");
 
   const overlay = document.createElement("div");
   overlay.id = "pkgImportModalOverlay";
@@ -92,6 +92,7 @@ export function openPackageImportModal({
     window.removeEventListener("keydown", onKeyDown, true);
     overlay.remove();
   };
+  overlay._closeModal = close;
 
   const onKeyDown = (e) => {
     if (e.key === "Escape") {

@@ -228,6 +228,20 @@ public sealed class SessionRpcController(
                 var subject = RpcParams.GetString(parameters, "subject");
                 bool hasTopic = RpcParams.TryGetProperty(parameters, "topic", out _);
                 var topic = RpcParams.GetString(parameters, "topic");
+                if (hasSubject && string.IsNullOrWhiteSpace(subject))
+                {
+                    return new Error(
+                        "Taxonomy.InvalidSubject",
+                        "Subject must be a non-empty string when explicitly provided.",
+                        ErrorType.Validation);
+                }
+                if (hasTopic && string.IsNullOrWhiteSpace(topic))
+                {
+                    return new Error(
+                        "Taxonomy.InvalidTopic",
+                        "Topic must be a non-empty string when explicitly provided.",
+                        ErrorType.Validation);
+                }
                 var updateRes = await workspaceRepository.UpdateSessionMetadataAsync(
                     sessionId.Trim(),
                     title: title,
@@ -252,6 +266,14 @@ public sealed class SessionRpcController(
                     return SessionErrors.NotFound(trimmedId);
 
                 await workspaceRepository.DeleteSessionAsync(trimmedId, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(entry.StorageDirectory) &&
+                    !string.IsNullOrWhiteSpace(activeWorkspaceDirectory.ActiveDirectory) &&
+                    PathConfinement.IsSameOrInsideDirectory(entry.StorageDirectory, activeWorkspaceDirectory.ActiveDirectory))
+                {
+                    var fallbackDir = storagePathProvider.SessionsDirectory;
+                    Directory.CreateDirectory(fallbackDir);
+                    activeWorkspaceDirectory.SetActiveDirectory(fallbackDir);
+                }
                 return Result<object?>.Success(new { deleted = true, sessionId = trimmedId });
             }
 

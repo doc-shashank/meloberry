@@ -11,6 +11,7 @@ public interface IAssetPreviewHost
 {
     string? MapAssetDirectory(string directoryPath);
     string? BuildAssetUrl(string filePath);
+    void ClearRegisteredAssets(string? directoryPrefix = null) { }
 }
 
 public interface IShellWindowBridge

@@ -43,18 +43,21 @@ public static class GuiApplicationHost
             sp.GetRequiredService<IStoragePathProvider>(),
             webAssetsDirectory: sp.GetRequiredService<GuiHostOptions>().WebAssetsDirectory,
             uiSyncContext: window.SyncContext,
-            cdpPort: sp.GetRequiredService<GuiHostOptions>().CdpPort));
+            cdpPort: sp.GetRequiredService<GuiHostOptions>().CdpPort,
+            approvedAssetPaths: sp.GetRequiredService<ApprovedAssetPathRegistry>()));
         services.AddSingleton<IWebMessageTransport>(sp => sp.GetRequiredService<WebViewHost>());
         services.AddSingleton<IAssetPreviewHost>(sp => sp.GetRequiredService<WebViewHost>());
         services.AddSingleton<IAssetUrlResolver>(sp => sp.GetRequiredService<WebViewHost>());
 
         var provider = services.BuildServiceProvider();
+        WebViewHost? webViewHost = null;
+        IViewerSessionManager? viewerSessions = null;
         try
         {
-            var webViewHost = provider.GetRequiredService<WebViewHost>();
+            webViewHost = provider.GetRequiredService<WebViewHost>();
             webViewHost.PrewarmEnvironment();
             using var router = provider.GetRequiredService<RpcRouter>();
-            var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
+            viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
             var workingDirectoryProvider = provider.GetRequiredService<IMutableWorkingDirectoryProvider>();
 
             var bootDir = parsed.WorkspaceDirectory ?? workingDirectoryProvider.GetCurrentDirectory();
@@ -67,25 +70,18 @@ public static class GuiApplicationHost
             {
                 var activeRes = workingDirectoryProvider.SetActiveDirectory(wsPath);
                 if (activeRes.IsSuccess)
+                {
+                    webViewHost.ClearRegisteredAssets();
                     webViewHost.PostEvent("shell.workspace.switched", new { workspacePath = activeRes.Value });
+                }
             };
-            window.Closed += () => webViewHost.Dispose();
 
             int exitCode = 0;
             int smokeReportWritten = 0;
             if (!string.IsNullOrWhiteSpace(parsed.SmokeReportPath))
             {
-                int seenWorkspaceList = 0;
-                int seenRuntimeStatus = 0;
-                string? smokeError = null;
-
-                webViewHost.MessageReceived += raw =>
-                {
-                    if (raw.Contains("\"workspace.list\"", StringComparison.OrdinalIgnoreCase))
-                        Interlocked.Exchange(ref seenWorkspaceList, 1);
-                    if (raw.Contains("\"pdf.runtime.status\"", StringComparison.OrdinalIgnoreCase))
-                        Interlocked.Exchange(ref seenRuntimeStatus, 1);
-                };
+                var smokeTracker = new SmokeCheckTracker();
+                router.RpcDispatched += smokeTracker.OnRpcDispatched;
 
                 // Give WebView2 boot + initial RPC round-trips up to 20s in smoke mode
                 _ = Task.Run(async () =>
@@ -93,7 +89,7 @@ public static class GuiApplicationHost
                     var deadline = DateTime.UtcNow.AddSeconds(20);
                     while (DateTime.UtcNow < deadline && Volatile.Read(ref smokeReportWritten) == 0)
                     {
-                        if (Volatile.Read(ref seenWorkspaceList) == 1 && Volatile.Read(ref seenRuntimeStatus) == 1)
+                        if (smokeTracker.AllSucceeded || smokeTracker.HasFailure)
                         {
                             await Task.Delay(500);
                             break;
@@ -103,16 +99,16 @@ public static class GuiApplicationHost
 
                     if (Interlocked.CompareExchange(ref smokeReportWritten, 1, 0) == 0)
                     {
-                        bool ok = webViewHost.IsInitialized &&
-                                  Volatile.Read(ref seenWorkspaceList) == 1 &&
-                                  Volatile.Read(ref seenRuntimeStatus) == 1;
+                        bool ok = webViewHost.IsInitialized && smokeTracker.AllSucceeded && !smokeTracker.HasFailure;
+                        string? smokeError = null;
                         if (!ok)
                         {
-                            smokeError = $"Smoke check incomplete (initialized={webViewHost.IsInitialized}, workspaceList={seenWorkspaceList}, runtimeStatus={seenRuntimeStatus}).";
+                            smokeError = smokeTracker.FirstFailureMessage
+                                ?? $"Smoke check incomplete (initialized={webViewHost.IsInitialized}, workspaceListOk={smokeTracker.WorkspaceListSucceeded}, runtimeStatusOk={smokeTracker.RuntimeStatusSucceeded}).";
                             Interlocked.Exchange(ref exitCode, 1);
                         }
 
-                        TryWriteSmokeReport(parsed.SmokeReportPath!, ok, webViewHost.IsInitialized, seenWorkspaceList == 1, seenRuntimeStatus == 1, smokeError);
+                        TryWriteSmokeReport(parsed.SmokeReportPath!, ok, webViewHost.IsInitialized, smokeTracker.WorkspaceListSucceeded, smokeTracker.RuntimeStatusSucceeded, smokeError);
                         window.Close();
                     }
                 });
@@ -141,20 +137,63 @@ public static class GuiApplicationHost
             });
 
             window.RunMessageLoop();
-
-            window.SyncContext.MarkClosed();
-            SynchronizationContext.SetSynchronizationContext(null);
-
-            viewerSessions.CloseAsync().GetAwaiter().GetResult();
-            webViewHost.Dispose();
             return Volatile.Read(ref exitCode);
         }
         finally
         {
             window.SyncContext.MarkClosed();
             SynchronizationContext.SetSynchronizationContext(null);
-            provider.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (viewerSessions is not null)
+                WaitWithShutdownTimeout(viewerSessions.CloseAsync(), TimeSpan.FromSeconds(5));
+            webViewHost?.Dispose();
+            WaitWithShutdownTimeout(provider.DisposeAsync().AsTask(), TimeSpan.FromSeconds(5));
         }
+    }
+
+    private static void WaitWithShutdownTimeout(Task task, TimeSpan timeout)
+    {
+        try
+        {
+            _ = task.Wait(timeout);
+        }
+        catch
+        {
+            // Best-effort bounded teardown during window exit.
+        }
+    }
+
+    internal sealed class SmokeCheckTracker
+    {
+        private int _workspaceListOk;
+        private int _runtimeStatusOk;
+        private string? _firstFailureMessage;
+
+        public bool WorkspaceListSucceeded => Volatile.Read(ref _workspaceListOk) == 1;
+        public bool RuntimeStatusSucceeded => Volatile.Read(ref _runtimeStatusOk) == 1;
+        public bool AllSucceeded => WorkspaceListSucceeded && RuntimeStatusSucceeded;
+        public bool HasFailure => Volatile.Read(ref _firstFailureMessage) is not null;
+        public string? FirstFailureMessage => Volatile.Read(ref _firstFailureMessage);
+
+        public void OnRpcDispatched(string method, RpcResponseEnvelope response)
+        {
+            if (method.Equals("workspace.list", StringComparison.OrdinalIgnoreCase))
+            {
+                if (response.Ok)
+                    Interlocked.Exchange(ref _workspaceListOk, 1);
+                else
+                    RecordFailure($"workspace.list failed: {response.Error?.Code} - {response.Error?.Message}");
+            }
+            else if (method.Equals("pdf.runtime.status", StringComparison.OrdinalIgnoreCase))
+            {
+                if (response.Ok)
+                    Interlocked.Exchange(ref _runtimeStatusOk, 1);
+                else
+                    RecordFailure($"pdf.runtime.status failed: {response.Error?.Code} - {response.Error?.Message}");
+            }
+        }
+
+        private void RecordFailure(string message) =>
+            Interlocked.CompareExchange(ref _firstFailureMessage, message, null);
     }
 
     public static string BuildWindowClassName(string? appDataDirectory)

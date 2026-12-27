@@ -11,7 +11,6 @@
     };
     ctx.gradedStateMap.set(slide.id, st);
 
-    const itemsById = new Map(cl.items.map(it => [it.itemId, it]));
     const bucketNameById = new Map(cl.buckets.map(b => [b.bucketId, ctx.htmlToPlainText(b.nameHtml)]));
 
     const body = mk('div', 'mby-card-body');

@@ -79,9 +79,11 @@ public sealed class PackageRpcController(
                 var outputPath = RpcParams.GetString(parameters, "outputPath");
                 if (string.IsNullOrWhiteSpace(outputPath))
                 {
-                    var exportDir = RpcParams.GetString(parameters, "defaultExportDirectory")
+                    var rawExportDir = RpcParams.GetString(parameters, "defaultExportDirectory")
                         ?? ShellRpcController.ResolveDefaultExportDirectory();
-                    Directory.CreateDirectory(exportDir);
+                    var dirRes = GuiControllerHelpers.TryEnsureExportDirectory(rawExportDir);
+                    if (!dirRes.IsSuccess) return dirRes.Error!;
+                    var exportDir = dirRes.Value;
                     var rawSlug = string.IsNullOrWhiteSpace(title) ? "course-pack" : title.Trim();
                     var safeSlug = string.Concat(rawSlug.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? char.ToLowerInvariant(ch) : '-')).Trim('-');
                     if (string.IsNullOrWhiteSpace(safeSlug)) safeSlug = "course-pack";

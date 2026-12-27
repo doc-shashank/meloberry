@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 
 let agentsProbeSeq = 0;
 let inspectAgentsReqId = 0;
+let switchSeq = 0;
 
 export async function probeAgentsContract(workspaceDir) {
   const dir = String(workspaceDir || "").trim();
@@ -60,18 +61,28 @@ export function bindWorkspaceMenuControls({
   onOpenSessionForEdit,
   onCheckoutAiWorkbench
 }) {
+  const closeWsMenus = () => {
+    closeHeaderPopovers();
+    $("wsUnifiedMenu")?.classList.add("hidden");
+    $("wsRecentSubmenu")?.classList.add("hidden");
+  };
+
   const renderSwitchSessionMenu = async (menu) => {
+    const seq = ++switchSeq;
     menu.innerHTML = `<div class="muted" style="padding:8px 10px;font-size:12px;">Loading sessions...</div>`;
     let sessions = Array.isArray(appState.sessionsCatalog) ? appState.sessionsCatalog : [];
     try {
       const res = await rpc.call("session.list", { includeAll: true });
+      if (seq !== switchSeq) return;
       if (Array.isArray(res?.sessions)) {
         sessions = res.sessions;
         setState({ sessionsCatalog: sessions }, "sessions-catalog");
       }
     } catch {
+      if (seq !== switchSeq) return;
       // Fall back to cached sessionsCatalog
     }
+    if (seq !== switchSeq || menu.classList.contains("hidden")) return;
 
     menu.innerHTML = sessions.length
       ? `<div class="dropdown-heading">Switch Study Session</div>` + sessions
@@ -91,10 +102,7 @@ export function bindWorkspaceMenuControls({
 
     for (const btn of menu.querySelectorAll("[data-switch-session]")) {
       btn.addEventListener("click", () => {
-        $("wsUnifiedMenu")?.classList.add("hidden");
-        $("wsRecentSubmenu")?.classList.add("hidden");
-        $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
-        $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", "false");
+        closeWsMenus();
         onOpenSessionForEdit?.(btn.dataset.switchSession);
       });
     }
@@ -108,7 +116,6 @@ export function bindWorkspaceMenuControls({
     const willOpen = menu.classList.contains("hidden");
     menu.classList.toggle("hidden", !willOpen);
     $("wsRecentSubmenu")?.classList.add("hidden");
-    $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", "false");
     $("btnWorkspaceMenu")?.setAttribute("aria-expanded", String(willOpen));
   });
 
@@ -118,17 +125,31 @@ export function bindWorkspaceMenuControls({
     const mainMenu = $("wsUnifiedMenu");
     if (!sub || !mainMenu) return;
     const willOpen = sub.classList.contains("hidden");
+    sub.classList.toggle("hidden", !willOpen);
+    $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", String(willOpen));
     if (willOpen) {
-      void renderSwitchSessionMenu(sub);
       const mainRect = mainMenu.getBoundingClientRect();
       const wrapRect = $("wsMenuWrap")?.getBoundingClientRect();
       if (wrapRect) {
-        sub.style.left = `${Math.round(mainRect.width + 6)}px`;
-        sub.style.top = `${Math.round(e.currentTarget.offsetTop)}px`;
+        const subWidth = sub.offsetWidth || 260;
+        let desiredLeft = Math.round(mainRect.width + 6);
+        if (wrapRect.left + desiredLeft + subWidth > window.innerWidth - 12) {
+          const flippedLeft = Math.round(mainRect.left - wrapRect.left - subWidth - 6);
+          if (wrapRect.left + flippedLeft >= 12) {
+            desiredLeft = flippedLeft;
+          } else {
+            desiredLeft = Math.round(Math.max(12, window.innerWidth - subWidth - 12) - wrapRect.left);
+          }
+        }
+        const maxTop = Math.max(0, window.innerHeight - wrapRect.top - (sub.offsetHeight || 220) - 12);
+        const desiredTop = Math.max(0, Math.min(Math.round(e.currentTarget.offsetTop), Math.round(maxTop)));
+        sub.style.left = `${desiredLeft}px`;
+        sub.style.top = `${desiredTop}px`;
       }
+      void renderSwitchSessionMenu(sub);
+    } else {
+      switchSeq++;
     }
-    sub.classList.toggle("hidden", !willOpen);
-    $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", String(willOpen));
   });
 
   $("btnMenuCheckoutAi")?.addEventListener("click", () => {
@@ -184,8 +205,8 @@ export function bindWorkspaceMenuControls({
     $("wsUnifiedMenu")?.classList.add("hidden");
     $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
     if (appState.activeSessionId && onOpenSessionForEdit) {
-      onOpenSessionForEdit(appState.activeSessionId);
-      toast("Reloaded session from disk.", "ok");
+      const ok = await onOpenSessionForEdit(appState.activeSessionId);
+      if (ok) toast("Reloaded session from disk.", "ok");
       return;
     }
     const dir = appState.activeWorkspaceDir;

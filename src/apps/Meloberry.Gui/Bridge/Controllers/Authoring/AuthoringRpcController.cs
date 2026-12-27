@@ -196,13 +196,16 @@ public sealed class AuthoringRpcController(
         var explicitPkgPath = RpcParams.GetString(parameters, "packageOutputPath");
         var defaultExportDir = RpcParams.GetString(parameters, "defaultExportDirectory");
 
-        string? baseExportDir = !string.IsNullOrWhiteSpace(explicitOutParent)
-            ? Path.GetFullPath(explicitOutParent.Trim())
-            : !string.IsNullOrWhiteSpace(defaultExportDir)
-                ? Path.GetFullPath(defaultExportDir.Trim())
-                : null;
-        if (!string.IsNullOrWhiteSpace(baseExportDir))
-            Directory.CreateDirectory(baseExportDir);
+        string? baseExportDir = null;
+        var rawBaseExportDir = !string.IsNullOrWhiteSpace(explicitOutParent)
+            ? explicitOutParent
+            : defaultExportDir;
+        if (!string.IsNullOrWhiteSpace(rawBaseExportDir))
+        {
+            var ensureDirRes = GuiControllerHelpers.TryEnsureExportDirectory(rawBaseExportDir);
+            if (!ensureDirRes.IsSuccess) return ensureDirRes.Error!;
+            baseExportDir = ensureDirRes.Value;
+        }
 
         if (rawTarget == "mbypkg")
         {
@@ -410,7 +413,7 @@ public sealed class AuthoringRpcController(
                 var specId = RpcParams.GetString(parameters, "specId");
                 var targetCompId = RpcParams.GetString(parameters, "targetComponentId");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || string.IsNullOrWhiteSpace(targetCompId))
-                    return SessionAuthoringErrors.InvalidInput("'move-spec-to' requires sourceComponentId, specId, and targetComponentId.");
+                    return SessionAuthoringErrors.InvalidInput("'move-spec-to' requires componentId, specId, and targetComponentId.");
                 return new SessionMutation.MoveSpecTo(compId, specId, targetCompId, RpcParams.GetNullableInt(parameters, "targetIndex"));
             }
 

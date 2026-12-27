@@ -615,10 +615,15 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
     validateReqId++;
     window.removeEventListener("keydown", onKeyDown);
     imagePreviewReqId++;
+    if (modal._closeModal === close) modal._closeModal = null;
     modal.classList.add("hidden");
     onClosed?.();
   };
 
+  if (typeof modal._closeModal === "function") {
+    modal._closeModal();
+  }
+  modal._closeModal = close;
   window.addEventListener("keydown", onKeyDown);
 
   for (const tab of modal.querySelectorAll("#specContentModeTabs .seg-btn")) {
@@ -760,7 +765,7 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
           onClosed?.();
         },
         onCancel: () => {
-          openSpecContentModal(targetCompId, targetSpecId, mutate, onClosed);
+          appState.openSpecEditor?.(targetCompId, targetSpecId);
         }
       });
     };

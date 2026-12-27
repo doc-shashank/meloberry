@@ -6,6 +6,7 @@ using System.Text.Json;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.WebApp;
 using Meloberry.Domain.Kernel;
+using Meloberry.Gui.Windowing;
 using Microsoft.Web.WebView2.Core;
 
 namespace Meloberry.Gui.Bridge;
@@ -15,13 +16,16 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
     public const string VirtualHostName = "app.meloberry.local";
     public const string AssetsVirtualHostName = "assets.meloberry.local";
     private const string AssetFileRoutePrefix = "/__mby_file__/";
+    private const int MaxRegisteredAssetFiles = 2048;
 
     private readonly SynchronizationContext? _uiSyncContext;
     private readonly string _userDataFolder;
     private readonly string _webAssetsDirectory;
     private readonly int? _cdpPort;
+    private readonly ApprovedAssetPathRegistry? _approvedAssetPaths;
     private readonly object _assetGate = new();
     private readonly ConcurrentDictionary<string, string> _registeredAssetFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _registeredAssetOrder = new();
     private string? _mappedAssetRoot;
     private CoreWebView2Environment? _environment;
     private Task<CoreWebView2Environment>? _prewarmEnvTask;
@@ -37,7 +41,8 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
         IStoragePathProvider storagePathProvider,
         string? webAssetsDirectory = null,
         SynchronizationContext? uiSyncContext = null,
-        int? cdpPort = null)
+        int? cdpPort = null,
+        ApprovedAssetPathRegistry? approvedAssetPaths = null)
     {
         _uiSyncContext = uiSyncContext ?? SynchronizationContext.Current;
         _userDataFolder = Path.Combine(storagePathProvider.AppDataDirectory, "webview2");
@@ -45,6 +50,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
             ? Path.Combine(AppContext.BaseDirectory, "WebAssets")
             : Path.GetFullPath(webAssetsDirectory);
         _cdpPort = cdpPort is >= 1 and <= 65535 ? cdpPort : null;
+        _approvedAssetPaths = approvedAssetPaths;
     }
 
     public bool IsInitialized => _webView is not null;
@@ -219,11 +225,58 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
         // and never races with SetVirtualHostNameToFolderMapping. Append a file version query
         // parameter so in-place overwrites bypass Blink's in-memory image cache.
         var token = ComputeAssetToken(fullFile);
-        _registeredAssetFiles[token] = fullFile;
+        RegisterAssetFileBounded(token, fullFile);
         var fileName = Path.GetFileName(fullFile);
         var info = new FileInfo(fullFile);
         var version = $"{info.LastWriteTimeUtc.Ticks}-{info.Length}";
         return $"https://{AssetsVirtualHostName}{AssetFileRoutePrefix}{token}/{Uri.EscapeDataString(fileName)}?v={version}";
+    }
+
+    public void ClearRegisteredAssets(string? directoryPrefix = null)
+    {
+        lock (_assetGate)
+        {
+            if (string.IsNullOrWhiteSpace(directoryPrefix))
+            {
+                _registeredAssetFiles.Clear();
+                _registeredAssetOrder.Clear();
+                return;
+            }
+
+            string normalizedPrefix;
+            try
+            {
+                normalizedPrefix = NormalizeDirectoryPath(directoryPrefix.Trim());
+            }
+            catch
+            {
+                return;
+            }
+
+            foreach (var kv in _registeredAssetFiles.ToArray())
+            {
+                if (PathConfinement.IsSameOrInsideDirectory(normalizedPrefix, kv.Value))
+                    _registeredAssetFiles.TryRemove(kv.Key, out _);
+            }
+        }
+    }
+
+    private void RegisterAssetFileBounded(string token, string fullFile)
+    {
+        lock (_assetGate)
+        {
+            bool isNew = !_registeredAssetFiles.ContainsKey(token);
+            _registeredAssetFiles[token] = fullFile;
+            if (isNew)
+                _registeredAssetOrder.Enqueue(token);
+
+            while (_registeredAssetFiles.Count > MaxRegisteredAssetFiles && _registeredAssetOrder.TryDequeue(out var oldestToken))
+            {
+                if (string.Equals(oldestToken, token, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                _registeredAssetFiles.TryRemove(oldestToken, out _);
+            }
+        }
     }
 
     private static string NormalizeDirectoryPath(string path)
@@ -299,8 +352,9 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
                 bytes = null;
             }
 
-            InvokeOnUiThread(() =>
+            bool posted = TryInvokeOnUiThread(() =>
             {
+                MemoryStream? stream = null;
                 try
                 {
                     if (IsDisposed)
@@ -312,13 +366,14 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
                     }
                     else if (bytes is not null)
                     {
-                        var stream = new MemoryStream(bytes, writable: false);
+                        stream = new MemoryStream(bytes, writable: false);
                         var contentType = GuessContentType(targetFile);
                         e.Response = env.CreateWebResourceResponse(
                             stream,
                             200,
                             "OK",
                             $"Content-Type: {contentType}\r\nCache-Control: no-cache");
+                        stream = null; // ownership transferred to WebView2 response
                     }
                     else
                     {
@@ -327,6 +382,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
                 }
                 catch
                 {
+                    stream?.Dispose();
                     // Ignore COM exceptions if WebView2 closed mid-request.
                 }
                 finally
@@ -334,6 +390,11 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
                     try { deferral.Complete(); } catch { }
                 }
             });
+
+            if (!posted)
+            {
+                try { deferral.Complete(); } catch { }
+            }
         });
     }
 
@@ -410,6 +471,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
                     if (obj is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path))
                     {
                         resolvedPath = file.Path;
+                        _approvedAssetPaths?.ApproveFile(resolvedPath);
                         break;
                     }
                 }
@@ -439,16 +501,24 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
         }
     }
 
-    private void InvokeOnUiThread(Action action)
+    private void InvokeOnUiThread(Action action) => _ = TryInvokeOnUiThread(action);
+
+    private bool TryInvokeOnUiThread(Action action)
     {
+        if (IsDisposed)
+            return false;
+
         if (_uiSyncContext is null || SynchronizationContext.Current == _uiSyncContext)
         {
             action();
+            return true;
         }
-        else
-        {
-            _uiSyncContext.Post(_ => action(), null);
-        }
+
+        if (_uiSyncContext is Win32SynchronizationContext win32Ctx)
+            return win32Ctx.TryPost(_ => action(), null);
+
+        _uiSyncContext.Post(_ => action(), null);
+        return true;
     }
 
     private void InvokeOnUiThreadSync(Action action)
@@ -473,7 +543,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _registeredAssetFiles.Clear();
+        ClearRegisteredAssets();
         if (_webView is not null)
         {
             _webView.WebResourceRequested -= OnAssetWebResourceRequested;

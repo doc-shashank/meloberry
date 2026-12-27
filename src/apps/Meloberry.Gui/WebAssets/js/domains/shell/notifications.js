@@ -55,12 +55,7 @@ export function bindNotificationControls({ closeHeaderPopovers }) {
     closeHeaderPopovers("notificationsPopover");
     const pop = $("notificationsPopover");
     if (!pop) return;
-    const willOpen = pop.classList.contains("hidden");
     pop.classList.toggle("hidden");
-    if (willOpen && appState.notifications.some((n) => n.unread)) {
-      appState.notifications = appState.notifications.map((n) => (n.unread ? { ...n, unread: false } : n));
-      renderNotifications();
-    }
   });
   $("btnNotifReadAll")?.addEventListener("click", () => {
     appState.notifications = appState.notifications.map((n) => ({ ...n, unread: false }));

@@ -2,6 +2,7 @@ import { rpc, toast, esc } from "../../core/rpc.js";
 import { appState, setState, subscribe, getEffectiveExportDirectory, addNotification } from "../../core/state.js";
 import { hydrateIcons } from "../../core/icons.js";
 import { mountCustomSelect } from "../../core/dropdown.js";
+import { closeDynamicOverlayById, openConfirmModal } from "../../core/modal.js";
 import { importPackageDirect } from "./package-import-modal.js";
 
 const LONG_PRESS_MS = 450;
@@ -107,14 +108,28 @@ export function createSessionsViewController(
   };
 
   const handleDeleteSession = async (session) => {
-    const confirmed = window.confirm(`Delete "${session.title || session.id}"? This removes its local session folder.`);
+    const confirmed = await openConfirmModal({
+      title: "Delete Study Session",
+      message: `Delete "${session.title || session.id}"?`,
+      detail: "This permanently removes its local session folder and database.",
+      confirmLabel: "Delete Session",
+      danger: true
+    });
     if (!confirmed) return;
     try {
       await rpc.call("session.delete", { sessionId: session.id });
       selectedSessionIds.delete(session.id);
       if (selectionMode && selectedSessionIds.size === 0) selectionMode = false;
       if (appState.activeSessionId === session.id) {
-        setState({ activeSessionId: "", activeSession: null, draft: null }, "session-deleted");
+        setState({
+          activeSessionId: "",
+          activeSession: null,
+          activeWorkspaceDir: "",
+          agentsContract: { exists: false, path: "" },
+          activation: null,
+          draft: null,
+          pendingExternalDraft: null
+        }, "session-deleted");
       }
       toast(`Deleted '${session.title || session.id}'.`, "ok");
       await refreshSessions();
@@ -127,8 +142,7 @@ export function createSessionsViewController(
     const ids = Array.from(selectedSessionIds);
     if (ids.length === 0) return;
 
-    const existing = document.getElementById("sessionsBundleModalOverlay");
-    if (existing) existing.remove();
+    closeDynamicOverlayById("sessionsBundleModalOverlay");
 
     const overlay = document.createElement("div");
     overlay.id = "sessionsBundleModalOverlay";
@@ -150,6 +164,7 @@ export function createSessionsViewController(
       window.removeEventListener("keydown", onKey, true);
       overlay.remove();
     };
+    overlay._closeModal = close;
     const onKey = (e) => {
       if (e.key === "Escape" && !bundling) {
         e.preventDefault();
@@ -287,9 +302,101 @@ export function createSessionsViewController(
     }
   };
 
+  const buildSessionsListHtml = (allSessions) => {
+    const filtered = getFilteredSessions();
+    if (loading && allSessions.length === 0) {
+      return `<div class="home-lib-empty"><span class="muted">Loading sessions...</span></div>`;
+    }
+    if (filtered.length === 0) {
+      return `
+        <div class="home-lib-empty">
+          <strong style="font-size:14px;">${allSessions.length === 0 ? "No sessions yet" : "No matching sessions"}</strong>
+          <span class="muted" style="font-size:12.5px;max-width:360px;">
+            ${allSessions.length === 0
+              ? "Create a new study session or import a .mbypkg archive to get started."
+              : "Try clearing your search query."}
+          </span>
+          ${allSessions.length === 0 ? `
+            <div class="row gap-8 mt-4">
+              <button type="button" id="sessionsEmptyCreateBtn" class="btn btn-h30 btn-primary">+ Create New Session</button>
+              <button type="button" id="sessionsEmptyImportBtn" class="btn btn-h30 btn-ghost">Import .mbypkg</button>
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+    return filtered.map((s) => {
+      const statusLower = String(s.status || "Active").toLowerCase();
+      const pendingCount = Number(s.pendingSpecCount || 0);
+      const hasIncomplete = pendingCount > 0;
+      const isDamaged = statusLower === "damaged";
+      const canStudy = !isDamaged && (Number(s.articleCount || 0) > 0 || Number(s.questionCount || 0) > 0 || Number(s.itemCount || 0) > 0);
+      const isSelected = selectedSessionIds.has(s.id);
+      const isEditing = editingSessionId === s.id;
+      const isMenuOpen = openMenuSessionId === s.id;
+      const displayTitle = s.title || s.id;
+      const taxonomySubtitle = s.subject
+        ? `${s.subject}${s.topic ? ` · ${s.topic}` : ""}`
+        : "";
+      return `
+        <article class="sess-row ${isSelected ? "is-selected" : ""} ${isEditing ? "is-editing" : ""}" data-session-id="${esc(s.id)}">
+          <div class="sess-row-left">
+            <label class="sess-check-slot" aria-label="Select ${esc(displayTitle)}">
+              <input type="checkbox" class="sess-checkbox" data-sess-check="${esc(s.id)}" ${isSelected ? "checked" : ""} ${hasIncomplete || isDamaged ? "disabled title=\"Complete all items before bundling\"" : ""} />
+            </label>
+            <div class="sess-title-block">
+              ${isEditing ? `
+                <input type="text" class="sess-title-input" id="sessInlineInput" value="${esc(editingValue)}" aria-label="Rename session" />
+              ` : `
+                <div class="sess-title-clip" data-sess-title-btn="${esc(s.id)}" title="${esc(displayTitle)}">
+                  <span class="sess-title-text">${esc(displayTitle)}</span>
+                </div>
+              `}
+              ${taxonomySubtitle ? `<div class="sess-taxonomy-sub">${esc(taxonomySubtitle)}</div>` : ""}
+            </div>
+          </div>
+          <div class="sess-row-right">
+            ${hasIncomplete ? `<span class="pill sess-draft-pill">${pendingCount} incomplete</span>` : ""}
+            ${isDamaged ? `<span class="pill pill-warn">Damaged</span>` : ""}
+            <button type="button" class="btn btn-h30 btn-primary" data-sess-view="${esc(s.id)}" ${canStudy ? "" : "disabled"}>Study</button>
+            <div class="menu-wrap sess-overflow-wrap">
+              <button type="button" class="btn btn-h30 btn-ghost icon-only-btn sess-overflow-btn" data-sess-menu-toggle="${esc(s.id)}" aria-label="More actions" aria-expanded="${isMenuOpen}">
+                <span class="icon-slot" data-icon="ui/more-vertical"></span>
+              </button>
+              <div class="dropdown-menu sess-overflow-menu ${isMenuOpen ? "" : "hidden"}" role="menu">
+                <button type="button" class="dropdown-item" data-sess-edit="${esc(s.id)}" ${isDamaged ? "disabled" : ""}>
+                  <span>Edit</span>
+                </button>
+                <button type="button" class="dropdown-item" data-sess-ai="${esc(s.id)}" ${isDamaged ? "disabled" : ""}>
+                  <span>AI Export</span>
+                </button>
+                <div class="menu-divider"></div>
+                <button type="button" class="dropdown-item sess-item-danger" data-sess-delete="${esc(s.id)}">
+                  <span>Delete</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join("");
+  };
+
+  const renderSessionsListOnly = () => {
+    const listHost = containerEl.querySelector("#sessionsListHost");
+    if (!listHost) {
+      render();
+      return;
+    }
+    const allSessions = Array.isArray(appState.sessionsCatalog) ? appState.sessionsCatalog : [];
+    listHost.innerHTML = buildSessionsListHtml(allSessions);
+    hydrateIcons(listHost);
+    bindListEvents(listHost, allSessions);
+    syncTitleMarquees();
+  };
+
   const render = () => {
     const allSessions = Array.isArray(appState.sessionsCatalog) ? appState.sessionsCatalog : [];
-    const filtered = getFilteredSessions();
 
     containerEl.innerHTML = `
       <div class="sessions-shell sessions-flat ${selectionMode ? "is-selecting" : ""}">
@@ -320,79 +427,8 @@ export function createSessionsViewController(
           <input id="sessionsSearchInput" type="search" class="input input-sm home-lib-search" value="${esc(searchQuery)}" placeholder="Search sessions by title, subject, or topic..." aria-label="Search study sessions" />
         </div>
 
-        <div class="sessions-flat-list">
-          ${loading && allSessions.length === 0 ? `
-            <div class="home-lib-empty"><span class="muted">Loading sessions...</span></div>
-          ` : filtered.length === 0 ? `
-            <div class="home-lib-empty">
-              <strong style="font-size:14px;">${allSessions.length === 0 ? "No sessions yet" : "No matching sessions"}</strong>
-              <span class="muted" style="font-size:12.5px;max-width:360px;">
-                ${allSessions.length === 0
-                  ? "Create a new study session or import a .mbypkg archive to get started."
-                  : "Try clearing your search query."}
-              </span>
-              ${allSessions.length === 0 ? `
-                <div class="row gap-8 mt-4">
-                  <button type="button" id="sessionsEmptyCreateBtn" class="btn btn-h30 btn-primary">+ Create New Session</button>
-                  <button type="button" id="sessionsEmptyImportBtn" class="btn btn-h30 btn-ghost">Import .mbypkg</button>
-                </div>
-              ` : ""}
-            </div>
-          ` : filtered.map((s) => {
-            const statusLower = String(s.status || "Active").toLowerCase();
-            const pendingCount = Number(s.pendingSpecCount || 0);
-            const hasIncomplete = pendingCount > 0;
-            const isDamaged = statusLower === "damaged";
-            const canStudy = !isDamaged && (Number(s.articleCount || 0) > 0 || Number(s.questionCount || 0) > 0 || Number(s.itemCount || 0) > 0);
-            const isSelected = selectedSessionIds.has(s.id);
-            const isEditing = editingSessionId === s.id;
-            const isMenuOpen = openMenuSessionId === s.id;
-            const displayTitle = s.title || s.id;
-            const taxonomySubtitle = s.subject
-              ? `${s.subject}${s.topic ? ` · ${s.topic}` : ""}`
-              : "";
-            return `
-              <article class="sess-row ${isSelected ? "is-selected" : ""} ${isEditing ? "is-editing" : ""}" data-session-id="${esc(s.id)}">
-                <div class="sess-row-left">
-                  <label class="sess-check-slot" aria-label="Select ${esc(displayTitle)}">
-                    <input type="checkbox" class="sess-checkbox" data-sess-check="${esc(s.id)}" ${isSelected ? "checked" : ""} ${hasIncomplete || isDamaged ? "disabled title=\"Complete all items before bundling\"" : ""} />
-                  </label>
-                  <div class="sess-title-block">
-                    ${isEditing ? `
-                      <input type="text" class="sess-title-input" id="sessInlineInput" value="${esc(editingValue)}" aria-label="Rename session" />
-                    ` : `
-                      <div class="sess-title-clip" data-sess-title-btn="${esc(s.id)}" title="${esc(displayTitle)}">
-                        <span class="sess-title-text">${esc(displayTitle)}</span>
-                      </div>
-                    `}
-                    ${taxonomySubtitle ? `<div class="sess-taxonomy-sub">${esc(taxonomySubtitle)}</div>` : ""}
-                  </div>
-                </div>
-                <div class="sess-row-right">
-                  ${hasIncomplete ? `<span class="pill sess-draft-pill">${pendingCount} incomplete</span>` : ""}
-                  ${isDamaged ? `<span class="pill pill-warn">Damaged</span>` : ""}
-                  <button type="button" class="btn btn-h30 btn-primary" data-sess-view="${esc(s.id)}" ${canStudy ? "" : "disabled"}>Study</button>
-                  <div class="menu-wrap sess-overflow-wrap">
-                    <button type="button" class="btn btn-h30 btn-ghost icon-only-btn sess-overflow-btn" data-sess-menu-toggle="${esc(s.id)}" aria-label="More actions" aria-expanded="${isMenuOpen}">
-                      <span class="icon-slot" data-icon="ui/more-vertical"></span>
-                    </button>
-                    <div class="dropdown-menu sess-overflow-menu ${isMenuOpen ? "" : "hidden"}" role="menu">
-                      <button type="button" class="dropdown-item" data-sess-edit="${esc(s.id)}" ${isDamaged ? "disabled" : ""}>
-                        <span>Edit</span>
-                      </button>
-                      <button type="button" class="dropdown-item" data-sess-ai="${esc(s.id)}" ${isDamaged ? "disabled" : ""}>
-                        <span>AI Export</span>
-                      </button>
-                      <div class="menu-divider"></div>
-                      <button type="button" class="dropdown-item sess-item-danger" data-sess-delete="${esc(s.id)}">
-                        <span>Delete</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            `;
-          }).join("")}
+        <div id="sessionsListHost" class="sessions-flat-list">
+          ${buildSessionsListHtml(allSessions)}
         </div>
       </div>
     `;
@@ -436,36 +472,14 @@ export function createSessionsViewController(
     render();
   };
 
-  const bindEvents = (allSessions) => {
+  const bindListEvents = (listHost, allSessions) => {
     const byId = new Map(allSessions.map((s) => [s.id, s]));
 
-    containerEl.querySelector("#sessionsImportPkgBtn")?.addEventListener("click", triggerImport);
-    containerEl.querySelector("#sessionsEmptyImportBtn")?.addEventListener("click", triggerImport);
-    containerEl.querySelector("#sessionsCreateBtn")?.addEventListener("click", () => onCreateNew?.());
-    containerEl.querySelector("#sessionsEmptyCreateBtn")?.addEventListener("click", () => onCreateNew?.());
-    containerEl.querySelector("#sessionsBundleBtn")?.addEventListener("click", () => openBundleModal());
-
-    for (const tabBtn of containerEl.querySelectorAll("[data-sess-filter]")) {
-      tabBtn.addEventListener("click", () => {
-        filterTab = tabBtn.dataset.sessFilter || "all";
-        render();
-      });
-    }
-
-    const searchEl = containerEl.querySelector("#sessionsSearchInput");
-    searchEl?.addEventListener("input", (e) => {
-      const pos = e.target.selectionStart;
-      searchQuery = e.target.value;
-      render();
-      const nextInput = containerEl.querySelector("#sessionsSearchInput");
-      if (nextInput) {
-        nextInput.focus();
-        if (typeof pos === "number") nextInput.setSelectionRange(pos, pos);
-      }
-    });
+    listHost.querySelector("#sessionsEmptyImportBtn")?.addEventListener("click", triggerImport);
+    listHost.querySelector("#sessionsEmptyCreateBtn")?.addEventListener("click", () => onCreateNew?.());
 
     // Inline title editing input
-    const inlineInput = containerEl.querySelector("#sessInlineInput");
+    const inlineInput = listHost.querySelector("#sessInlineInput");
     if (inlineInput && editingSessionId) {
       const sess = byId.get(editingSessionId);
       let settled = false;
@@ -494,7 +508,7 @@ export function createSessionsViewController(
     }
 
     // Long-press selection mode + short click handling per row
-    for (const row of containerEl.querySelectorAll(".sess-row")) {
+    for (const row of listHost.querySelectorAll(".sess-row")) {
       const sid = row.dataset.sessionId;
       const session = byId.get(sid);
       if (!session) continue;
@@ -574,7 +588,7 @@ export function createSessionsViewController(
       row.addEventListener("pointerleave", cancelPress);
     }
 
-    for (const cb of containerEl.querySelectorAll("[data-sess-check]")) {
+    for (const cb of listHost.querySelectorAll("[data-sess-check]")) {
       cb.addEventListener("change", (e) => {
         e.stopPropagation();
         const session = byId.get(cb.dataset.sessCheck);
@@ -582,23 +596,23 @@ export function createSessionsViewController(
       });
     }
 
-    for (const btn of containerEl.querySelectorAll("[data-sess-view]")) {
+    for (const btn of listHost.querySelectorAll("[data-sess-view]")) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         onStudySession?.(btn.dataset.sessView);
       });
     }
 
-    for (const btn of containerEl.querySelectorAll("[data-sess-menu-toggle]")) {
+    for (const btn of listHost.querySelectorAll("[data-sess-menu-toggle]")) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const sid = btn.dataset.sessMenuToggle;
         openMenuSessionId = openMenuSessionId === sid ? "" : sid;
-        render();
+        renderSessionsListOnly();
       });
     }
 
-    for (const btn of containerEl.querySelectorAll("[data-sess-edit]")) {
+    for (const btn of listHost.querySelectorAll("[data-sess-edit]")) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         openMenuSessionId = "";
@@ -606,7 +620,7 @@ export function createSessionsViewController(
       });
     }
 
-    for (const btn of containerEl.querySelectorAll("[data-sess-ai]")) {
+    for (const btn of listHost.querySelectorAll("[data-sess-ai]")) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         openMenuSessionId = "";
@@ -615,7 +629,7 @@ export function createSessionsViewController(
       });
     }
 
-    for (const btn of containerEl.querySelectorAll("[data-sess-delete]")) {
+    for (const btn of listHost.querySelectorAll("[data-sess-delete]")) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         openMenuSessionId = "";
@@ -625,11 +639,33 @@ export function createSessionsViewController(
     }
   };
 
+  const bindEvents = (allSessions) => {
+    containerEl.querySelector("#sessionsImportPkgBtn")?.addEventListener("click", triggerImport);
+    containerEl.querySelector("#sessionsCreateBtn")?.addEventListener("click", () => onCreateNew?.());
+    containerEl.querySelector("#sessionsBundleBtn")?.addEventListener("click", () => openBundleModal());
+
+    for (const tabBtn of containerEl.querySelectorAll("[data-sess-filter]")) {
+      tabBtn.addEventListener("click", () => {
+        filterTab = tabBtn.dataset.sessFilter || "all";
+        render();
+      });
+    }
+
+    const searchEl = containerEl.querySelector("#sessionsSearchInput");
+    searchEl?.addEventListener("input", (e) => {
+      searchQuery = e.target.value;
+      renderSessionsListOnly();
+    });
+
+    const listHost = containerEl.querySelector("#sessionsListHost");
+    if (listHost) bindListEvents(listHost, allSessions);
+  };
+
   const onDocumentClick = (e) => {
     if (!active || !openMenuSessionId) return;
     if (!e.target.closest(".sess-overflow-wrap")) {
       openMenuSessionId = "";
-      render();
+      renderSessionsListOnly();
     }
   };
   document.addEventListener("click", onDocumentClick);
@@ -646,6 +682,7 @@ export function createSessionsViewController(
       openMenuSessionId = "";
       editingSessionId = "";
       disconnectMarqueeObserver();
+      closeDynamicOverlayById("sessionsBundleModalOverlay");
     },
     onEscape: () => {
       if (openMenuSessionId) {

@@ -228,7 +228,7 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingFlipRects = null;
       toast(err.message, "error");
       if (!disposed) {
-        const canFinalize = isDraftReadyForFinalize(appState.draft);
+        const canFinalize = (appState.draft?.components || []).length > 0;
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
         } else if (organizeMode === "canvas" && canvasController?.refresh) {
@@ -369,7 +369,7 @@ export function renderOrganizeView(hostEl, options = {}) {
 
         <div class="org-comp-body">
           <div class="org-spec-list" data-spec-list="${esc(comp.id)}">
-            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via <code>mby draft</code>.</div>` : ""}
+            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via <code>mby session save</code>.</div>` : ""}
             ${specs.map((spec) => renderSpecTile(comp, spec, pulseIds)).join("")}
           </div>
 
@@ -570,7 +570,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     });
 
     stripRightEl.querySelector("#org-next-finalize")?.addEventListener("click", () => {
-      if (!isDraftReadyForFinalize(appState.draft)) return;
+      if ((appState.draft?.components || []).length === 0) return;
       onContinueToFinalize?.();
     });
 
@@ -717,9 +717,14 @@ export function renderOrganizeView(hostEl, options = {}) {
             });
           },
           onAddComponent: async (kind) => {
-            const targetKind = String(kind || "article").toLowerCase() === "quiz" ? "quiz" : "article";
-            const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === targetKind).length;
-            const title = `${targetKind === "quiz" ? "Quiz" : "Article"} ${count + 1}`;
+            const rawKind = String(kind || "article").toLowerCase();
+            const isCaseStudy = rawKind === "case-study" || rawKind === "casestudy";
+            const targetKind = isCaseStudy ? "case-study" : (rawKind === "quiz" ? "quiz" : "article");
+            const count = (appState.draft?.components || []).filter((c) => {
+              const ck = String(c.kind || "").toLowerCase();
+              return isCaseStudy ? (ck === "casestudy" || ck === "case-study") : ck === targetKind;
+            }).length;
+            const title = `${isCaseStudy ? "Case Study" : (targetKind === "quiz" ? "Quiz" : "Article")} ${count + 1}`;
             await mutate({ op: "add-comp", componentKind: targetKind, title });
           },
           onOpenAddSpec: (anchorBtn, compId, kind) => {
@@ -905,7 +910,7 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingPaintAfterModal = true;
       return;
     }
-    const canFinalize = isDraftReadyForFinalize(appState.draft);
+    const canFinalize = (appState.draft?.components || []).length > 0;
     if (organizeMode === "canvas" && canvasController?.refresh) {
       renderStripToolbar(canFinalize);
       void canvasController.refresh();
