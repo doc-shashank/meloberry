@@ -22,26 +22,26 @@ public sealed partial class PdfCliCommand : CliCommand
         {
             ["runtime"] = new(
                 "pdf runtime <status|install|uninstall> [options]",
-                "Checks, installs, or uninstalls the pinned ONNX runtime and DocLayout-YOLO weights.",
+                "Checks, installs, or uninstalls optional figure-detection models and runtime.",
                 Examples: ["mby pdf runtime status --json", "mby pdf runtime install --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["runtime status"] = new(
                 "pdf runtime status",
-                "Checks PDFium engine, ONNX runtime, active model, and cache status.",
+                "Checks built-in PDF engine, optional figure-detection runtime/model, and cache status.",
                 Examples: ["mby pdf runtime status --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["runtime install"] = new(
                 "pdf runtime install [--provider directml|cpu] [--skip-model] [--force]",
-                "Downloads pinned ONNX runtime and DocLayout-YOLO weights.",
+                "Installs optional figure-detection runtime and models.",
                 OptionsHelp: ["--provider <directml|cpu>", "--skip-model", "--force"],
                 Examples: ["mby pdf runtime install --provider directml --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "skip-model", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "provider" }),
             ["runtime uninstall"] = new(
                 "pdf runtime uninstall [--keep-model]",
-                "Removes downloaded ONNX runtime (and model unless --keep-model).",
+                "Removes optional figure-detection runtime (and models unless --keep-model).",
                 OptionsHelp: ["--keep-model"],
                 Examples: ["mby pdf runtime uninstall --keep-model --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "keep-model" },
@@ -118,7 +118,7 @@ public sealed partial class PdfCliCommand : CliCommand
                     "--workspace <dir>",
                     "--source <auto|bookmarks|headings>  Outline source (default 'auto': native bookmarks with heading fallback).",
                     "--pages <range|all>                 Filter outline nodes to matching page range (e.g. '1-10').",
-                    "--offline                           Skip automatic ONNX runtime/model downloads when indexing an unindexed PDF.",
+                    "--offline                           Skip automatic figure-detection runtime/model downloads when indexing an unindexed PDF.",
                     "-o, --out <file>                    Write outline to Markdown (or .json) file."
                 ],
                 Examples:
@@ -216,12 +216,12 @@ public sealed partial class PdfCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "pdf",
             Usage: UsageText,
-            Description: "Integrated native PDF intelligence engine for text, figures, outlines, OCR, KaTeX equations, page rendering, label masking, and ONNX runtime management.",
+            Description: "Integrated PDF extraction engine for text, figures, outlines, OCR, KaTeX equations, page rendering, label masking, and runtime management.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearablePdfTextFields,
-            Prerequisites: "Built-in PDFium engine is always available. Run 'mby pdf runtime install' once to download the optional ONNX runtime and DocLayout-YOLO weights.",
+            Prerequisites: "Built-in PDF engine is always available. Run 'mby pdf runtime install' once to install optional figure-detection models.",
             Examples:
             [
                 "mby pdf runtime status --json",

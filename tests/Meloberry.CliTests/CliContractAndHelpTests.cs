@@ -90,7 +90,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         var specC = new TestConsole();
         var specExit = await CliApplicationRunner.ExecuteAsync(["spec", "mcq", "--templates"], specC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, specExit);
-        Assert.Contains("[mcq] (quiz-only)", specC.StandardOutput);
+        Assert.Contains("[mcq] (quiz / caseStudy)", specC.StandardOutput);
         Assert.Contains("./docs/python-sdk.md", specC.StandardOutput);
     }
 

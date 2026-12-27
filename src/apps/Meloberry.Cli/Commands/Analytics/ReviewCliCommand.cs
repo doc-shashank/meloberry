@@ -168,7 +168,7 @@ public sealed class ReviewCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
-            Prerequisites: "Populated automatically when study telemetry is ingested via 'mby analyze ingest' or live '/api/analysis' sessions (stored in <app-data>/review_schedule.db).",
+            Prerequisites: "Populated automatically when study telemetry is ingested via 'mby analyze ingest' or live study sessions.",
             Examples:
             [
                 "mby review status --json",

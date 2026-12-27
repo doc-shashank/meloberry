@@ -29,7 +29,7 @@ public sealed class MatchSpecModule : IContentSpecModule
                 // Quiz spec: match (two-column pairing with optional distractor decoys)
                 { id?:string, topic:"match", data:{ title?:string, pairs:[{left:string,right:string}], distractors?:string[], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Two-column matching question with optional unmatched distractors.",
             DisallowUnmappedProperties: true,
             Fields:

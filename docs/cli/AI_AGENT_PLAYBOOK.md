@@ -14,7 +14,7 @@ mby prime --workspace . --json
 
 Exported files:
 - `./AGENTS.md` — Lean workspace contract, scope matrix, curriculum & PDF OCR caveats
-- `./mby_builder.py` — Zero-dependency Python 3.10+ Builder SDK (`Session`, `Article`, `Quiz`, `CaseBuilder`, `blank`, `error`)
+- `./mby_builder.py` — Zero-dependency Python 3.10+ Builder SDK (`Session`, `Article`, `Quiz`, `CaseStudy`, `blank`, `error`)
 - `./docs/INDEX.md`, `./docs/python-sdk.md`, `./docs/article-blocks.md`, `./docs/quiz-questions.md`
 
 Discover flags on demand without dumping giant help blobs:
@@ -26,7 +26,7 @@ mby session save --help --json
 
 ---
 
-## 2. Canonical 3-Step Authoring Workflow (Unified `<SessionId>.db`)
+## 2. Canonical 3-Step Authoring Workflow
 
 ```bash
 # 1. Inspect existing sessions, taxonomy, or starter presets
@@ -35,23 +35,23 @@ mby session taxonomy list --json
 mby preset list --json
 
 # 2. Write long prose/tables in ./content/*.md and wire components in ./build_study.py
-python build_study.py   # emits ./session.json (canonical JSON Session IR)
+python build_study.py   # emits ./session.json
 
-# 3. Validate -> Persist -> Build & Verify (or export .mbypkg)
+# 3. Validate -> Save -> Build & Verify (or export .mbypkg)
 mby check ./session.json --json
 mby session save ./session.json --json
 mby build <sessionId> -o ./dist_web --all-themes --verify --json
 mby pkg export <sessionId> -o ./study.mbypkg --include-layout --json
 ```
 
-Inside a checked-out workbench (containing `.meloberry-session`), `mby session save ./session.json --json` automatically updates the linked `<SessionId>.db` in place. Use `mby session export-ir <sessionId> -o ./session.json --json` to project an existing session back to canonical IR.
+Inside a checked-out workbench, `mby session save ./session.json --json` automatically updates the linked session in place. Use `mby session export-ir <sessionId> -o ./session.json --json` to export an existing session back to `session.json`.
 
 ---
 
 ## 3. Low-Token PDF Unpack, Outline, OCR, LaTeX & Masking (`mby pdf`)
 
 ```bash
-# 1. Check native PDF engine & ONNX runtime status
+# 1. Check PDF engine & figure-detection runtime status
 mby pdf runtime status --json
 
 # 2. One-shot unpack: extract text + figures arranged by heading into .meloberry/sources/<slug>/
@@ -71,11 +71,11 @@ mby pdf masks add <figureId> --box 120,140,80,18 --label "Atrium" --mask-style s
 mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --emit-boxes-json --for relabel --json
 ```
 
-Use the generated `assets/*.png` and `.meta.json` sidecars directly in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).
+Use the generated figure images and `.meta.json` sidecars directly (from `assets/` or `.meloberry/sources/<slug>/...`) in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).
 
 ---
 
-## 4. One-Shot Ephemeral Compile & Vault Media (`mby build` & `mby media`)
+## 4. One-Shot Ephemeral Compile & Media Library (`mby build` & `mby media`)
 
 ```bash
 mby build ./session.json -o ./dist_web --all-themes --verify --json
@@ -88,7 +88,7 @@ mby media assets prune Session_2026... --json
 
 ## 5. Spaced-Repetition Analytics, Telemetry & Review Decks (`mby analyze` & `mby review`)
 
-Study runs saved via `mby analyze ingest <report.json> <webDir>`, `mby analyze ingest <folder>`, or live `/api/analysis` automatically update `<app-data>/review_schedule.db`.
+Study runs ingested via `mby analyze ingest <report.json> <webDir>`, `mby analyze ingest <folder>`, or `mby analyze live <webDir>` automatically update the spaced-repetition schedule.
 
 ```bash
 # Check due cards, dashboard KPIs, or hydrated weak/leech insights

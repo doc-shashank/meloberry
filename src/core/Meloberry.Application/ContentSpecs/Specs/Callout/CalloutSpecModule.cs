@@ -27,7 +27,7 @@ public sealed class CalloutSpecModule : IContentSpecModule
                 // Article spec: callout
                 { id?:string, topic:"callout", bodyFile?:"content/*.md", data:{ tone?:"pearl"|"clinical"|"warning", title?:string, text?:string } }
                 """,
-            Command: "Inside article.specs[]",
+            Command: "Inside article or caseStudy specs[]",
             Summary: "High-yield textbook callout box ('pearl' | 'clinical' | 'warning').",
             DisallowUnmappedProperties: true,
             Fields:

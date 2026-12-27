@@ -14,7 +14,7 @@ public sealed class PkgCliCommand : CliCommand
         {
             ["export"] = new(
                 "pkg export <sessionId...> [--platform desktop|android] [-o outPath] [--title t] [--desc d] [--include-layout] [--skip-invalid]",
-                "Runs mandatory lint and exports one session (or 2+ sessions / titled pack as a Course Pack) into a SHA-256 verified .mbypkg v0 archive.",
+                "Runs mandatory lint and exports one session (or 2+ sessions / titled pack as a Course Pack) into a portable .mbypkg archive.",
                 OptionsHelp:
                 [
                     "--platform <p>    Target platform: 'desktop' (default) or 'android'.",
@@ -34,17 +34,17 @@ public sealed class PkgCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "title", "desc" }),
             ["inspect"] = new(
                 "pkg inspect <file.mbypkg>",
-                "Validates integrity and prints package metadata without touching the database.",
+                "Validates integrity and prints package metadata read-only.",
                 Examples: ["mby pkg inspect ./chapter2.mbypkg --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["import"] = new(
                 "pkg import <file.mbypkg> [destDir] [--copy|--overwrite]",
-                "Imports a .mbypkg archive into managed session storage (or destDir) with explicit conflict handling.",
+                "Imports a .mbypkg archive into the managed session library (or destDir) with explicit conflict handling.",
                 OptionsHelp:
                 [
                     "--copy       Allocate fresh session ID(s) on conflict and rewrite cross-session links.",
-                    "--overwrite  Atomically replace existing session(s) in place with rollback safety."
+                    "--overwrite  Replace existing session(s) in place."
                 ],
                 Examples: ["mby pkg import ./chapter2.mbypkg --copy --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "copy", "overwrite" },
@@ -66,12 +66,12 @@ public sealed class PkgCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "pkg",
             Usage: "pkg <export|inspect|import|open-for-edit> [args...]",
-            Description: "Exports single-session or multi-session Course Pack .mbypkg v0 archives, inspects or imports packages, or unpacks a package for editing.",
+            Description: "Exports single-session or multi-session Course Pack .mbypkg archives, inspects or imports packages, or unpacks a package for editing.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearableDesc,
-            Prerequisites: "Runs mandatory lint before export (strict by default; pass --skip-invalid to omit incomplete items). Import defaults to <app-data>/sessions/ and fails safely on conflict unless --copy or --overwrite is passed.",
+            Prerequisites: "Runs mandatory lint before export (strict by default; pass --skip-invalid to omit incomplete items). Import targets the managed session library by default and fails safely on conflict unless --copy or --overwrite is passed.",
             Examples:
             [
                 "mby pkg export Session_2026... --platform android -o ./chapter2.mbypkg --json",

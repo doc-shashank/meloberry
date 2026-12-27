@@ -36,7 +36,7 @@ public sealed class RevealSpecModule : IContentSpecModule
                 // Article spec: reveal (progressive step-through cards inside an article)
                 { id?:string, topic:"reveal", data:{ title?:string, showFirst?:bool, steps:[{heading:string,body:string}] } }
                 """,
-            Command: "Inside article.specs[]",
+            Command: "Inside article or caseStudy specs[]",
             Summary: "Sequential progressive disclosure cards inside articles for active-recall pacing.",
             DisallowUnmappedProperties: true,
             Fields:

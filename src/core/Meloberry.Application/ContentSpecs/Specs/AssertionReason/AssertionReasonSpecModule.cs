@@ -31,7 +31,7 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
                 // Quiz spec: assertion-reason (auto-generates standard 4- or 5-option choices from canonical answer enum)
                 { id?:string, topic:"assertion-reason", data:{ assertion:string, reason:string, answer:"both-explain"|"both-no-explain"|"a-true-r-false"|"a-false-r-true"|"both-false", scheme?:"4opt"|"5opt", explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Standardized Assertion (A) & Reason (R) question without repetitive option boilerplate.",
             DisallowUnmappedProperties: true,
             Fields:

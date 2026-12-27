@@ -18,7 +18,7 @@ public sealed class TextSpecModule : IContentSpecModule
                 // Article spec: text (inline data.text OR plain Markdown bodyFile)
                 { id?:string, topic:"text", bodyFile?:"content/*.md", data?:{ text:string } }
                 """,
-            Command: "Inside article.specs[]",
+            Command: "Inside article or caseStudy specs[]",
             Summary: "Markdown + KaTeX vertical text block (inline data.text or external plain .md bodyFile).",
             DisallowUnmappedProperties: true,
             Fields:

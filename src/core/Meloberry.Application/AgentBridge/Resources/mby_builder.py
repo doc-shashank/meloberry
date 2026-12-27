@@ -1,7 +1,6 @@
 """Meloberry Python Builder SDK (zero-dependency, stdlib-only, Python 3.10+).
 
-Author Meloberry study sessions in typed Python and compile them deterministically
-to canonical `session.json` (Session IR schemaVersion "0.0") via `json.dumps`,
+Author Meloberry study sessions in typed Python and emit `./session.json`
 with instant client-side validation.
 """
 
@@ -1039,23 +1038,43 @@ class Session:
         out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         return out_path
 
-    def sync(
+    def check(
         self,
         session_path: str | Path = "session.json",
         *,
-        dry_run: bool = False,
+        readiness: bool = False,
         mby: str = "mby",
     ) -> dict[str, Any]:
         written = self.write(session_path)
-        cmd = [mby, "draft", "sync", str(written), "--workspace", str(self.workspace), "--json"]
-        if dry_run:
-            cmd.append("--dry-run")
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+        cmd = [mby, "check", str(written), "--json"]
+        if readiness:
+            cmd.append("--readiness")
+        return self._run_mby(cmd, "mby check")
+
+    def save(
+        self,
+        session_path: str | Path = "session.json",
+        *,
+        session_id: str | None = None,
+        attach_sources: Sequence[str | Path] | None = None,
+        mby: str = "mby",
+    ) -> dict[str, Any]:
+        written = self.write(session_path)
+        cmd = [mby, "session", "save", str(written), "--json"]
+        if session_id and session_id.strip():
+            cmd.extend(["--session", session_id.strip()])
+        if attach_sources:
+            for src in attach_sources:
+                cmd.extend(["--attach-source", str(src)])
+        return self._run_mby(cmd, "mby session save")
+
+    def _run_mby(self, cmd: list[str], label: str) -> dict[str, Any]:
+        proc = subprocess.run(cmd, cwd=str(self.workspace), capture_output=True, text=True, encoding="utf-8")
         raw = (proc.stdout or proc.stderr or "").strip()
         try:
             payload = json.loads(raw) if raw else {}
         except json.JSONDecodeError as ex:
-            raise RuntimeError(f"mby returned non-JSON output (exit {proc.returncode}): {raw}") from ex
+            raise RuntimeError(f"{label} returned non-JSON output (exit {proc.returncode}): {raw}") from ex
         if proc.returncode != 0 or not payload.get("success", False):
-            raise RuntimeError(f"mby draft sync failed (exit {proc.returncode}): {json.dumps(payload, indent=2)}")
+            raise RuntimeError(f"{label} failed (exit {proc.returncode}): {json.dumps(payload, indent=2)}")
         return payload

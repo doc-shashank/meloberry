@@ -29,7 +29,7 @@ public sealed class ClassifySpecModule : IContentSpecModule
                 // Quiz spec: classify (sort shuffled chips into 2-4 named category buckets)
                 { id?:string, topic:"classify", data:{ title?:string, buckets:string[], items:[{bucket:string,text:string}], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Interactive multi-bucket classification / grouping drill with click-to-sort and drag-and-drop.",
             DisallowUnmappedProperties: true,
             Fields:

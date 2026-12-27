@@ -65,6 +65,7 @@ public sealed class PrimeCliCommand : CliCommand
     public sealed class Handler(
         ExportWorkspaceDocsHandler exportDocsHandler,
         BuildAgentPromptHandler buildPromptHandler,
+        GetToolchainStatusHandler toolchainStatusHandler,
         IEnumerable<CliCommand> registeredCommands) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -79,12 +80,16 @@ public sealed class PrimeCliCommand : CliCommand
             var commandVerbs = registeredCommands.Select(c => c.Descriptor.Verb).ToArray();
             bool plainText = context.HasFlag("plain-text");
 
+            var toolchainRes = await toolchainStatusHandler.HandleAsync(context.CancellationToken);
+            bool pdfRuntimeReady = toolchainRes.IsSuccess && toolchainRes.Value.PdfRuntimeReady;
+
             if (sub == "docs")
             {
                 var res = await exportDocsHandler.HandleAsync(
                     new ExportWorkspaceDocsCommand(
                         WorkspacePath: context.GetTrimmedOptionValue("workspace"),
-                        OutputFilePath: context.GetTrimmedOptionValue("out")),
+                        OutputFilePath: context.GetTrimmedOptionValue("out"),
+                        PdfRuntimeReady: pdfRuntimeReady),
                     context.CancellationToken);
                 if (!res.IsSuccess)
                     return res.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -122,6 +127,7 @@ public sealed class PrimeCliCommand : CliCommand
                         OutputFilePath: context.GetTrimmedOptionValue("out"),
                         Mode: context.GetOptionValue("mode"),
                         PlainText: plainText,
+                        PdfRuntimeReady: pdfRuntimeReady,
                         EducatorRole: context.GetTrimmedOptionValue("role")),
                     context.CancellationToken);
                 if (!res.IsSuccess)

@@ -19,15 +19,15 @@ public sealed class ImageSpecModule : IContentSpecModule
                 // Article spec: image
                 { id?:string, topic:"image", data:{ imagePath:string, caption?:string, alt?:string } }
                 """,
-            Command: "Inside article.specs[]",
-            Summary: "Validated image block with optional caption (<figcaption>) and alt text.",
+            Command: "Inside article or caseStudy specs[]",
+            Summary: "Validated image block with optional caption and alt text.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 SpecModuleHelpers.RefField,
                 SpecModuleHelpers.TopicField("image"),
-                new("imagePath", "string", true, "Relative path inside workspace root (assets/...)."),
-                new("caption", "string", false, "Optional caption rendered inside <figcaption> (Markdown/KaTeX supported)."),
+                new("imagePath", "string", true, "Workspace-relative image path (e.g., assets/... or .meloberry/sources/...)."),
+                new("caption", "string", false, "Optional caption (Markdown/KaTeX supported)."),
                 new("alt", "string", false, "Optional accessibility alt text.")
             ],
             Example: new { imagePath = "assets/fig_2.1.png", caption = "Fig. 2.1 Overview", alt = "Overview diagram" },

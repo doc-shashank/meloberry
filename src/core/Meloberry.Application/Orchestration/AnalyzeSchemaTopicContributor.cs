@@ -20,7 +20,7 @@ public sealed class AnalyzeSchemaTopicContributor : ISchemaTopicContributor
                 // mby analyze report <webDir|report.json> [--all] [--json]
                 """,
             Command: "mby analyze <ingest|live|report> ...",
-            Summary: "Ingests external study telemetry reports (SessionAnalysisReport schemaVersion '1.0'), captures live study runs over /api/analysis, or summarizes captured *.analysis.json session telemetry.",
+            Summary: "Ingests external study telemetry reports (SessionAnalysisReport schemaVersion '1.0'), captures live study sessions, or summarizes captured *.analysis.json session telemetry.",
             DisallowUnmappedProperties: false,
             Fields:
             [

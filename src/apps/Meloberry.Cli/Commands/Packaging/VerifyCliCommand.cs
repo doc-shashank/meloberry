@@ -14,7 +14,7 @@ public sealed class VerifyCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "verify",
             Usage: UsageText,
-            Description: "Verifies a compiled study WebApp statically or via zero-touch headless Edge/Chrome CDP inspection.",
+            Description: "Verifies a compiled study WebApp statically or via headless browser inspection.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
@@ -22,7 +22,7 @@ public sealed class VerifyCliCommand : CliCommand
             OptionsHelp:
             [
                 "--static-only    Verify HTML/JS/CSS, DATA JSON, and referenced local image assets on disk without launching a browser.",
-                "--timeout <n>    Timeout in seconds for headless CDP verification (default 30, range 5..180)."
+                "--timeout <n>    Timeout in seconds for headless browser verification (default 30, range 5..180)."
             ],
             Examples:
             [

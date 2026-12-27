@@ -32,7 +32,7 @@ public sealed class DiffSpecModule : IContentSpecModule
                 // Quiz spec: diff (comparative table drill: mode="fill" | "spot-wrong" | "rearrange")
                 { id?:string, topic:"diff", bodyFile?:"content/*.md", data:{ mode:"fill"|"spot-wrong"|"rearrange", title?:string, bank?:bool, fuzzy?:bool, caseSensitive?:bool, allowNoError?:bool, placeholder?:string, headers?:string[], alignments?:("left"|"center"|"right")[], rows?:string[][], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Comparative differentiation table supporting fill-blanks (with optional bank), spot-wrong cells, and row-wise rearrange.",
             DisallowUnmappedProperties: true,
             Fields:

@@ -20,7 +20,7 @@ public sealed class NumericSpecModule : IContentSpecModule
                 // Quiz spec: numeric (quantitative free-recall with absolute or percentage tolerance)
                 { id?:string, topic:"numeric", data:{ prompt:string, answer:number, tolerance?:number, toleranceMode?:"absolute"|"percent", unit?:string, placeholder?:string, imagePath?:string, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Quantitative calculation question graded against an absolute or percentage tolerance range.",
             DisallowUnmappedProperties: true,
             Fields:

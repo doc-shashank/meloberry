@@ -2,29 +2,31 @@
 
 ---
 
-## Two-Tier Layout System (20 Targets)
+## Layout Profile Hierarchy (22 Targets)
 
-Layout profiles persist in `<app-data>/app_settings.db` (`LayoutProfiles` table):
-- **Tier 1 (3 Base Profiles):** `article`, `mcq`, `flashcard`
-- **Tier 2 (17 Per-Spec Profiles):** Inherit defaults from their Tier-1 base profile and can be overridden independently:
+Layout profiles persist in `<app-data>/app_settings.db` (`LayoutProfiles` table) and are configured via `mby layout <get|set|reset>` (GUI Studio owns the visual Layout Editor):
+
+- **Global (`global`):** Deck-global settings (`themeMode`, `slideTransitionMs`).
+- **Base Profiles (4):** `article`, `mcq`, `flashcard`, `case-study`.
+- **Per-Spec Profiles (18 content specs):** Inherit defaults from their base profile and can be overridden independently:
   - Article specs (`article` base): `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`
-  - Question specs (`mcq` base): `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric`
-  - (`flashcard` has no separate Tier-2 children; it is both a base profile and a spec.)
-- **Deck-Global Properties:** `themeMode` and `slideTransitionMs` synchronize across all profiles.
-- **`mby layout edit [target]`:** Launches the 19-spec editor (`text`..`case`; defaults to `text`).
+  - Question specs (`mcq` base): `mcq`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`
+  - Flashcard (`flashcard` base & spec): `flashcard`
 
-### All 21 Layout Properties
+### Core Layout Properties (Query Live Bounds via `mby layout get <target> --json` or `mby spec layouts --json`)
+
+In addition to shared card-frame, typography, media, and per-spec styling tokens (colors, radii, padding, font families), core structural layout bounds include:
 
 | Property | Type / Bounds | Default | Applicable Targets |
 | :--- | :--- | :--- | :--- |
-| `themeMode` | `berry \| light \| dark \| paper` | `berry` | All 20 (deck-global) |
-| `slideTransitionMs` | `100..1200` (int) | `380` | All 20 (deck-global) |
-| `cardMaxWidthPx` | `480..1400` | `840` | All 20 |
-| `cardPaddingPx` | `12..64` | `32` | All 20 |
-| `promptFontSizePx` | `14..42` | `22` | All 20 |
-| `bodyFontSizePx` | `12..28` | `16` | All 20 |
-| `imageMaxHeightPx` | `120..800` | `360` | All 20 |
-| `contentAlign` | `left \| center \| right` | `left` | All 20 |
+| `themeMode` | `berry \| light \| dark \| paper` | `berry` | `global` |
+| `slideTransitionMs` | `100..1200` (int) | `380` | `global` |
+| `cardMaxWidthPx` | `480..1400` | `840` | All profile targets |
+| `cardPaddingPx` | `12..64` | `32` | All profile targets |
+| `promptFontSizePx` | `14..42` | `22` | All profile targets |
+| `bodyFontSizePx` | `12..28` | `16` | All profile targets |
+| `imageMaxHeightPx` | `120..800` | `360` | All profile targets |
+| `contentAlign` | `left \| center \| right` | `left` | All profile targets |
 | `optionColumns` | `1..2` | `1` | `mcq`, `assertion-reason` |
 | `optionGapPx` | `6..32` | `12` | `mcq`, `assertion-reason` |
 | `defaultTextPosition` | `belowImage \| aboveImage` | `belowImage` | `flashcard` |
@@ -37,19 +39,19 @@ Layout profiles persist in `<app-data>/app_settings.db` (`LayoutProfiles` table)
 | `bucketColumns` | `1..3` | `2` | `classify` |
 | `matchGapPx` | `6..28` | `12` | `match` |
 | `numericInputWidthPx` | `100..360` | `180` | `numeric` |
-| `caseStemMaxHeightPx` | `160..640` | `320` | `case` |
+| `caseStemMaxHeightPx` | `160..640` | `320` | `case-study` |
 
 ---
 
 ## Lint Rules
 
-Mandatory lint runs on `check`, `build`, `apply --build/--export`, and `pkg export` (exits `2` on any `Error`).
+Mandatory lint runs on `check`, `build`, `session save`, and `pkg export` (exits `2` on any `Error`).
 
 - **Structure & Assets:** `Lint.TargetNotFound`, `Lint.EmptySession`, `Lint.EmptyComponent`, `Lint.BrokenAssetDirectory`, `Lint.BrokenImageFile`, `Lint.DuplicateLinkCardId`, `Lint.MissingLinkCard`, `Lint.UnresolvedArticleLink`, `Lint.UnresolvedSessionLink`
 - **Article Blocks:** `Lint.EmptyArticleBlock`, `Lint.InvalidTablePayload`, `Lint.InvalidTableHideableCol`, `Lint.InvalidDiagramExplorePayload`, `Lint.EmptyDiagramHotspots`, `Lint.EmptyDiagramHotspotLabel`, `Lint.EmptyDiagramHotspotNote`, `Lint.InvalidDiagramHotspotBounds`, `Lint.ExcessiveDiagramHotspots` (Warning), `Lint.InvalidRevealPayload`, `Lint.EmptyRevealSteps`, `Lint.EmptyRevealStep`, `Lint.ExcessiveRevealSteps` (Warning)
 - **MCQ & Flashcard:** `Lint.EmptyQuestionPrompt`, `Lint.EmptyOption`, `Lint.UnfilledOptionSlot`, `Lint.InsufficientOptions`, `Lint.NoCorrectOption`, `Lint.MultipleCorrectInSingle`, `Lint.QuestionTypeMismatch`, `Lint.EmptyFlashcardSide`, `Lint.InvalidQuestionPayload`
 - **Fill-Blank, Assertion-Reason, Spot-Error & Diff:** `Lint.NoFillBlanks`, `Lint.UnbalancedBlankDelimiters`, `Lint.EmptyBlankAnswer`, `Lint.EmptyAssertionOrReason`, `Lint.InvalidAssertionReasonAnswer`, `Lint.InvalidAssertionReasonScheme`, `Lint.InsufficientSpotErrorSpans`, `Lint.SpotErrorMissingFault`, `Lint.SpotErrorEmptyCorrection`, `Lint.SpotErrorConflictingNoError`, `Lint.InvalidDiffTable`, `Lint.InvalidDiffMode`, `Lint.DiffMissingBlanks`, `Lint.DiffMissingFaults`
-- **Mechanism, Relabel, Classify, Match, Numeric & Case:** `Lint.InsufficientMechanismSteps`, `Lint.EmptyMechanismStep`, `Lint.DuplicateMechanismStep`, `Lint.ExcessiveMechanismDistractors` (Warning), `Lint.EmptyRelabelBoxes`, `Lint.EmptyRelabelLabel`, `Lint.InvalidRelabelBoxBounds`, `Lint.InvalidRelabelMode`, `Lint.InvalidRelabelStyle`, `Lint.InsufficientClassifyBuckets`, `Lint.EmptyClassifyBucket`, `Lint.DuplicateClassifyBucket`, `Lint.EmptyClassifyItem`, `Lint.DuplicateClassifyItem`, `Lint.ExcessiveClassifyBuckets` (Warning), `Lint.ExcessiveClassifyItems` (Warning), `Lint.InsufficientMatchPairs`, `Lint.EmptyMatchItem`, `Lint.DuplicateMatchItem`, `Lint.ExcessiveMatchPairs` (Warning), `Lint.ExcessiveMatchDistractors` (Warning), `Lint.InvalidNumericAnswer`, `Lint.InvalidNumericTolerance`, `Lint.EmptyCaseStem`, `Lint.InsufficientCaseQuestions`, `Lint.ExcessiveCaseQuestions` (Warning), `Lint.NestedCaseNotAllowed`
+- **Mechanism, Relabel, Classify, Match & Numeric:** `Lint.InsufficientMechanismSteps`, `Lint.EmptyMechanismStep`, `Lint.DuplicateMechanismStep`, `Lint.ExcessiveMechanismDistractors` (Warning), `Lint.EmptyRelabelBoxes`, `Lint.EmptyRelabelLabel`, `Lint.InvalidRelabelBoxBounds`, `Lint.InvalidRelabelMode`, `Lint.InvalidRelabelStyle`, `Lint.InsufficientClassifyBuckets`, `Lint.EmptyClassifyBucket`, `Lint.DuplicateClassifyBucket`, `Lint.EmptyClassifyItem`, `Lint.DuplicateClassifyItem`, `Lint.ExcessiveClassifyBuckets` (Warning), `Lint.ExcessiveClassifyItems` (Warning), `Lint.InsufficientMatchPairs`, `Lint.EmptyMatchItem`, `Lint.DuplicateMatchItem`, `Lint.ExcessiveMatchPairs` (Warning), `Lint.ExcessiveMatchDistractors` (Warning), `Lint.InvalidNumericAnswer`, `Lint.InvalidNumericTolerance`
 
 ---
 

@@ -14,14 +14,14 @@ public sealed class PackagingSchemaTopicContributor : ISchemaTopicContributor
         new(
             Topic: Topic,
             CompactSignature: """
-                // Export/Inspect/Import/Edit portable .mbypkg v0 archives (packageVersion 0.0; SHA-256 verified; single-session or multi-session course pack)
+                // Export/Inspect/Import/Edit portable .mbypkg archives (single-session or multi-session course pack)
                 // Export:        mby pkg export <wsId...> [--platform desktop|android] [-o outPath] [--title "..."] [--desc "..."] [--include-layout] [--skip-invalid]
                 // Inspect:       mby pkg inspect <file.mbypkg>
                 // Import:        mby pkg import <file.mbypkg> [destDir] [--copy | --overwrite]
                 // Open For Edit: mby pkg open-for-edit <file.mbypkg> [-o dir] [--activate-bridge]
                 """,
             Command: "mby pkg <export|inspect|import|open-for-edit> ...",
-            Summary: "Exports SHA-256 verified single-session or multi-session Course Pack .mbypkg archives, inspects package metadata without touching the database, imports with safe conflict handling, or unpacks single-session packages for editing.",
+            Summary: "Exports portable single-session or multi-session Course Pack .mbypkg archives, inspects package metadata read-only, imports with safe conflict handling, or unpacks single-session packages for editing.",
             DisallowUnmappedProperties: false,
             Fields:
             [
@@ -32,9 +32,9 @@ public sealed class PackagingSchemaTopicContributor : ISchemaTopicContributor
                 new("--include-layout", "boolean", false, "Bundle non-default global/entity layout overrides."),
                 new("--skip-invalid", "boolean", false, "Opt-in partial export: omit incomplete/lint-failing items and report skippedItems[]."),
                 new("--copy", "boolean", false, "On import conflict, allocate fresh session ID(s) and rewrite internal cross-session links."),
-                new("--overwrite", "boolean", false, "On import conflict, atomically replace existing session(s) in place."),
+                new("--overwrite", "boolean", false, "On import conflict, replace existing session(s) in place."),
                 new("--activate-bridge", "boolean", false, "Also write AGENTS.md, mby_builder.py, and ./docs/ during 'pkg open-for-edit'."),
-                new("destDir", "string", false, "Optional import destination directory (defaults to <app-data>/sessions/).")
+                new("destDir", "string", false, "Optional import destination directory (defaults to the managed session library).")
             ],
             Example: new
             {

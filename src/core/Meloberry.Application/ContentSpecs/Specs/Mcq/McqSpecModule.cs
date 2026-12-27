@@ -40,7 +40,7 @@ public sealed class McqSpecModule : IContentSpecModule
                 // Quiz spec: mcq (options: 2..26, >=1 isCorrect; stem requires text and/or imagePath)
                 { id?:string, topic:"mcq", data:{ text?:string, imagePath?:string, explanation?:string, isMultiCorrect?:bool, maxOptions?:2..26, options:[{index?:int,text?:string,imagePath?:string,isCorrect?:bool}] }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "MCQ question with optional image & explanation.",
             DisallowUnmappedProperties: true,
             Fields:

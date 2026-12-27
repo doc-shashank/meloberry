@@ -25,7 +25,7 @@ public sealed class AnalyzeCliCommand : CliCommand
                 AllowedValueOptions: EmptySet),
             ["live"] = new(
                 Usage: "analyze live <webDir> [--no-wait]",
-                Description: "Starts a preview server + /api/analysis receiver to record live session telemetry.",
+                Description: "Starts a preview server with a live telemetry receiver to record study sessions.",
                 OptionsHelp: ["--no-wait  Exit immediately after printing the preview URL."],
                 Examples: ["mby analyze live ./study_web --no-wait --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-wait" },

@@ -383,7 +383,7 @@ public sealed class GetSchemaHandler
             ["properties"] = new JsonObject
             {
                 ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
-                ["kind"] = new JsonObject { ["enum"] = new JsonArray("article", "quiz") },
+                ["kind"] = new JsonObject { ["enum"] = new JsonArray("article", "quiz", "caseStudy") },
                 ["title"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
                 ["quizType"] = new JsonObject { ["enum"] = new JsonArray("mcq", "flashcard", "mixed") },
                 ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" },
@@ -444,6 +444,45 @@ public sealed class GetSchemaHandler
                                             ["enum"] = new JsonArray(ContentTopicCatalog.QuizTopics.Select(t => (JsonNode)t).ToArray())
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                },
+                new JsonObject
+                {
+                    ["if"] = new JsonObject
+                    {
+                        ["properties"] = new JsonObject { ["kind"] = new JsonObject { ["const"] = "caseStudy" } },
+                        ["required"] = new JsonArray("kind")
+                    },
+                    ["then"] = new JsonObject
+                    {
+                        ["not"] = new JsonObject { ["required"] = new JsonArray("quizType") },
+                        ["properties"] = new JsonObject
+                        {
+                            ["specs"] = new JsonObject
+                            {
+                                ["items"] = new JsonObject
+                                {
+                                    ["properties"] = new JsonObject
+                                    {
+                                        ["topic"] = new JsonObject
+                                        {
+                                            ["enum"] = new JsonArray(ContentTopicCatalog.AllTopics.Select(t => (JsonNode)t).ToArray())
+                                        }
+                                    }
+                                },
+                                ["contains"] = new JsonObject
+                                {
+                                    ["properties"] = new JsonObject
+                                    {
+                                        ["topic"] = new JsonObject
+                                        {
+                                            ["enum"] = new JsonArray(ContentTopicCatalog.QuizTopics.Select(t => (JsonNode)t).ToArray())
+                                        }
+                                    },
+                                    ["required"] = new JsonArray("topic")
                                 }
                             }
                         }
@@ -712,17 +751,17 @@ public sealed class GetSchemaHandler
             Topic: "session",
             CompactSignature: """
                 // Canonical Session IR root (schemaVersion: "0.0")
-                { schemaVersion:"0.0", title:string, description?:string, components:[{ id?:slug, kind:"article"|"quiz", title:string, quizType?:"mcq"|"flashcard"|"mixed", layoutOverrides?:Record<string,string>, specs:[Spec] }] }
+                { schemaVersion:"0.0", title:string, description?:string, components:[{ id?:slug, kind:"article"|"quiz"|"caseStudy", title:string, quizType?:"mcq"|"flashcard"|"mixed", layoutOverrides?:Record<string,string>, specs:[Spec] }] }
                 """,
-            Command: "mby draft sync ./session.json [--dry-run] | mby build ./session.json -o <webDir>",
-            Summary: "Canonical Study Session IR root (creates Session_*).",
+            Command: "mby check ./session.json | mby session save ./session.json | mby build ./session.json -o <webDir>",
+            Summary: "Study session JSON root.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 new("schemaVersion", "string", true, "Must be '0.0'.", ["0.0"]),
                 new("title", "string", true, "Non-empty session title."),
                 new("description", "string", false, "Optional session description."),
-                new("components", "array<component>", true, "Non-empty ordered list of article or quiz components.")
+                new("components", "array<component>", true, "Non-empty ordered list of article, quiz, or caseStudy components.")
             ],
             Example: new
             {
@@ -746,7 +785,7 @@ public sealed class GetSchemaHandler
                 { id?:slug, kind:"article", title:string, layoutOverrides?:Record<string,string>, specs:[text|image|callout|table|diagram-explore|reveal|link] }
                 """,
             Command: "Inside session.components[]",
-            Summary: "Article component containing ordered article-only specs (text, image, callout, table, diagram-explore, reveal, link).",
+            Summary: "Article component containing ordered article block specs (text, image, callout, table, diagram-explore, reveal, link).",
             DisallowUnmappedProperties: true,
             Fields:
             [
@@ -754,7 +793,7 @@ public sealed class GetSchemaHandler
                 new("kind", "string", true, "Must be 'article'.", ["article"]),
                 new("title", "string", true, "Non-empty article title."),
                 new("layoutOverrides", "object<string,string>", false, "Bounded article layout overrides."),
-                new("specs", "array<spec>", true, "Ordered article-only specs.")
+                new("specs", "array<spec>", true, "Ordered article block specs.")
             ],
             Example: new
             {
@@ -771,10 +810,10 @@ public sealed class GetSchemaHandler
             Topic: "quiz",
             CompactSignature: """
                 // Quiz component inside session.components[]
-                { id?:slug, kind:"quiz", title:string, quizType?:"mcq"|"flashcard"|"mixed", layoutOverrides?:Record<string,string>, specs:[mcq|flashcard|fill-blank|assertion-reason|spot-error|diff|mechanism|relabel|case|classify|match|numeric] }
+                { id?:slug, kind:"quiz", title:string, quizType?:"mcq"|"flashcard"|"mixed", layoutOverrides?:Record<string,string>, specs:[mcq|flashcard|fill-blank|assertion-reason|spot-error|diff|mechanism|relabel|classify|match|numeric] }
                 """,
             Command: "Inside session.components[]",
-            Summary: "Quiz component containing ordered quiz-only question specs.",
+            Summary: "Quiz component containing ordered quiz question specs.",
             DisallowUnmappedProperties: true,
             Fields:
             [
@@ -783,7 +822,7 @@ public sealed class GetSchemaHandler
                 new("title", "string", true, "Non-empty quiz title."),
                 new("quizType", "string", false, "Quiz mode (default 'mixed').", ["mcq", "flashcard", "mixed"]),
                 new("layoutOverrides", "object<string,string>", false, "Bounded quiz layout overrides."),
-                new("specs", "array<spec>", true, "Ordered quiz-only specs.")
+                new("specs", "array<spec>", true, "Ordered quiz question specs.")
             ],
             Example: new
             {
@@ -802,18 +841,18 @@ public sealed class GetSchemaHandler
         new(
             Topic: "session-ir",
             CompactSignature: """
-                // Canonical JSON Session IR (schemaVersion: "0.0") + plain .md prose via bodyFile
+                // Session JSON format (schemaVersion: "0.0") + plain .md prose via bodyFile
                 // Strict JSON: no unmapped keys, no comments, no trailing commas; inline {{primary | alias}} and [~~wrong~~ -> fix]
                 """,
-            Command: "mby draft sync ./session.json [--dry-run] | mby build ./session.json -o <webDir>",
-            Summary: "Single strict JSON Session IR authoring format with optional plain .md bodyFile references for prose and GFM pipe tables.",
+            Command: "mby check ./session.json | mby session save ./session.json | mby build ./session.json -o <webDir>",
+            Summary: "Strict session.json authoring format with optional plain .md bodyFile references for prose and GFM pipe tables.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 new("schemaVersion", "string", true, "Must be '0.0'.", ["0.0"]),
                 new("title", "string", true, "Explicit non-empty session title."),
                 new("description", "string", false, "Optional session description."),
-                new("components", "array<component>", true, "Ordered article and quiz components, each with explicit kind, title, and specs[].")
+                new("components", "array<component>", true, "Ordered article, quiz, and caseStudy components, each with explicit kind, title, and specs[].")
             ],
             Example: new
             {
