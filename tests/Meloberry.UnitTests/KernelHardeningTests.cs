@@ -276,7 +276,7 @@ public sealed class KernelHardeningTests : IDisposable
 
         Assert.Contains("session.save", caps);
         Assert.Contains("batch.atomic", caps);
-        Assert.Contains("analyze.ingest", caps);
+        Assert.Contains("review.ingest", caps);
         Assert.Contains("pdf.index", caps);
         Assert.Contains("pdf.extract", caps);
         Assert.Contains("pdf.text", caps);
