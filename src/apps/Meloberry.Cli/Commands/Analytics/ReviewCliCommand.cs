@@ -12,13 +12,31 @@ namespace Meloberry.Cli.Commands;
 public sealed class ReviewCliCommand : CliCommand
 {
     private const string UsageText =
-        "review <status|insights|dashboard|config|exam|reconcile|build|export> [args...]";
+        "review <ingest|report|status|insights|dashboard|exams|reconcile|build|export> [args...]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
+            ["ingest"] = new(
+                "review ingest <file|dir|-> [webDir] [--update-schedule-on-cram]",
+                "Validates and ingests a report JSON file, stdin ('-'), or folder of *.analysis.json reports into the SRS schedule (and into <webDir>/reports/ when webDir is supplied).",
+                OptionsHelp: ["--update-schedule-on-cram  Also update SRS intervals when ingesting cram-mode telemetry reports."],
+                Examples:
+                [
+                    "mby review ingest - ./study_web --json",
+                    "mby review ingest ./exported_reports --json"
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "update-schedule-on-cram" },
+                AllowedValueOptions: EmptySet),
+            ["report"] = new(
+                "review report <webDir|report.json> [--all]",
+                "Summarizes saved *.analysis.json session telemetry from a report file or WebApp directory.",
+                OptionsHelp: ["--all  Aggregate all saved *.analysis.json telemetry files in <webDir>/reports."],
+                Examples: ["mby review report ./study_web --all --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
+                AllowedValueOptions: EmptySet),
             ["status"] = new(
                 "review status [--workspace id] [--kind type] [--limit 30] [--leeches-only]",
                 "Inspects due spaced-repetition cards across workspaces.",
@@ -57,49 +75,14 @@ public sealed class ReviewCliCommand : CliCommand
                 Examples: ["mby review dashboard --json", "mby review dashboard --workspace Session_2026... --days 14 --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "days", "leech-threshold" }),
-            ["config"] = new(
-                "review config --leech-threshold <1..50>",
-                "Updates global spaced-repetition review configuration (such as the leech lapse threshold).",
-                OptionsHelp: ["--leech-threshold <1..50>  Global lapse threshold for classifying leeches."],
-                Examples: ["mby review config --leech-threshold 5 --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "leech-threshold" }),
-            ["exam"] = new(
-                "review exam <list|set|rm> [args...]",
-                "Manages exam countdown targets ('list', 'set', 'rm').",
-                Examples:
-                [
-                    "mby review exam list --json",
-                    "mby review exam set Session_2026... --name \"Pathology Midterm\" --date 2026-05-15 --daily-cap 50 --json",
-                    "mby review exam rm Session_2026... --json"
-                ],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
-            ["exam list"] = new(
-                "review exam list [--workspace id]",
-                "Lists configured exam countdown targets.",
+            ["exams"] = new(
+                "review exams [--workspace id]",
+                "Lists configured exam countdown targets read-only.",
                 OptionsHelp: ["--workspace <id>  Filter to one workspace."],
-                Examples: ["mby review exam list --json"],
+                Examples: ["mby review exams --json", "mby review exams --workspace Session_2026... --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
-            ["exam set"] = new(
-                "review exam set <wsId> --name <text> --date <yyyy-MM-dd> [--daily-cap 40]",
-                "Sets or updates an exam countdown target for a workspace.",
-                OptionsHelp:
-                [
-                    "--name <text>     Exam display name (required).",
-                    "--date <iso>      Target exam date YYYY-MM-DD or ISO-8601 (required).",
-                    "--daily-cap <n>   Daily review cap (default 40, range 1..500)."
-                ],
-                Examples: ["mby review exam set Session_2026... --name \"Pathology Midterm\" --date 2026-05-15 --daily-cap 50 --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "name", "date", "daily-cap" }),
-            ["exam rm"] = new(
-                "review exam rm <wsId>",
-                "Removes an exam countdown target.",
-                Examples: ["mby review exam rm Session_2026... --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" },
+                MaxArgs: 0),
             ["reconcile"] = new(
                 "review reconcile <wsId>",
                 "Reconciles SRS card IDs against stable refKey values for a persisted study session.",
@@ -107,7 +90,7 @@ public sealed class ReviewCliCommand : CliCommand
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["build"] = new(
-                "review build [--cram] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name] [--preview] [--no-wait]",
+                "review build [--cram] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name]",
                 "Compiles a cross-workspace spaced-repetition review WebApp (or non-destructive exam cram WebApp with --cram).",
                 OptionsHelp:
                 [
@@ -119,16 +102,14 @@ public sealed class ReviewCliCommand : CliCommand
                     "--prune-orphans    Remove schedule rows whose source workspace or question no longer exists.",
                     "-o, --out <dir>    Output WebApp directory.",
                     "--all-themes       Emit all 4 CSS themes.",
-                    "--theme <name>     Override default theme (berry|light|dark|paper).",
-                    "--preview          Serve built WebApp locally.",
-                    "--no-wait          Exit immediately after printing preview URL (with --preview)."
+                    "--theme <name>     Override default theme (berry|light|dark|paper)."
                 ],
                 Examples:
                 [
                     "mby review build --limit 30 -o ./review_web --all-themes --json",
                     "mby review build --cram --workspace Session_2026... --leeches-only -o ./cram_web --json"
                 ],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cram", "leeches-only", "prune-orphans", "all-themes", "preview", "no-wait" },
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cram", "leeches-only", "prune-orphans", "all-themes" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit", "workspace", "kind", "out", "theme" },
                 MaxArgs: 0,
                 MutuallyExclusiveOptions: [new("kind", "cram", "Option '--kind' is not supported together with '--cram'.")],
@@ -164,18 +145,19 @@ public sealed class ReviewCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "review",
             Usage: UsageText,
-            Description: "Inspects due spaced-repetition cards, analytics dashboards, SRS config, exam targets, hydrated weak/leech dossiers, refKey reconciliation, and review/cram decks.",
+            Description: "Ingests and summarizes attempted WebApp telemetry, inspects spaced-repetition queues, analytics dashboards, exam targets, and weak/leech dossiers, reconciles refKeys, and builds/exports review or cram decks.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
-            Prerequisites: "Populated automatically when study telemetry is ingested via 'mby analyze ingest' or live study sessions.",
+            Prerequisites: "Use 'review ingest' to import *.analysis.json attempt telemetry from completed WebApps (or study in Meloberry Studio).",
             Examples:
             [
+                "mby review ingest ./exported_reports --json",
+                "mby review report ./study_web --all --json",
                 "mby review status --json",
                 "mby review dashboard --json",
                 "mby review insights --workspace . --limit 15 --json",
-                "mby review config --leech-threshold 5 --json",
-                "mby review exam set Session_2026... --name \"Midterm\" --date 2026-05-15 --json",
+                "mby review exams --json",
                 "mby review reconcile Session_2026... --json",
                 "mby review build --limit 30 -o ./review_web --all-themes --json",
                 "mby review build --cram --workspace Session_2026... --leeches-only -o ./cram_web --json",
@@ -186,6 +168,7 @@ public sealed class ReviewCliCommand : CliCommand
     }
 
     public sealed class Handler(
+        AnalyzeWebAppHandler analyzeHandler,
         GetDueReviewQueueHandler dueQueueHandler,
         GetAnalyticsDashboardHandler dashboardHandler,
         ManageExamTargetsHandler examTargetsHandler,
@@ -193,8 +176,7 @@ public sealed class ReviewCliCommand : CliCommand
         BuildReviewDeckWorkflow buildReviewDeckWorkflow,
         BuildCramDeckWorkflow buildCramDeckWorkflow,
         HydrateReviewInsightsWorkflow hydrateInsightsWorkflow,
-        IWorkspaceRepository workspaceRepository,
-        ILocalPreviewHost previewHost) : ICommandHandler
+        IWorkspaceRepository workspaceRepository) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -209,6 +191,12 @@ public sealed class ReviewCliCommand : CliCommand
 
             switch (sub)
             {
+                case "ingest":
+                    return await HandleIngestAsync(context);
+
+                case "report":
+                    return await HandleReportAsync(context);
+
                 case "status":
                 {
                     if (context.PositionalArgs.Count != 1)
@@ -316,26 +304,21 @@ public sealed class ReviewCliCommand : CliCommand
                     return ExitCodes.Success;
                 }
 
-                case "config":
+                case "exams":
                 {
                     if (context.PositionalArgs.Count != 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review config --leech-threshold <1..50>", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exams [--workspace id]", context.GlobalOptions.Json);
 
-                    if (!CliCommandHelpers.TryParseOptionalIntOption(context, "leech-threshold", 1, 50, out int? optThresh, out int? optErr))
-                        return optErr!.Value;
-                    if (!optThresh.HasValue)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review config --leech-threshold <1..50>", context.GlobalOptions.Json);
-
-                    var res = await examTargetsHandler.UpdateLeechThresholdAsync(new UpdateLeechThresholdCommand(optThresh.Value), context.CancellationToken);
+                    var res = await examTargetsHandler.ListAsync(workspaceFilter, context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    var payload = new { leechThreshold = optThresh.Value, activeLeechCount = res.Value };
-                    CliCommandHelpers.WriteOutput(context, payload, $"Updated leech threshold to {optThresh.Value} (activeLeeches={res.Value}).");
+                    var targets = res.Value;
+                    var payload = new { count = targets.Count, targets };
+                    var text = targets.Count == 0
+                        ? "No exam targets configured."
+                        : string.Join(Environment.NewLine, targets.Select(t => $"  {t.WorkspaceId} | {t.ExamName} | target={t.TargetDateUtc:yyyy-MM-dd} | dailyCap={t.DailyCap}"));
+                    CliCommandHelpers.WriteOutput(context, payload, text);
                     return ExitCodes.Success;
                 }
-
-                case "exam":
-                    return await HandleExamAsync(context, workspaceFilter);
 
                 case "reconcile":
                 {
@@ -360,8 +343,6 @@ public sealed class ReviewCliCommand : CliCommand
 
                     var outDir = context.GetTrimmedOptionValue("out");
                     bool cramMode = context.HasFlag("cram");
-                    bool preview = context.HasFlag("preview");
-                    bool noWait = context.HasFlag("no-wait");
                     bool allThemes = context.HasFlag("all-themes");
                     var themeCheck = ThemeTokens.ValidateOptionalTheme(context.GetTrimmedOptionValue("theme"));
                     if (!themeCheck.IsSuccess)
@@ -393,25 +374,13 @@ public sealed class ReviewCliCommand : CliCommand
                     if (!buildRes.IsSuccess)
                         return buildRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-                    if (!preview)
-                    {
-                        var v = buildRes.Value;
-                        var label = cramMode ? "non-destructive cram deck" : "review deck";
-                        CliCommandHelpers.WriteOutput(
-                            context,
-                            v,
-                            $"Built {label} '{v.Title}' ({v.IncludedCount} item(s) across {v.SourceWorkspaceCount} workspace(s)) at '{v.IndexHtmlPath}'.");
-                        return ExitCodes.Success;
-                    }
-
-                    return await previewHost.ServeDirectoryAsync(
-                        buildRes.Value.OutputDirectory,
-                        context.Console,
-                        noWait,
-                        context.GlobalOptions.Json,
-                        context.GlobalOptions.Quiet,
-                        context.CancellationToken,
-                        extraMetadata: buildRes.Value);
+                    var v = buildRes.Value;
+                    var label = cramMode ? "non-destructive cram deck" : "review deck";
+                    CliCommandHelpers.WriteOutput(
+                        context,
+                        v,
+                        $"Built {label} '{v.Title}' ({v.IncludedCount} item(s) across {v.SourceWorkspaceCount} workspace(s)) at '{v.IndexHtmlPath}'.");
+                    return ExitCodes.Success;
                 }
 
                 case "export":
@@ -456,92 +425,219 @@ public sealed class ReviewCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown review subcommand '{sub}'. Use 'status', 'insights', 'dashboard', 'config', 'exam', 'reconcile', 'build', or 'export'.",
+                        $"Unknown review subcommand '{sub}'. Use 'ingest', 'report', 'status', 'insights', 'dashboard', 'exams', 'reconcile', 'build', or 'export'.",
                         context.GlobalOptions.Json);
             }
         }
 
-        private async Task<int> HandleExamAsync(CliInvocationContext context, string? workspaceFilter)
+        private async Task<int> HandleIngestAsync(CliInvocationContext context)
         {
-            var action = context.PositionalArgs.Count >= 2
-                ? context.PositionalArgs[1].Trim().ToLowerInvariant()
-                : "list";
+            if (context.PositionalArgs.Count is < 2 or > 3)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review ingest <file|dir|-> [webDir] [--update-schedule-on-cram]", context.GlobalOptions.Json);
 
-            switch (action)
+            var ingestTarget = context.PositionalArgs[1];
+            bool updateScheduleOnCram = context.HasFlag("update-schedule-on-cram");
+
+            if (!string.Equals(ingestTarget, "-", StringComparison.Ordinal) && Directory.Exists(ingestTarget))
             {
-                case "list":
-                {
-                    if (context.PositionalArgs.Count > 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam list [--workspace id]", context.GlobalOptions.Json);
-
-                    var res = await examTargetsHandler.ListAsync(workspaceFilter, context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    var targets = res.Value;
-                    var payload = new { count = targets.Count, targets };
-                    var text = targets.Count == 0
-                        ? "No exam targets configured."
-                        : string.Join(Environment.NewLine, targets.Select(t => $"  {t.WorkspaceId} | {t.ExamName} | target={t.TargetDateUtc:yyyy-MM-dd} | dailyCap={t.DailyCap}"));
-                    CliCommandHelpers.WriteOutput(context, payload, text);
-                    return ExitCodes.Success;
-                }
-
-                case "set":
-                {
-                    if (context.PositionalArgs.Count != 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam set <wsId> --name <text> --date <yyyy-MM-dd> [--daily-cap 40]", context.GlobalOptions.Json);
-
-                    var wsId = context.PositionalArgs[2].Trim();
-                    var name = context.GetOptionValue("name");
-                    var rawDate = context.GetOptionValue("date");
-                    if (string.IsNullOrWhiteSpace(wsId) || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(rawDate))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam set <wsId> --name <text> --date <yyyy-MM-dd> [--daily-cap 40]", context.GlobalOptions.Json);
-
-                    if (!DateTimeOffset.TryParse(rawDate.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsedDate))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Analytics.InvalidDate", $"Invalid target exam date '{rawDate}'. Use YYYY-MM-DD or ISO-8601 format.", context.GlobalOptions.Json);
-
-                    if (parsedDate.UtcDateTime.Date < DateTimeOffset.UtcNow.UtcDateTime.Date)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Analytics.PastExamDate", $"Target exam date '{parsedDate:yyyy-MM-dd}' cannot be in the past.", context.GlobalOptions.Json);
-
-                    var sessionEntry = await workspaceRepository.GetCatalogEntryAsync(wsId, context.CancellationToken);
-                    if (sessionEntry is null && await workspaceRepository.FindSessionAsync(wsId, context.CancellationToken) is null)
-                        return Result.Failure(SessionErrors.NotFound(wsId)).ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    if (!CliCommandHelpers.TryParseBoundedIntOption(context, "daily-cap", 1, 500, 40, out int dailyCap, out int? capErr))
-                        return capErr!.Value;
-
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        examTargetsHandler.SetAsync(new SetExamTargetCommand(wsId, name, parsedDate, dailyCap), context.CancellationToken),
-                        t => $"Set exam target '{t.ExamName}' for {t.WorkspaceId} on {t.TargetDateUtc:yyyy-MM-dd} (dailyCap={t.DailyCap}).");
-                }
-
-                case "rm":
-                {
-                    if (context.PositionalArgs.Count != 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam rm <wsId>", context.GlobalOptions.Json);
-
-                    var wsId = context.PositionalArgs[2].Trim();
-                    if (string.IsNullOrWhiteSpace(wsId))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam rm <wsId>", context.GlobalOptions.Json);
-
-                    var res = await examTargetsHandler.DeleteAsync(new DeleteExamTargetCommand(wsId), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    if (!res.Value)
-                    {
-                        return Result.Failure(new Error(
-                            "Analytics.ExamTargetNotFound",
-                            $"No exam target exists for '{wsId}'.",
-                            ErrorType.NotFound)).ToExitCode(context.Console, context.GlobalOptions.Json);
-                    }
-
-                    var payload = new { workspaceId = wsId, deleted = true };
-                    CliCommandHelpers.WriteOutput(context, payload, $"Deleted exam target for '{wsId}'.");
-                    return ExitCodes.Success;
-                }
-
-                default:
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown exam action '{action}'. Use 'list', 'set', or 'rm' (leech threshold moved to 'mby review config --leech-threshold <n>').", context.GlobalOptions.Json);
+                if (context.PositionalArgs.Count == 3)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Folder batch ingest does not take a <webDir> argument.", context.GlobalOptions.Json);
+                return await HandleIngestFolderAsync(context, ingestTarget, updateScheduleOnCram);
             }
+
+            var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, ingestTarget);
+            if (errExit is not null) return errExit.Value;
+
+            if (context.PositionalArgs.Count == 2)
+            {
+                var standaloneRes = await analyzeHandler.IngestStandaloneAsync(
+                    new IngestStandaloneReportCommand(filePath, inlineJson, SourceOrigin: "cli-import", UpdateScheduleOnCram: updateScheduleOnCram),
+                    context.CancellationToken);
+                if (!standaloneRes.IsSuccess)
+                    return standaloneRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                var v = standaloneRes.Value;
+                var payload = new
+                {
+                    workspaceId = v.Report.WorkspaceId,
+                    title = v.Report.Title,
+                    completedAtUtc = v.Report.CompletedAtUtc,
+                    sessionMode = v.Report.SessionMode,
+                    alreadyIngested = v.ScheduleResult?.AlreadyIngested ?? false,
+                    cardsUpdated = v.ScheduleResult?.CardsUpdated ?? 0,
+                    slidesSkipped = v.ScheduleResult?.SlidesSkipped ?? 0,
+                    reconciledRefKeys = v.ScheduleResult?.ReconciledRefKeys ?? 0,
+                    scheduleModified = v.ScheduleResult?.ScheduleModified ?? false
+                };
+                CliCommandHelpers.WriteOutput(
+                    context,
+                    payload,
+                    $"Ingested standalone report for '{v.Report.WorkspaceId}' (cardsUpdated={payload.cardsUpdated}, duplicate={payload.alreadyIngested}).");
+                return ExitCodes.Success;
+            }
+
+            var webDir = context.PositionalArgs[2];
+            var savedRes = await analyzeHandler.IngestAsync(
+                new IngestAnalysisCommand(webDir, filePath, inlineJson, updateScheduleOnCram),
+                context.CancellationToken);
+            if (!savedRes.IsSuccess)
+                return savedRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var saved = savedRes.Value;
+            object savedPayload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    saved.JsonPath,
+                    saved.MarkdownPath,
+                    workspaceId = saved.Report.WorkspaceId,
+                    completedAtUtc = saved.Report.CompletedAtUtc,
+                    alreadyIngested = saved.ScheduleResult?.AlreadyIngested ?? false,
+                    cardsUpdated = saved.ScheduleResult?.CardsUpdated ?? 0,
+                    slidesSkipped = saved.ScheduleResult?.SlidesSkipped ?? 0
+                }
+                : new
+                {
+                    saved.JsonPath,
+                    saved.MarkdownPath,
+                    saved.Report,
+                    alreadyIngested = saved.ScheduleResult?.AlreadyIngested ?? false,
+                    cardsUpdated = saved.ScheduleResult?.CardsUpdated ?? 0,
+                    slidesSkipped = saved.ScheduleResult?.SlidesSkipped ?? 0,
+                    reconciledRefKeys = saved.ScheduleResult?.ReconciledRefKeys ?? 0,
+                    scheduleModified = saved.ScheduleResult?.ScheduleModified ?? false
+                };
+            CliCommandHelpers.WriteOutput(
+                context,
+                savedPayload,
+                $"Saved analysis report '{saved.JsonPath}' and summary '{saved.MarkdownPath}' (cardsUpdated={saved.ScheduleResult?.CardsUpdated ?? 0}, duplicate={saved.ScheduleResult?.AlreadyIngested ?? false}).");
+            return ExitCodes.Success;
+        }
+
+        private async Task<int> HandleReportAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review report <webDir|report.json> [--all]", context.GlobalOptions.Json);
+
+            var analyzeRes = await analyzeHandler.HandleAsync(
+                new AnalyzeWebAppQuery(context.PositionalArgs[1], context.HasFlag("all")),
+                context.CancellationToken);
+            if (!analyzeRes.IsSuccess)
+                return analyzeRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var reportVal = analyzeRes.Value;
+            object analyzePayload;
+            if (context.GlobalOptions.Quiet)
+            {
+                analyzePayload = new
+                {
+                    reportVal.TargetPath,
+                    reportVal.TotalRunsFound,
+                    workspaceId = reportVal.LatestReport.WorkspaceId,
+                    completedAtUtc = reportVal.LatestReport.CompletedAtUtc,
+                    summary = reportVal.LatestReport.Summary,
+                    weakItemCount = reportVal.LatestReport.WeakItemIds?.Count ?? 0
+                };
+            }
+            else if (context.GlobalOptions.Verbose)
+            {
+                analyzePayload = reportVal;
+            }
+            else
+            {
+                analyzePayload = new
+                {
+                    reportVal.TargetPath,
+                    reportVal.TotalRunsFound,
+                    reportVal.LatestReport,
+                    reportsAnalyzed = reportVal.ReportsAnalyzed.Count > 1 ? reportVal.ReportsAnalyzed : null
+                };
+            }
+
+            CliCommandHelpers.WriteOutput(context, analyzePayload, reportVal.MarkdownSummary);
+            return ExitCodes.Success;
+        }
+
+        private async Task<int> HandleIngestFolderAsync(CliInvocationContext context, string folderPath, bool updateScheduleOnCram)
+        {
+            var fullFolder = Path.GetFullPath(folderPath.Trim());
+            if (!Directory.Exists(fullFolder))
+                return Result.Failure(new Error("Analytics.FolderNotFound", $"Import folder '{folderPath}' does not exist.", ErrorType.NotFound))
+                    .ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var candidateFiles = new List<string>();
+            candidateFiles.AddRange(Directory.EnumerateFiles(fullFolder, "*.analysis.json", SearchOption.TopDirectoryOnly));
+            var reportsSub = Path.Combine(fullFolder, "reports");
+            if (Directory.Exists(reportsSub))
+                candidateFiles.AddRange(Directory.EnumerateFiles(reportsSub, "*.analysis.json", SearchOption.TopDirectoryOnly));
+
+            var distinctFiles = candidateFiles
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            int imported = 0;
+            int duplicates = 0;
+            int failed = 0;
+            var items = new List<object>(distinctFiles.Count);
+
+            foreach (var file in distinctFiles)
+            {
+                var res = await analyzeHandler.IngestStandaloneAsync(
+                    new IngestStandaloneReportCommand(file, InlineJson: null, SourceOrigin: "cli-folder-import", UpdateScheduleOnCram: updateScheduleOnCram),
+                    context.CancellationToken);
+                if (!res.IsSuccess)
+                {
+                    failed++;
+                    items.Add(new { fileName = Path.GetFileName(file), status = "failed", error = res.Error!.Description });
+                    continue;
+                }
+
+                bool dup = res.Value.ScheduleResult?.AlreadyIngested == true;
+                if (dup) duplicates++;
+                else imported++;
+
+                items.Add(new
+                {
+                    fileName = Path.GetFileName(file),
+                    status = dup ? "duplicate" : "imported",
+                    workspaceId = res.Value.Report.WorkspaceId,
+                    cardsUpdated = res.Value.ScheduleResult?.CardsUpdated ?? 0
+                });
+            }
+
+            object payload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    folderPath = fullFolder,
+                    scannedFiles = distinctFiles.Count,
+                    importedCount = imported,
+                    duplicateCount = duplicates,
+                    failedCount = failed
+                }
+                : new
+                {
+                    folderPath = fullFolder,
+                    scannedFiles = distinctFiles.Count,
+                    importedCount = imported,
+                    duplicateCount = duplicates,
+                    failedCount = failed,
+                    items
+                };
+
+            if (failed > 0)
+            {
+                return Result.Failure(new Error(
+                    "Analytics.PartialIngestFailure",
+                    $"Folder ingest completed with {failed} failure(s) out of {distinctFiles.Count} file(s).",
+                    ErrorType.Validation,
+                    Data: payload)).ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
+
+            CliCommandHelpers.WriteOutput(
+                context,
+                payload,
+                $"Folder ingest complete ({fullFolder}): scanned={distinctFiles.Count}, imported={imported}, duplicates={duplicates}, failed={failed}.");
+            return ExitCodes.Success;
         }
 
         private static int WriteStatusSuccess(CliInvocationContext context, ReviewQueueStatusResponse status)

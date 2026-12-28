@@ -15,7 +15,7 @@ public sealed partial class PdfCliCommand
                 return Task.FromResult(CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Usage: mby pdf runtime <status|install|uninstall> [options]",
+                    "Usage: mby pdf runtime <status|install> [options]",
                     context.GlobalOptions.Json));
 
             var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
@@ -23,11 +23,10 @@ public sealed partial class PdfCliCommand
             {
                 "status" => HandleStatusAsync(context),
                 "install" => HandleInstallAsync(context),
-                "uninstall" => HandleUninstallAsync(context),
                 _ => Task.FromResult(CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unknown pdf runtime action '{action}'. Use 'status', 'install', or 'uninstall'.",
+                    $"Unknown pdf runtime action '{action}'. Use 'status' or 'install'.",
                     context.GlobalOptions.Json))
             };
         }
@@ -166,44 +165,6 @@ public sealed partial class PdfCliCommand
                     status.RuntimeDirectory
                 },
                 $"PDF ONNX runtime setup finished ({status.InstalledProvider}, modelInstalled={status.PretrainedModelInstalled}).");
-            return ExitCodes.Success;
-        }
-
-        private async Task<int> HandleUninstallAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf runtime uninstall [--keep-model] [--json]", context.GlobalOptions.Json);
-
-            var res = await uninstallRuntimeHandler.HandleAsync(
-                new UninstallRuntimeCommand(KeepModel: context.HasFlag("keep-model")),
-                context.CancellationToken);
-            if (!res.IsSuccess)
-                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            var v = res.Value;
-            CliCommandHelpers.WriteOutput(
-                context,
-                v,
-                $"Uninstalled ONNX runtime (removedFiles={v.RemovedFileCount}, freedBytes={v.FreedBytes}, modelRemoved={v.RemovedPretrainedModel}).");
-            return ExitCodes.Success;
-        }
-
-        private async Task<int> HandleCacheAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count < 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf cache clear [--include-projects]", context.GlobalOptions.Json);
-
-            var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
-            if (action != "clear")
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown cache subcommand '{action}'. Use 'clear' (inspect cache status via 'mby pdf runtime status').", context.GlobalOptions.Json);
-
-            if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf cache clear [--include-projects]", context.GlobalOptions.Json);
-
-            var res = await clearCacheHandler.HandleAsync(new ClearCacheCommand(IncludeProjects: context.HasFlag("include-projects")), context.CancellationToken);
-            if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-            var v = res.Value;
-            CliCommandHelpers.WriteOutput(context, v, $"Cleared {v.RemovedDocuments} cached doc(s) ({v.FreedBytes} byte(s) freed).");
             return ExitCodes.Success;
         }
     }

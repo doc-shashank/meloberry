@@ -11,15 +11,14 @@ public sealed class SpecCliCommand : CliCommand
     public SpecCliCommand()
         : base(new CommandDescriptor(
             Verb: "spec",
-            Usage: "spec [type|@group...] [--icons] [--nested] [--templates] [--subtype variant] [--schema]",
-            Description: "Prints compact schemas for implemented specs (Session IR v0.0 & 18 Content Specs) and layout bounds.",
+            Usage: "spec [type|@group...] [--nested] [--templates] [--subtype variant] [--schema]",
+            Description: "Prints compact schemas for implemented specs (Session IR v0.0 & 18 Content Specs) and workflow formats.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "icons", "nested", "templates", "schema" },
+            AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "nested", "templates", "schema" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype" },
-            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, layouts, pkg, build, analyze, verify) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit for a compact index.",
+            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, pkg, build, review, verify) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit for a compact index.",
             OptionsHelp:
             [
-                "--icons              Include embedded SVG spec/subtype icons in JSON output.",
                 "--nested             Include machine-readable schemas for nested item types (e.g., mcqOption, relabelBox, linkCard).",
                 "--templates          Include authoringHint and typed JSON starterData templates on content topics.",
                 "--subtype <variant>  Optional variant/mode token(s) for --templates (e.g. 'multi', 'spot-wrong', 'blur recall').",
@@ -29,10 +28,9 @@ public sealed class SpecCliCommand : CliCommand
             [
                 "mby spec --schema --json",
                 "mby spec @questions --json",
-                "mby spec --icons --templates --json",
                 "mby spec mcq --templates --subtype multi --json",
                 "mby spec relabel --nested --json",
-                "mby spec mcq flashcard layouts --json"
+                "mby spec mcq flashcard review --json"
             ]))
     {
     }
@@ -41,28 +39,18 @@ public sealed class SpecCliCommand : CliCommand
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
-            bool includeIcons = context.HasFlag("icons");
             bool includeNested = context.HasFlag("nested");
             var subtype = context.GetTrimmedOptionValue("subtype");
             bool includeTemplates = context.HasFlag("templates") || subtype is not null;
             bool includeSchema = context.HasFlag("schema");
             bool bareIndex = context.PositionalArgs.Count == 0 &&
-                             !includeIcons &&
                              !includeNested &&
                              !includeTemplates &&
                              !includeSchema &&
                              !context.GlobalOptions.Verbose;
 
-            bool iconsOnlyIndex = context.PositionalArgs.Count == 0 &&
-                                  includeIcons &&
-                                  !includeNested &&
-                                  !includeTemplates &&
-                                  !includeSchema &&
-                                  !context.GlobalOptions.Verbose;
-
             bool schemaOnly = context.PositionalArgs.Count == 0 &&
                               includeSchema &&
-                              !includeIcons &&
                               !includeNested &&
                               !includeTemplates &&
                               !context.GlobalOptions.Verbose;
@@ -70,7 +58,7 @@ public sealed class SpecCliCommand : CliCommand
             var res = await useCase.HandleAsync(
                 new GetSchemaQuery(
                     context.PositionalArgs,
-                    includeIcons,
+                    IncludeIcons: false,
                     includeNested,
                     includeTemplates,
                     includeSchema,
@@ -78,31 +66,6 @@ public sealed class SpecCliCommand : CliCommand
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            if (includeIcons && !context.GlobalOptions.Json && !context.GlobalOptions.Quiet)
-                context.Console.Error.WriteLine("Note: '--icons' embeds SVG icon markup in '--json' output; human text output omits raw SVG markup.");
-
-            if (iconsOnlyIndex)
-            {
-                var v = res.Value;
-                object iconsPayload = context.GlobalOptions.Quiet
-                    ? new
-                    {
-                        v.SchemaVersion,
-                        mode = "icons",
-                        iconCount = v.Icons?.Count ?? 0,
-                        iconKeys = v.Icons?.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList()
-                    }
-                    : new
-                    {
-                        v.SchemaVersion,
-                        mode = "icons",
-                        topics = v.Schemas.Select(s => new { s.Topic, s.Scope, s.Category }).ToList(),
-                        icons = v.Icons
-                    };
-                CliCommandHelpers.WriteOutput(context, iconsPayload, FormatCompactIndex(v));
-                return ExitCodes.Success;
-            }
 
             if (bareIndex)
             {
@@ -173,22 +136,6 @@ public sealed class SpecCliCommand : CliCommand
                 else
                     sb.AppendLine(s.CompactSignature.TrimEnd());
                 sb.AppendLine();
-            }
-
-            if (res.LayoutProperties is { Count: > 0 })
-            {
-                sb.AppendLine("// layouts");
-                foreach (var p in res.LayoutProperties)
-                {
-                    var bounds = p.AllowedValues is { Count: > 0 }
-                        ? string.Join('|', p.AllowedValues)
-                        : string.Equals(p.ValueType, "color", StringComparison.OrdinalIgnoreCase)
-                            ? "theme|#RRGGBB"
-                            : string.Equals(p.ValueType, "boolean", StringComparison.OrdinalIgnoreCase)
-                                ? "true|false"
-                                : $"{p.MinValue}..{p.MaxValue}";
-                    sb.AppendLine($"{p.Name} ({p.ValueType}, def={p.DefaultValue}, bounds={bounds}, targets={string.Join(',', p.ApplicableTargets)})");
-                }
             }
 
             if (res.NestedTypes is { Count: > 0 })

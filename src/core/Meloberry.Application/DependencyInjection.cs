@@ -112,7 +112,6 @@ public static class DependencyInjection
         LayoutBoundsCatalog.RegisterEntityOverrideValidator();
         services.AddSingleton<IEngineCapabilityContributor>(_ =>
             new StaticEngineCapabilityContributor("layout.get", "layout.set", "layout.reset", "layout.edit"));
-        services.AddSingleton<ISchemaTopicContributor, LayoutsSchemaTopicContributor>();
         services.AddScoped<GetLayoutBoundsHandler>();
         services.AddScoped<SetLayoutPropertyHandler>();
         services.AddScoped<SaveLayoutProfilesHandler>();
@@ -232,13 +231,13 @@ public static class DependencyInjection
     {
         services.AddSingleton<IEngineCapabilityContributor>(_ =>
             new StaticEngineCapabilityContributor(
-                "analyze.ingest",
-                "analyze.ingestFolder",
-                "analyze.live",
+                "review.ingest",
+                "review.ingestFolder",
+                "review.report",
                 "review.status",
                 "review.insights",
                 "review.dashboard",
-                "review.exam",
+                "review.exams",
                 "review.build",
                 "review.cram",
                 "review.export"));
@@ -285,7 +284,7 @@ public static class DependencyInjection
                 "pdf.unpackSession",
                 "pdf.resolveCitation",
                 "review.reconcile"));
-        services.AddSingleton<ISchemaTopicContributor, AnalyzeSchemaTopicContributor>();
+        services.AddSingleton<ISchemaTopicContributor, ReviewSchemaTopicContributor>();
         services.AddSingleton<ISchemaTopicContributor, VerifySchemaTopicContributor>();
         services.AddScoped<IExternalSessionPreviewProvider, WorkspaceExternalSessionPreviewProvider>();
         services.AddScoped<IPackageWorkspaceStore, WorkspacePackageStoreAdapter>();

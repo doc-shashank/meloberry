@@ -2,7 +2,6 @@ using Meloberry.Application;
 using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Commands;
-using Meloberry.Cli.GuiEditor;
 using Meloberry.Cli.Parsing;
 using Meloberry.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,14 +17,11 @@ public static class CliServiceRegistration
         new SpecCliCommand(),
         new SessionCliCommand(),
         new MediaCliCommand(),
-        new PresetCliCommand(),
         new PdfCliCommand(),
         new CheckCliCommand(),
         new BuildCliCommand(),
         new PkgCliCommand(),
-        new LayoutCliCommand(),
         new VerifyCliCommand(),
-        new AnalyzeCliCommand(),
         new ReviewCliCommand(),
         new VersionCliCommand()
     ];
@@ -37,7 +33,6 @@ public static class CliServiceRegistration
                 typeof(CliApplicationRunner).Assembly,
                 "mby",
                 sp.GetServices<IEngineCapabilityContributor>())));
-        services.AddSingleton<ILocalPreviewHost, LocalPreviewHost>();
         services.AddSingleton<CommandDispatcher>();
 
         foreach (var cmd in RegisteredCommands)

@@ -100,26 +100,14 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task SpecIconsCompact_And_ReviewConfigWork()
+    public async Task RemovedSpecIcons_And_ReviewConfig_AreRejected()
     {
-        // 1. spec --icons --json emits compact mode=icons without bloating all 27 schemas
         var sIcons = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "--icons", "--json"], sIcons, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(sIcons.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("icons", data.GetProperty("mode").GetString());
-            Assert.False(data.TryGetProperty("schemas", out _));
-            Assert.True(data.TryGetProperty("icons", out _));
-        }
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["spec", "--icons", "--json"], sIcons, _fx.AppDataDir));
+        Assert.Contains("Cli.ParseError", sIcons.StandardError);
 
-        // 2. review config --leech-threshold
         var rCfg = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "config", "--leech-threshold", "5", "--json"], rCfg, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(rCfg.StandardOutput))
-        {
-            Assert.Equal(5, doc.RootElement.GetProperty("data").GetProperty("leechThreshold").GetInt32());
-        }
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["review", "config", "--leech-threshold", "5", "--json"], rCfg, _fx.AppDataDir));
     }
 
     [Fact]
@@ -201,7 +189,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
 
         var repPath = Path.Combine(ws, "run.analysis.json");
         await File.WriteAllTextAsync(repPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["analyze", "ingest", repPath, "--json"], new TestConsole(), _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "ingest", repPath, "--json"], new TestConsole(), _fx.AppDataDir));
 
         // Resolve via checked-out workbench pointer (.meloberry-session)
         var insC = new TestConsole();

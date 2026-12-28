@@ -18,17 +18,14 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("spec")]
     [InlineData("session")]
     [InlineData("media")]
-    [InlineData("preset")]
     [InlineData("pdf")]
     [InlineData("check")]
     [InlineData("build")]
     [InlineData("pkg")]
-    [InlineData("layout")]
     [InlineData("verify")]
-    [InlineData("analyze")]
     [InlineData("review")]
     [InlineData("version")]
-    public async Task Retained14Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
+    public async Task Retained11Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
     {
         var textC = new TestConsole();
         var textExit = await CliApplicationRunner.ExecuteAsync([verb, "--help"], textC, _fx.AppDataDir);
@@ -44,7 +41,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     }
 
     [Fact]
-    public async Task UnknownVerb_ReturnsUnknownCommandError()
+    public async Task UnknownVerb_AndRemovedSurface_ReturnValidationErrors()
     {
         var c = new TestConsole();
         var exit = await CliApplicationRunner.ExecuteAsync(["nonexistent-verb", "--json"], c, _fx.AppDataDir);
@@ -54,13 +51,42 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("Cli.UnknownCommand", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
 
-        // Deleted legacy verbs ('draft' and 'taxonomy') must return Cli.UnknownCommand
-        foreach (var removedVerb in new[] { "draft", "taxonomy" })
+        // Deleted verbs must return Cli.UnknownCommand
+        foreach (var removedVerb in new[] { "draft", "taxonomy", "layout", "preset", "analyze" })
         {
             var remC = new TestConsole();
             var remExit = await CliApplicationRunner.ExecuteAsync([removedVerb, "--json"], remC, _fx.AppDataDir);
             Assert.Equal(ExitCodes.ValidationError, remExit);
             Assert.Contains("Cli.UnknownCommand", remC.StandardError);
+        }
+
+        // Deleted subcommands and flags must fail with exit 2
+        foreach (var removedArgs in new[]
+        {
+            new[] { "prime", "docs", "--json" },
+            new[] { "prime", "prompt", "--json" },
+            new[] { "spec", "--icons", "--json" },
+            new[] { "session", "taxonomy", "list", "--json" },
+            new[] { "session", "taxonomy", "prune-orphans", "--json" },
+            new[] { "media", "cleanup", "--json" },
+            new[] { "pdf", "cache", "clear", "--json" },
+            new[] { "pdf", "runtime", "uninstall", "--json" },
+            new[] { "build", "Session_20261201_120000_001", "--preview", "--json" },
+            new[] { "review", "config", "--leech-threshold", "5", "--json" },
+            new[] { "review", "exam", "list", "--json" },
+            new[] { "review", "build", "--preview", "--json" }
+        })
+        {
+            var badC = new TestConsole();
+            Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(removedArgs, badC, _fx.AppDataDir));
+        }
+
+        // Deleted spec topics return NotFound (Schema.TopicNotFound)
+        foreach (var removedTopic in new[] { "layouts", "analyze" })
+        {
+            var topicC = new TestConsole();
+            Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(["spec", removedTopic, "--json"], topicC, _fx.AppDataDir));
+            Assert.Contains("Schema.TopicNotFound", topicC.StandardError);
         }
     }
 
@@ -76,7 +102,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(14, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(11, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -116,7 +142,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         using (var pdfDoc = JsonDocument.Parse(pdfJsonC.StandardOutput))
         {
             var data = pdfDoc.RootElement.GetProperty("data");
-            Assert.True(data.GetProperty("subcommands").GetArrayLength() >= 13);
+            Assert.True(data.GetProperty("subcommands").GetArrayLength() >= 12);
             Assert.False(data.TryGetProperty("options", out _), "Compact top-level --help --json should omit flat options unless --verbose.");
         }
 
@@ -144,7 +170,7 @@ public sealed class CliContractAndHelpTests : IDisposable
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (14):", c.StandardOutput);
+                Assert.Contains("Cmds (11):", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));

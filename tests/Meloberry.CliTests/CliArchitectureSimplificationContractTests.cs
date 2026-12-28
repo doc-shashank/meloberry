@@ -80,12 +80,12 @@ public sealed class CliArchitectureSimplificationContractTests : IDisposable
     }
 
     [Fact]
-    public async Task SpecAnalyze_SchemaFieldsAndExample_RoundTripWithSessionAnalysisReport()
+    public async Task SpecReview_SchemaFieldsAndExample_RoundTripWithSessionAnalysisReport()
     {
         using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
         var getSchema = sp.GetRequiredService<GetSchemaHandler>();
 
-        var res = await getSchema.HandleAsync(new GetSchemaQuery(["analyze"]));
+        var res = await getSchema.HandleAsync(new GetSchemaQuery(["review"]));
         Assert.True(res.IsSuccess, res.Error?.Description);
         var topic = Assert.Single(res.Value.Schemas);
 
@@ -143,27 +143,39 @@ public sealed class CliArchitectureSimplificationContractTests : IDisposable
     }
 
     [Fact]
-    public void Streamlined14VerbSurface_RegistersUnifiedSessionAndSkipInvalidDescriptors()
+    public void Streamlined11VerbSurface_RegistersUnifiedSessionAndReviewDescriptors()
     {
         using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
         var commands = sp.GetServices<CliCommand>()
             .ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
 
-        Assert.Equal(14, commands.Count);
+        Assert.Equal(11, commands.Count);
         Assert.DoesNotContain("draft", commands.Keys);
         Assert.DoesNotContain("taxonomy", commands.Keys);
+        Assert.DoesNotContain("layout", commands.Keys);
+        Assert.DoesNotContain("preset", commands.Keys);
+        Assert.DoesNotContain("analyze", commands.Keys);
 
         var sessionSubs = commands["session"].Descriptor.Subcommands!;
-        foreach (var expected in new[] { "list", "create", "info", "update", "rm", "save", "export-ir", "checkout", "census", "taxonomy" })
+        foreach (var expected in new[] { "list", "create", "info", "update", "rm", "save", "export-ir", "checkout", "census", "taxonomy", "preset", "preset list", "preset show" })
             Assert.Contains(expected, sessionSubs.Keys);
         Assert.DoesNotContain("rename", sessionSubs.Keys);
         Assert.DoesNotContain("pull", sessionSubs.Keys);
+        Assert.DoesNotContain("taxonomy list", sessionSubs.Keys);
+        Assert.DoesNotContain("taxonomy prune-orphans", sessionSubs.Keys);
 
         Assert.Contains("skip-invalid", commands["build"].Descriptor.AllowedFlagOptions!);
         Assert.DoesNotContain("sync-draft", commands["build"].Descriptor.AllowedFlagOptions!);
+        Assert.DoesNotContain("preview", commands["build"].Descriptor.AllowedFlagOptions!);
+        Assert.DoesNotContain("no-wait", commands["build"].Descriptor.AllowedFlagOptions!);
         Assert.Contains("skip-invalid", commands["pkg"].Descriptor.Subcommands!["export"].AllowedFlagOptions!);
-        Assert.DoesNotContain("edit", commands["layout"].Descriptor.Subcommands!.Keys);
-        Assert.Equal(["list", "show"], commands["preset"].Descriptor.Subcommands!.Keys.OrderBy(k => k).ToArray());
+
+        var reviewSubs = commands["review"].Descriptor.Subcommands!;
+        foreach (var expected in new[] { "ingest", "report", "status", "insights", "dashboard", "exams", "reconcile", "build", "export" })
+            Assert.Contains(expected, reviewSubs.Keys);
+        Assert.DoesNotContain("config", reviewSubs.Keys);
+        Assert.DoesNotContain("exam", reviewSubs.Keys);
+        Assert.DoesNotContain("preview", reviewSubs["build"].AllowedFlagOptions!);
     }
 
     private static void ValidateScopeOptions(

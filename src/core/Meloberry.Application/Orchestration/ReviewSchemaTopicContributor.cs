@@ -3,24 +3,24 @@ using Meloberry.Domain.ContentSpecs;
 
 namespace Meloberry.Application.Orchestration;
 
-public sealed class AnalyzeSchemaTopicContributor : ISchemaTopicContributor
+public sealed class ReviewSchemaTopicContributor : ISchemaTopicContributor
 {
-    public string Topic => "analyze";
+    public string Topic => "review";
     public string Scope => "other";
     public string Category => "workflow";
-    public string DisplayName => "Learning Telemetry & Analysis";
+    public string DisplayName => "Learning Telemetry & Spaced-Repetition Review";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: Topic,
             CompactSignature: """
-                // Learning telemetry ingestion, live capture, and session analysis
-                // mby analyze ingest <file|dir|-> [webDir] [--update-schedule-on-cram] [--json]
-                // mby analyze live <webDir> [--no-wait] [--json]
-                // mby analyze report <webDir|report.json> [--all] [--json]
+                // Learning telemetry ingestion, attempt reports, SRS diagnostics, and review/cram decks
+                // mby review ingest <file|dir|-> [webDir] [--update-schedule-on-cram] [--json]
+                // mby review report <webDir|report.json> [--all] [--json]
+                // mby review <status|insights|dashboard|exams|reconcile|build|export> [options] [--json]
                 """,
-            Command: "mby analyze <ingest|live|report> ...",
-            Summary: "Ingests external study telemetry reports (SessionAnalysisReport schemaVersion '1.0'), captures live study sessions, or summarizes captured *.analysis.json session telemetry.",
+            Command: "mby review <ingest|report|status|insights|dashboard|exams|reconcile|build|export> ...",
+            Summary: "Ingests attempted WebApp telemetry reports (SessionAnalysisReport schemaVersion '1.0'), summarizes captured *.analysis.json runs, inspects SRS queues/insights/dashboard/exams, reconciles refKeys, and compiles or exports review/cram decks.",
             DisallowUnmappedProperties: false,
             Fields:
             [

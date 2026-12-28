@@ -229,9 +229,5 @@ public sealed class ContentSpecFinalizationTests : IDisposable
         Assert.False(icons.ContainsKey("case"), "Orphaned SpecIcons/case.svg should be removed.");
 
         Assert.Null(typeof(QuizSpecParseContext).GetProperty("CaseDepth"));
-
-        var layoutsSummary = new LayoutsSchemaTopicContributor().BuildSchemaDefinition().Summary;
-        Assert.DoesNotContain("19 content specs", layoutsSummary, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("18 content specs", layoutsSummary, StringComparison.OrdinalIgnoreCase);
     }
 }

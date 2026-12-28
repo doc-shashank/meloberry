@@ -49,12 +49,12 @@ public static class TaxonomyErrors
             "Taxonomy.SubjectRequired",
             "A Subject is required when creating a study session.",
             ErrorType.Validation,
-            Hint: "Run 'mby taxonomy list --json' to inspect existing subjects or pass --subject <name>.");
+            Hint: "Run 'mby session taxonomy --json' to inspect existing subjects or pass --subject <name>.");
 
     public static Error TopicRequired() =>
         new(
             "Taxonomy.TopicRequired",
             "A Topic is required when creating a study session.",
             ErrorType.Validation,
-            Hint: "Run 'mby taxonomy list --json' to inspect existing topics for your subject or pass --topic <name>.");
+            Hint: "Run 'mby session taxonomy --json' to inspect existing topics for your subject or pass --topic <name>.");
 }

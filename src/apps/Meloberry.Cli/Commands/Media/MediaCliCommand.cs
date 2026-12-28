@@ -10,7 +10,7 @@ namespace Meloberry.Cli.Commands;
 public sealed class MediaCliCommand : CliCommand
 {
     private const string UsageText =
-        "media <upload|library|assets|optimize|cleanup> [args...]";
+        "media <upload|library|assets|optimize> [args...]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
@@ -70,7 +70,7 @@ public sealed class MediaCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "limit" }),
             ["assets prune"] = new(
                 Usage: "media assets prune [sessionId] [--workspace dir]",
-                Description: "Deletes unused asset files inside a session/workspace directory (use 'mby media cleanup' for unlinked library files).",
+                Description: "Deletes unused asset files inside a session/workspace directory.",
                 OptionsHelp:
                 [
                     "--workspace <dir> Target workspace directory."
@@ -89,20 +89,14 @@ public sealed class MediaCliCommand : CliCommand
                 ],
                 Examples: ["mby media optimize ./huge_photo.png --max-dim 1600 --to-jpeg --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "to-jpeg" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "max-dim", "quality" }),
-            ["cleanup"] = new(
-                Usage: "media cleanup",
-                Description: "Deletes orphaned media library files that are no longer linked to any session.",
-                Examples: ["mby media cleanup --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet)
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "max-dim", "quality" })
         };
 
     public MediaCliCommand()
         : base(new CommandDescriptor(
             Verb: "media",
             Usage: UsageText,
-            Description: "Manages shared media library uploads, session asset hygiene, image optimization, and orphan cleanup.",
+            Description: "Manages shared media library uploads, session asset hygiene, and image optimization.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
@@ -126,8 +120,7 @@ public sealed class MediaCliCommand : CliCommand
                 "mby media library --kind image --json",
                 "mby media assets list Session_2026... --unused --json",
                 "mby media assets prune Session_2026... --json",
-                "mby media optimize ./huge_photo.png --max-dim 1600 --to-jpeg --json",
-                "mby media cleanup --json"
+                "mby media optimize ./huge_photo.png --max-dim 1600 --to-jpeg --json"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -139,7 +132,6 @@ public sealed class MediaCliCommand : CliCommand
         ScanUnusedSessionAssetsHandler scanUnusedAssetsHandler,
         PruneUnusedSessionAssetsHandler pruneUnusedAssetsHandler,
         OptimizeMediaImageHandler optimizeImageHandler,
-        CleanupUploadVaultHandler cleanupHandler,
         IWorkspaceRepository workspaceRepository) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -154,11 +146,10 @@ public sealed class MediaCliCommand : CliCommand
                 "library" => await HandleLibraryAsync(context),
                 "assets" => await HandleAssetsAsync(context),
                 "optimize" => await HandleOptimizeAsync(context),
-                "cleanup" => await HandleCleanupAsync(context),
                 _ => CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unknown media subcommand '{sub}'. Use 'upload', 'library', 'assets', 'optimize', or 'cleanup'.",
+                    $"Unknown media subcommand '{sub}'. Use 'upload', 'library', 'assets', or 'optimize'.",
                     context.GlobalOptions.Json)
             };
         }
@@ -519,19 +510,6 @@ public sealed class MediaCliCommand : CliCommand
                 r => r.WasModified
                     ? $"Optimized '{r.OutputFilePath}': {r.OriginalWidth}x{r.OriginalHeight} -> {r.OptimizedWidth}x{r.OptimizedHeight}, saved {r.SavedBytes} bytes."
                     : "Image was already optimal.");
-        }
-
-        private async Task<int> HandleCleanupAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: media cleanup", context.GlobalOptions.Json);
-
-            var res = await cleanupHandler.HandleAsync(context.CancellationToken);
-            CliCommandHelpers.WriteOutput(
-                context,
-                res,
-                $"Vault cleanup complete: removed {res.RemovedAssetCount} orphaned asset(s), reclaimed {res.ReclaimedBytes} byte(s).");
-            return ExitCodes.Success;
         }
     }
 }

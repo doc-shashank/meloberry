@@ -111,19 +111,22 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         Assert.Contains("Package.CoursePackUnsupportedForSingleEdit", openCourseC.StandardError);
         Assert.False(Directory.Exists(openCourseWs));
 
-        // VER-51 & VER-85: build --single-file --preview --no-wait --json succeeds and merges build + preview metadata
+        // VER-51: build --single-file --json succeeds and --preview is rejected
         var singleHtml = Path.Combine(_fx.TempRoot, "portable_preview.html");
-        var prevC = new TestConsole();
+        var singleC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["build", ir1, "-o", singleHtml, "--single-file", "--preview", "--no-wait", "--json"], prevC, _fx.AppDataDir));
-        using (var prevDoc = JsonDocument.Parse(prevC.StandardOutput))
+            ["build", ir1, "-o", singleHtml, "--single-file", "--json"], singleC, _fx.AppDataDir));
+        Assert.True(File.Exists(singleHtml));
+        using (var singleDoc = JsonDocument.Parse(singleC.StandardOutput))
         {
-            var data = prevDoc.RootElement.GetProperty("data");
+            var data = singleDoc.RootElement.GetProperty("data");
             Assert.True(data.TryGetProperty("targetId", out _));
             Assert.True(data.TryGetProperty("webOutputPath", out _));
-            Assert.StartsWith("http://127.0.0.1:", data.GetProperty("url").GetString());
-            Assert.Equal("preview", data.GetProperty("mode").GetString());
         }
+
+        var prevRejectC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
+            ["build", ir1, "-o", singleHtml, "--single-file", "--preview", "--json"], prevRejectC, _fx.AppDataDir));
 
         // Obsolete --sync-draft flag is rejected cleanly
         var syncBuildC = new TestConsole();
@@ -208,22 +211,22 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Phase7And8_SpecAnalyzeRoundTrip_TopicParity_Prime_Review_And_HelpCopy()
+    public async Task Phase7And8_SpecReviewRoundTrip_TopicParity_Prime_Review_And_HelpCopy()
     {
-        // VER-12: round-trip example from 'spec analyze --json' into 'analyze ingest -' yields cardsUpdated > 0
-        var specAnalyzeC = new TestConsole();
+        // VER-12: round-trip example from 'spec review --json' into 'review ingest -' yields cardsUpdated > 0
+        var specReviewC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["spec", "analyze", "--json"], specAnalyzeC, _fx.AppDataDir));
-        string analyzeExampleJson;
-        using (var doc = JsonDocument.Parse(specAnalyzeC.StandardOutput))
+            ["spec", "review", "--json"], specReviewC, _fx.AppDataDir));
+        string reviewExampleJson;
+        using (var doc = JsonDocument.Parse(specReviewC.StandardOutput))
         {
             var schema = doc.RootElement.GetProperty("data").GetProperty("schemas")[0];
-            analyzeExampleJson = schema.GetProperty("example").GetRawText();
+            reviewExampleJson = schema.GetProperty("example").GetRawText();
         }
 
-        var ingestExC = new TestConsole(analyzeExampleJson);
+        var ingestExC = new TestConsole(reviewExampleJson);
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["analyze", "ingest", "-", "--json"], ingestExC, _fx.AppDataDir));
+            ["review", "ingest", "-", "--json"], ingestExC, _fx.AppDataDir));
         using (var ingDoc = JsonDocument.Parse(ingestExC.StandardOutput))
         {
             Assert.True(ingDoc.RootElement.GetProperty("data").GetProperty("cardsUpdated").GetInt32() > 0);
@@ -236,24 +239,26 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         Assert.Contains("open-for-edit", specPkgC.StandardOutput);
         Assert.DoesNotContain("export-course", specPkgC.StandardOutput);
 
-        // VER-29: bare spec & prime docs expose all 27 topics including 'layouts'
+        // VER-29: bare spec & prime expose all 26 topics (including 'review', excluding removed 'layouts'/'analyze')
         var bareSpecC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["spec", "--quiet", "--json"], bareSpecC, _fx.AppDataDir));
         var specTopics = JsonDocument.Parse(bareSpecC.StandardOutput).RootElement
             .GetProperty("data").GetProperty("topics").EnumerateArray().Select(e => e.GetString()!).ToList();
-        Assert.Contains("layouts", specTopics);
-        Assert.Equal(27, specTopics.Count);
+        Assert.Contains("review", specTopics);
+        Assert.DoesNotContain("layouts", specTopics);
+        Assert.DoesNotContain("analyze", specTopics);
+        Assert.Equal(26, specTopics.Count);
 
         var docsWs = _fx.SubDir("prime_docs_ws");
         var customAgents = Path.Combine(docsWs, "CUSTOM_GUIDE.md");
         var primeDocsC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "docs", "--workspace", docsWs, "-o", customAgents, "--json"], primeDocsC, _fx.AppDataDir));
+            ["prime", "--workspace", docsWs, "-o", customAgents, "--json"], primeDocsC, _fx.AppDataDir));
         using (var primeDoc = JsonDocument.Parse(primeDocsC.StandardOutput))
         {
             var data = primeDoc.RootElement.GetProperty("data");
-            Assert.Equal(27, data.GetProperty("specTopics").GetArrayLength());
+            Assert.Equal(26, data.GetProperty("specTopics").GetArrayLength());
             // VER-26: exportedFiles[0] reports actual custom output filename, not hardcoded AGENTS.md
             Assert.Equal("CUSTOM_GUIDE.md", data.GetProperty("exportedFiles")[0].GetString());
             Assert.Contains("CUSTOM_GUIDE.md", data.GetProperty("guide").GetString());
@@ -276,7 +281,7 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             ["spec", "mcq", "--subtype", "totally_bogus", "--json"], badSubtypeC, _fx.AppDataDir));
         Assert.Contains("Schema.UnknownSubtype", badSubtypeC.StandardError);
 
-        // VER-31, VER-32, VER-57, VER-88: prime prompt mode/role/plain-text/direct-invalid checks
+        // VER-31, VER-32, VER-57, VER-88: BuildAgentPromptHandler mode/role/plain-text/direct-invalid checks (handler kept for Studio)
         var promptCreateC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["session", "create", "--subject", "Prompt", "--topic", "Checks", "--title", "Prompt Check", "--json"], promptCreateC, _fx.AppDataDir));
@@ -293,63 +298,36 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             var addSpec = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
                 new SessionMutation.AddSpec(addComp.Value.TargetComponentId!, "mcq", 1, ContentMode: SpecContentMode.Data, Data: badMcq.RootElement.Clone()), promptSid));
             Assert.True(addSpec.IsSuccess, addSpec.Error?.Description);
-        }
 
-        var emptyModeC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--session", promptSid, "--mode", "", "--json"], emptyModeC, _fx.AppDataDir));
+            var promptHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.AgentBridge.BuildAgentPromptHandler>();
+            Assert.False((await promptHandler.HandleAsync(new Meloberry.Application.AgentBridge.BuildAgentPromptQuery(SessionId: promptSid, Mode: ""))).IsSuccess);
+            Assert.False((await promptHandler.HandleAsync(new Meloberry.Application.AgentBridge.BuildAgentPromptQuery(SessionId: promptSid, Mode: " direct "))).IsSuccess);
+            Assert.False((await promptHandler.HandleAsync(new Meloberry.Application.AgentBridge.BuildAgentPromptQuery(SessionId: promptSid, Mode: "direct", EducatorRole: "Cardiologist"))).IsSuccess);
 
-        var untrimmedModeC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--session", promptSid, "--mode", " direct ", "--json"], untrimmedModeC, _fx.AppDataDir));
-
-        var roleDirectC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--session", promptSid, "--mode", "direct", "--role", "Cardiologist", "--json"], roleDirectC, _fx.AppDataDir));
-
-        var directInvalidC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--session", promptSid, "--mode", "direct", "--plain-text", "--json"], directInvalidC, _fx.AppDataDir));
-        using (var pDoc = JsonDocument.Parse(directInvalidC.StandardOutput))
-        {
-            var data = pDoc.RootElement.GetProperty("data");
-            var pt = data.GetProperty("plainText").GetString()!;
-            Assert.Equal(pt.Length, data.GetProperty("characterCount").GetInt32());
+            var directRes = await promptHandler.HandleAsync(new Meloberry.Application.AgentBridge.BuildAgentPromptQuery(SessionId: promptSid, Mode: "direct", PlainText: true));
+            Assert.True(directRes.IsSuccess, directRes.Error?.Description);
+            var pt = directRes.Value.PlainText;
+            Assert.Equal(pt.Length, directRes.Value.CharacterCount);
             Assert.Contains("1 invalid", pt);
             Assert.Contains("[INVALID CONTENT]", pt);
             Assert.Contains("- [!]", pt);
         }
 
-        // VER-81: analyze ingest <dir> exits 2 when any file fails
+        // VER-81: review ingest <dir> exits 2 when any file fails
         var batchAnalysisDir = _fx.SubDir("batch_analysis_dir");
         await File.WriteAllTextAsync(Path.Combine(batchAnalysisDir, "broken.analysis.json"), "{ not valid json");
         var batchIngestC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["analyze", "ingest", batchAnalysisDir, "--json"], batchIngestC, _fx.AppDataDir));
+            ["review", "ingest", batchAnalysisDir, "--json"], batchIngestC, _fx.AppDataDir));
         Assert.Contains("Analytics.PartialIngestFailure", batchIngestC.StandardError);
 
-        // VER-50, VER-54, VER-83: review option conflicts, empty -o, past date & missing session on exam/reconcile
+        // VER-50, VER-54, VER-83: review option conflicts, empty -o, missing session on reconcile
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["review", "build", "--cram", "--kind", "mcq", "--json"], new TestConsole(), _fx.AppDataDir));
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["review", "build", "--leeches-only", "--json"], new TestConsole(), _fx.AppDataDir));
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["review", "export", "-o", "", "--json"], new TestConsole(), _fx.AppDataDir));
-
-        var pastExamC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["review", "exam", "set", "Session_20261201_120000_001", "--name", "Old Exam", "--date", "2020-01-01", "--json"], pastExamC, _fx.AppDataDir));
-        Assert.Contains("Analytics.PastExamDate", pastExamC.StandardError);
-
-        var futureDate = DateTimeOffset.UtcNow.AddDays(30).ToString("yyyy-MM-dd");
-        var missingExamSetC = new TestConsole();
-        Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["review", "exam", "set", "Session_NOPE", "--name", "Future Exam", "--date", futureDate, "--json"], missingExamSetC, _fx.AppDataDir));
-
-        var missingExamRmC = new TestConsole();
-        Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["review", "exam", "rm", "Session_NOPE", "--json"], missingExamRmC, _fx.AppDataDir));
-        Assert.Contains("Analytics.ExamTargetNotFound", missingExamRmC.StandardError);
 
         var missingRecC = new TestConsole();
         Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
@@ -380,7 +358,7 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         Assert.Contains("media assets prune", mediaHelpC.StandardOutput);
 
         var presetBadSubC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["preset", "bogus", "--json"], presetBadSubC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["session", "preset", "bogus", "--json"], presetBadSubC, _fx.AppDataDir));
         Assert.DoesNotContain("'save'", presetBadSubC.StandardError);
     }
 }

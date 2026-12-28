@@ -15,9 +15,9 @@ public sealed class WebAppSchemaTopicContributor : ISchemaTopicContributor
             Topic: Topic,
             CompactSignature: """
                 // Compile Study WebApp from Session ID or session.json (or '-' stdin)
-                // mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--session <id>] [--attach-source <file>...] [--timeout 30] [--preview] [--no-wait]
+                // mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--session <id>] [--attach-source <file>...] [--timeout 30]
                 """,
-            Command: "mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--session <id>] [--attach-source <file>...] [--all-themes] [--theme <t>] [--skip-invalid] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
+            Command: "mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--session <id>] [--attach-source <file>...] [--all-themes] [--theme <t>] [--skip-invalid] [--timeout 30] [--quiet|--verbose]",
             Summary: "Lints session, compiles standalone offline HTML/CSS/JS (folder bundle or --single-file portable HTML) with 4-theme reader controls, offline progress resume, and printable worksheet/answer-key modes.",
             DisallowUnmappedProperties: false,
             Fields:
@@ -33,9 +33,7 @@ public sealed class WebAppSchemaTopicContributor : ISchemaTopicContributor
                 new("--all-themes", "boolean", false, "Emit all 4 CSS themes (berry, light, dark, paper) and enable runtime theme switching."),
                 new("--theme", "string", false, "Default WebApp theme override (berry, light, dark, paper)."),
                 new("--skip-invalid", "boolean", false, "Opt-in partial build: omit incomplete or lint-failing items and report skippedItems[]."),
-                new("--timeout", "integer", false, "Headless browser verification timeout in seconds (default 30).", null, null, null, 5, 180),
-                new("--preview", "boolean", false, "Open interactive local preview server."),
-                new("--no-wait", "boolean", false, "Exit immediately after printing preview URL (with --preview).")
+                new("--timeout", "integer", false, "Headless browser verification timeout in seconds (default 30).", null, null, null, 5, 180)
             ],
             Example: new { buildCmd = "mby build ./session.json -o ./study_web --verify --json" },
             Scope: Scope,

@@ -10,7 +10,7 @@
 
 - **18 Content Specs & 3 Component Kinds:** Author **Study Sessions** (`Session_*`, combining `article`, `quiz`, and `caseStudy` components) across **7 article block specs** (`text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`) and **11 question specs** (`mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`).
 - **Two Unified Authoring Surfaces (Windows x64):**
-  - **Meloberry CLI (`mby`)** — `.NET 10` 14-verb CLI designed for AI agents and scripts (`--json`, `stdin` via `-`, subcommand-scoped `--help --json`, unified `<SessionId>.db` persistence via `mby session save`, canonical `session.json` IR + `mby_builder.py`, `AGENTS.md` contract generation, `mby media` Vault & asset hygiene, native `mby pdf` intelligence + OCR/LaTeX, `mby review` SRS analytics/cram, and headless Edge/Chrome CDP `mby verify`).
+  - **Meloberry CLI (`mby`)** — `.NET 10` 11-verb Author + Attempt-Reviewer CLI designed for AI agents and scripts (`--json`, `stdin` via `-`, subcommand-scoped `--help --json`, unified `<SessionId>.db` persistence via `mby session save`, canonical `session.json` IR + `mby_builder.py`, `AGENTS.md` contract generation, `mby media` Vault & asset hygiene, native `mby pdf` intelligence + OCR/LaTeX, `mby review` attempt-telemetry ingestion + SRS analytics/cram, and headless Edge/Chrome CDP `mby verify`).
   - **Meloberry GUI Studio (`Meloberry.exe`)** — Single-instance Win32 + WebView2 desktop studio for Windows with a centered Home screen (*Create new sessions*, *All sessions*, *Analytics & Review*, *Media vault*, *Layout Editor*, *Reader*), lossless auto-save authoring backed directly by `<SessionId>.db` + `PendingSpecs`, partial-view Study Reader, a **Contextual Sliding PDF Figure & Mask Workbench**, an embedded **Layout Editor**, 4 themes (*Berry*, *Light*, *Dark*, *Paper*), and live cross-process sync over `.meloberry/events.jsonl`.
 - **Integrated Native PDF Intelligence Engine:** Built-in PDFium rendering, text/table extraction, surgical bounding-box & rectangle/polygon label masking, and on-demand DirectML/CPU ONNX DocLayout-YOLO detection (`mby pdf` + GUI PDF Workbench & Settings Modal) with automatic 2-minute idle GPU VRAM eviction and in-place Vault PDF indexing.
 - **Deterministic Offline WebApps:** Tree-shaken standalone HTML/CSS/JS bundles with KaTeX math subsetting, full-text search index, 4-theme `postMessage` bridge (`--all-themes`), spaced-repetition review decks (`mby review`), and portable `.mbypkg` v0 archives.
@@ -41,8 +41,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 # Export workspace AGENTS.md, mby_builder.py SDK, and ./docs/
 mby prime --workspace . --json
 
-# Inspect all spec topics, templates, and SVG icons
-mby spec --templates --icons --json
+# Inspect all spec topics and starter templates
+mby spec --templates --json
 
 # Unpack a textbook PDF into structured sections + extracted figures
 mby pdf unpack ./chapter1.pdf --workspace . --pattern sections --json

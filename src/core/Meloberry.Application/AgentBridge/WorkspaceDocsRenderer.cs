@@ -90,7 +90,7 @@ public static class WorkspaceDocsRenderer
         sb.AppendLine();
         sb.AppendLine("## End-to-End Authoring Workflow");
         sb.AppendLine();
-        sb.AppendLine($"1. **Inspect sessions / presets**: `{cmd} session list --json` (or `{cmd} session info --json` inside a checked-out workbench) and `{cmd} preset list --json` for starter scaffolds.");
+        sb.AppendLine($"1. **Inspect sessions / presets**: `{cmd} session list --json` (or `{cmd} session info --json` inside a checked-out workbench) and `{cmd} session preset list --json` for starter scaffolds.");
         sb.AppendLine($"2. **Unpack or extract PDF sources (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/<slug>/` with a compact manifest. For targeted figures, run `{cmd} pdf index <pdf> --workspace . --json` -> `{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json` (add `--emit-boxes-json --for relabel` for interactive diagram specs; run `{cmd} pdf masks list <figureId>` for mask inspection).");
         sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, emitting `./session.json`.");
         sb.AppendLine($"4. **Validate (`check`)**: `{cmd} check ./session.json --json` (strict exit-2 gate covering schema, cross-spec links, and full content lint).");

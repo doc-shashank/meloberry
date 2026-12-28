@@ -4,7 +4,7 @@
 
 ## Layout Profile Hierarchy (22 Targets)
 
-Layout profiles persist in `<app-data>/app_settings.db` (`LayoutProfiles` table) and are configured via `mby layout <get|set|reset>` (GUI Studio owns the visual Layout Editor):
+Layout profiles persist in `<app-data>/app_settings.db` (`LayoutProfiles` table) and are configured visually via **Meloberry Studio's Layout Editor** (and bundled into `.mbypkg` archives via `mby pkg export --include-layout`):
 
 - **Global (`global`):** Deck-global settings (`themeMode`, `slideTransitionMs`).
 - **Base Profiles (4):** `article`, `mcq`, `flashcard`, `case-study`.
@@ -13,7 +13,7 @@ Layout profiles persist in `<app-data>/app_settings.db` (`LayoutProfiles` table)
   - Question specs (`mcq` base): `mcq`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`
   - Flashcard (`flashcard` base & spec): `flashcard`
 
-### Core Layout Properties (Query Live Bounds via `mby layout get <target> --json` or `mby spec layouts --json`)
+### Core Layout Properties
 
 In addition to shared card-frame, typography, media, and per-spec styling tokens (colors, radii, padding, font families), core structural layout bounds include:
 
@@ -60,4 +60,4 @@ Mandatory lint runs on `check`, `build`, `session save`, and `pkg export` (exits
 - **Tree-Shaken Output:** `SlidingWebAppGenerator` emits only CSS/JS modules used by the active `WebAppFeatureSet`, and subsets KaTeX only when math delimiters are present.
 - **Multi-Theme Bridge (`--all-themes`):** Emits all 4 CSS themes (`berry`, `light`, `dark`, `paper`) and listens for `window.postMessage({ type: 'mby-theme', theme })` for live switching in Meloberry Viewer.
 - **Headless CDP Verifier (`--verify` / `mby verify`):** Launches Edge/Chrome (`--timeout 5..180`, default `30`), steps every slide/question, checks images, horizontal overflow, KaTeX rendering, and console/page errors, and writes `reports/verify.latest.json`. Pass `--static-only` for offline checks without a browser.
-- **Live Telemetry (`analyze live` & `analyze ingest`):** `analyze live <webDir>` serves `POST /api/analysis` to save `reports/*.analysis.json`; `analyze ingest <file|-> <webDir>` saves to `<webDir>/reports/` and updates SRS, while `analyze ingest <file|folder|->` ingests standalone reports or watched folders directly into `review_schedule.db`.
+- **Attempt Telemetry (`mby review ingest` & `mby review report`):** `review ingest <file|-> <webDir>` saves `reports/*.analysis.json` into `<webDir>/reports/` and updates SRS, while `review ingest <file|folder|->` ingests standalone reports or folders directly into `review_schedule.db`. Summarize saved runs with `review report <webDir|report.json> [--all]`. (Live browser study & automatic capture run inside Meloberry Studio's Study Reader.)
