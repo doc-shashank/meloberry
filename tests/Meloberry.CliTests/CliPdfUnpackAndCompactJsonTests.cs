@@ -227,9 +227,9 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             Assert.Equal(2, doc.RootElement.GetProperty("data").GetProperty("components").GetArrayLength());
         }
 
-        // 5. preset list returns compact summary; preset show returns full components
+        // 5. session preset list returns compact summary; session preset show returns full components
         var presetListC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "list", "--json"], presetListC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "preset", "list", "--json"], presetListC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(presetListC.StandardOutput))
         {
             var first = doc.RootElement.GetProperty("data").GetProperty("presets")[0];
@@ -238,7 +238,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         }
 
         var presetShowC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "show", "session-standard-study", "--json"], presetShowC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "preset", "show", "session-standard-study", "--json"], presetShowC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(presetShowC.StandardOutput))
         {
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("components").GetArrayLength() >= 2);
@@ -255,27 +255,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             Assert.False(data.TryGetProperty("schemas", out _));
         }
 
-        // 7. bare layout get returns only non-default overrides
-        var bareLayout0 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "get", "--json"], bareLayout0, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(bareLayout0.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("overrides", data.GetProperty("mode").GetString());
-            Assert.Equal(0, data.GetProperty("overrideCount").GetInt32());
-        }
-
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "set", "global", "themeMode", "dark", "--json"], new TestConsole(), _fx.AppDataDir));
-        var bareLayout1 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "get", "--json"], bareLayout1, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(bareLayout1.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(1, data.GetProperty("overrideCount").GetInt32());
-            Assert.Equal("themeMode", data.GetProperty("properties")[0].GetProperty("property").GetString());
-        }
-
-        // 8. review status --quiet omits dueCards in JSON
+        // 7. review status --quiet omits dueCards in JSON
         var reviewQuietC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "status", "--quiet", "--json"], reviewQuietC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(reviewQuietC.StandardOutput))

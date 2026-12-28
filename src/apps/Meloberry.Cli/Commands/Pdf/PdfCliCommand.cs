@@ -12,7 +12,7 @@ namespace Meloberry.Cli.Commands;
 public sealed partial class PdfCliCommand : CliCommand
 {
     private const string UsageText =
-        "pdf <runtime|unpack|outline|text|index|extract|render|ocr|latex|masks|ls|get|cache> [args...] [options]";
+        "pdf <runtime|unpack|outline|text|index|extract|render|ocr|latex|masks|ls|get> [args...] [options]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> ClearablePdfTextFields = new(StringComparer.OrdinalIgnoreCase) { "label" };
@@ -21,8 +21,8 @@ public sealed partial class PdfCliCommand : CliCommand
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
             ["runtime"] = new(
-                "pdf runtime <status|install|uninstall> [options]",
-                "Checks, installs, or uninstalls optional figure-detection models and runtime.",
+                "pdf runtime <status|install> [options]",
+                "Checks or installs optional figure-detection models and runtime.",
                 Examples: ["mby pdf runtime status --json", "mby pdf runtime install --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
@@ -39,13 +39,6 @@ public sealed partial class PdfCliCommand : CliCommand
                 Examples: ["mby pdf runtime install --provider directml --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "skip-model", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "provider" }),
-            ["runtime uninstall"] = new(
-                "pdf runtime uninstall [--keep-model]",
-                "Removes optional figure-detection runtime (and models unless --keep-model).",
-                OptionsHelp: ["--keep-model"],
-                Examples: ["mby pdf runtime uninstall --keep-model --json"],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "keep-model" },
-                AllowedValueOptions: EmptySet),
             ["index"] = new(
                 "pdf index <pdfPath> [--workspace dir] [--confidence 0..1] [--refresh] [--offline]",
                 "Indexes a PDF's pages and figures into the cache.",
@@ -196,19 +189,6 @@ public sealed partial class PdfCliCommand : CliCommand
                 "pdf masks clear <figureId>",
                 "Clears all saved masks from a figure.",
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["cache"] = new(
-                "pdf cache clear [--include-projects]",
-                "Clears the disposable PDF document cache (use 'mby pdf runtime status' to inspect cache size).",
-                Examples: ["mby pdf cache clear --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["cache clear"] = new(
-                "pdf cache clear [--include-projects]",
-                "Clears the disposable PDF document cache (and optionally project caches).",
-                OptionsHelp: ["--include-projects  Also clear project-associated PDF index entries."],
-                Examples: ["mby pdf cache clear --json"],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-projects" },
                 AllowedValueOptions: EmptySet)
         };
 
@@ -243,7 +223,6 @@ public sealed partial class PdfCliCommand : CliCommand
         IngestPdfWithCacheHandler ingestPdfHandler,
         ExtractPdfFiguresHandler extractFiguresHandler,
         UnpackPdfHandler unpackPdfHandler,
-        UninstallRuntimeHandler uninstallRuntimeHandler,
         RenderPagesHandler renderPagesHandler,
         IngestPdfHandler coreIngestPdfHandler,
         ListDocumentsHandler listDocumentsHandler,
@@ -258,7 +237,6 @@ public sealed partial class PdfCliCommand : CliCommand
         AutoMaskFigureLabelsHandler autoMaskFigureLabelsHandler,
         GetModelInfoHandler getModelInfoHandler,
         GetCacheStatusHandler getCacheStatusHandler,
-        ClearCacheHandler clearCacheHandler,
         GetPdfDefaultsHandler getPdfDefaultsHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -287,7 +265,6 @@ public sealed partial class PdfCliCommand : CliCommand
                 "latex" => await HandleLatexAsync(context),
                 "ls" => await HandleListDocsAsync(context),
                 "get" => await HandleGetTargetAsync(context),
-                "cache" => await HandleCacheAsync(context),
                 _ => CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",

@@ -165,11 +165,11 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
 
         // VER-59: help rejects extra args and <cmd> <unknownSubcmd> --help returns Cli.UnknownCommand
         var helpExtraC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["help", "prime", "docs", "extra_arg", "--json"], helpExtraC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["help", "session", "list", "extra_arg", "--json"], helpExtraC, _fx.AppDataDir));
         Assert.Contains("Cli.InvalidArgs", helpExtraC.StandardError);
 
         var unknownSubHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["prime", "unknown", "--help", "--json"], unknownSubHelpC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["session", "unknown", "--help", "--json"], unknownSubHelpC, _fx.AppDataDir));
         Assert.Contains("Cli.UnknownCommand", unknownSubHelpC.StandardError);
 
         var nestedUnknownHelpC = new TestConsole();
@@ -222,7 +222,7 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             new[] { "pdf", "masks", "rm", "Fig_000", "1", "--index", "1", "--json" },
             new[] { "pdf", "masks", "add", "Fig_000", "--rect", "10,10,50,50", "--json" },
             new[] { "pdf", "ocr", "Fig_000", "--save-masks", "--json" },
-            new[] { "review", "exam", "rm", "Session_000", "--workspace", "Session_000", "--json" }
+            new[] { "review", "exams", "--limit", "5", "--json" }
         })
         {
             var c = new TestConsole();
@@ -232,11 +232,11 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
         // VER-47, VER-75, VER-82, VER-86: strict positional arity checks
         foreach (var argv in new[]
         {
-            new[] { "preset", "list", "extra_arg", "--json" },
-            new[] { "review", "exam", "list", "extra_arg", "--json" },
-            new[] { "review", "exam", "rm", "Session_000", "extra_arg", "--json" },
+            new[] { "prime", "extra_arg", "--json" },
+            new[] { "session", "taxonomy", "extra_arg", "--json" },
+            new[] { "session", "preset", "list", "extra_arg", "--json" },
+            new[] { "review", "exams", "extra_arg", "--json" },
             new[] { "pdf", "ls", "extra_arg", "--json" },
-            new[] { "pdf", "cache", "clear", "extra_arg", "--json" },
             new[] { "pdf", "masks", "list", "Fig_000", "extra_arg", "--json" },
             new[] { "pdf", "masks", "clear", "Fig_000", "extra_arg", "--json" },
             new[] { "pdf", "render", "Doc_000", "extra_arg", "--json" }

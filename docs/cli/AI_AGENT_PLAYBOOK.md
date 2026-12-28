@@ -1,6 +1,6 @@
 # AI Agent Playbook
 
-Minimal-token recipes for AI coding agents authoring study WebApps with the 14-verb `mby` CLI and the workspace Python Builder SDK (`mby_builder.py`).
+Minimal-token recipes for AI coding agents authoring study WebApps and reviewing attempt telemetry with the 11-verb `mby` CLI and the workspace Python Builder SDK (`mby_builder.py`).
 
 ---
 
@@ -31,8 +31,8 @@ mby session save --help --json
 ```bash
 # 1. Inspect existing sessions, taxonomy, or starter presets
 mby session list --json
-mby session taxonomy list --json
-mby preset list --json
+mby session taxonomy --json
+mby session preset list --json
 
 # 2. Write long prose/tables in ./content/*.md and wire components in ./build_study.py
 python build_study.py   # emits ./session.json
@@ -86,14 +86,19 @@ mby media assets prune Session_2026... --json
 
 ---
 
-## 5. Spaced-Repetition Analytics, Telemetry & Review Decks (`mby analyze` & `mby review`)
+## 5. Attempt Telemetry, Spaced-Repetition Review & Targeted Remediation (`mby review`)
 
-Study runs ingested via `mby analyze ingest <report.json> <webDir>`, `mby analyze ingest <folder>`, or `mby analyze live <webDir>` automatically update the spaced-repetition schedule.
+Attempted WebApp study runs ingested via `mby review ingest <report.json> [webDir]` or `mby review ingest <folder>` automatically update the spaced-repetition schedule and can be summarized via `mby review report <webDir|report.json> [--all]`.
 
 ```bash
-# Check due cards, dashboard KPIs, or hydrated weak/leech insights
+# Ingest attempt telemetry & inspect reports
+mby review ingest ./exported_reports --json
+mby review report ./study_web --all --json
+
+# Check due cards, dashboard KPIs, upcoming exams, or hydrated weak/leech insights
 mby review status --json
 mby review dashboard --days 30 --json
+mby review exams --json
 mby review insights --workspace . --limit 15 --json
 
 # Build a cross-workspace review or non-destructive cram WebApp

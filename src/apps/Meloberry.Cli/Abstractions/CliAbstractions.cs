@@ -131,12 +131,6 @@ public abstract class CliCommand(CommandDescriptor descriptor)
     public CommandDescriptor Descriptor { get; } = descriptor;
 }
 
-public interface ILocalPreviewHost
-{
-    Task<int> ServeDirectoryAsync(string directoryPath, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default, object? extraMetadata = null);
-    Task<int> ServeForLiveAnalysisAsync(string directoryPath, IConsole console, bool noWait, bool json, bool silent = false, CancellationToken cancellationToken = default);
-}
-
 public static class ExitCodes
 {
     public const int Success = 0, GeneralError = 1, ValidationError = 2, NotFound = 3, Conflict = 4, Unauthorized = 5;

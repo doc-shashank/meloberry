@@ -11,11 +11,11 @@ namespace Meloberry.Cli.Commands;
 public sealed partial class BuildCliCommand : CliCommand
 {
     private const string UsageText =
-        "build <sessionId|session.json|-> [-o webDir|out.html] [--single-file] [--all-themes] [--theme <t>] [--verify] [--static-only] [--timeout 30] [--save-session] [--session <id>] [--attach-source <file>...] [--skip-invalid] [--preview] [--no-wait]";
+        "build <sessionId|session.json|-> [-o webDir|out.html] [--single-file] [--all-themes] [--theme <t>] [--verify] [--static-only] [--timeout 30] [--save-session] [--session <id>] [--attach-source <file>...] [--skip-invalid]";
 
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "preview", "no-wait", "verify", "static-only", "save-session", "all-themes", "single-file", "skip-invalid"
+        "verify", "static-only", "save-session", "all-themes", "single-file", "skip-invalid"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -47,9 +47,7 @@ public sealed partial class BuildCliCommand : CliCommand
                 "--save-session         For one-shot session.json builds, save the compiled session to the managed library.",
                 "--session <id>         For session.json builds, update an existing managed session in place.",
                 "--attach-source <file> Attach source file(s) to the target session (repeatable; requires --save-session or --session <id> with session.json).",
-                "--skip-invalid         Opt-in partial build: omit incomplete/lint-failing items and report skippedItems[].",
-                "--preview              Serve built WebApp locally.",
-                "--no-wait              Exit immediately after printing preview URL (useful with --preview)."
+                "--skip-invalid         Opt-in partial build: omit incomplete/lint-failing items and report skippedItems[]."
             ],
             Examples:
             [
@@ -63,7 +61,6 @@ public sealed partial class BuildCliCommand : CliCommand
     public sealed class Handler(
         ApplySpecHandler applyHandler,
         BuildWebAppHandler buildWebHandler,
-        ILocalPreviewHost previewHost,
         IWorkingDirectoryProvider workingDirectoryProvider,
         UploadSessionAssetHandler? uploadSessionAssetHandler = null) : ICommandHandler
     {
@@ -77,8 +74,6 @@ public sealed partial class BuildCliCommand : CliCommand
             if (outDir is not null && string.IsNullOrWhiteSpace(outDir))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
 
-            bool preview = context.HasFlag("preview");
-            bool noWait = context.HasFlag("no-wait");
             bool verify = context.HasFlag("verify");
             bool staticOnly = context.HasFlag("static-only");
             bool saveSession = context.HasFlag("save-session");
@@ -107,8 +102,6 @@ public sealed partial class BuildCliCommand : CliCommand
             bool isWorkspaceDbFolder = isExistingDir && IsWorkspaceDatabaseDirectory(target);
             bool isStrictWsId = !isStdin && !isExistingFile && StrictWorkspaceIdRegex().IsMatch(target);
 
-            string previewTarget;
-            object? previewExtraMetadata;
             if (isStdin || isExistingFile || (isExistingDir && !isWorkspaceDbFolder))
             {
                 var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, target);
@@ -156,18 +149,12 @@ public sealed partial class BuildCliCommand : CliCommand
                         skippedCount = v.SkippedItems?.Count ?? 0
                     }
                     : v;
-                previewTarget = singleFile
-                    ? v.WebOutputPath!
-                    : Path.GetDirectoryName(v.WebOutputPath!)!;
-                previewExtraMetadata = payload;
-                if (!preview)
-                {
-                    var skippedNote = v.SkippedItems is { Count: > 0 } ? $" ({v.SkippedItems.Count} incomplete/invalid item(s) skipped)" : string.Empty;
-                    CliCommandHelpers.WriteOutput(context, payload, $"Built WebApp at '{v.WebOutputPath}'{skippedNote}");
-                    return ExitCodes.Success;
-                }
+                var skippedNote = v.SkippedItems is { Count: > 0 } ? $" ({v.SkippedItems.Count} incomplete/invalid item(s) skipped)" : string.Empty;
+                CliCommandHelpers.WriteOutput(context, payload, $"Built WebApp at '{v.WebOutputPath}'{skippedNote}");
+                return ExitCodes.Success;
             }
-            else if (isStrictWsId || isWorkspaceDbFolder)
+
+            if (isStrictWsId || isWorkspaceDbFolder)
             {
                 if (saveSession || !string.IsNullOrWhiteSpace(existingSessionId))
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Options '--save-session' and '--session' are only supported when building from session.json or '-'.", context.GlobalOptions.Json);
@@ -228,32 +215,16 @@ public sealed partial class BuildCliCommand : CliCommand
                         skippedCount = v.SkippedItems?.Count ?? 0
                     }
                     : v;
-                previewTarget = v.SingleFile ? v.IndexHtmlPath : v.OutputDirectory;
-                previewExtraMetadata = payload;
-                if (!preview)
-                {
-                    var skippedNote = v.SkippedItems is { Count: > 0 } ? $" ({v.SkippedItems.Count} incomplete/invalid item(s) skipped)" : string.Empty;
-                    CliCommandHelpers.WriteOutput(context, payload, $"Built WebApp at '{v.IndexHtmlPath}'{skippedNote}");
-                    return ExitCodes.Success;
-                }
-            }
-            else
-            {
-                return Result.Failure(new Error(
-                    "Json.FileNotFound",
-                    $"Input file or directory '{target}' was not found.",
-                    ErrorType.NotFound,
-                    Hint: "Pass an existing spec file/directory, '-' for stdin, or a valid Session_* ID.")).ToExitCode(context.Console, context.GlobalOptions.Json);
+                var skippedNote = v.SkippedItems is { Count: > 0 } ? $" ({v.SkippedItems.Count} incomplete/invalid item(s) skipped)" : string.Empty;
+                CliCommandHelpers.WriteOutput(context, payload, $"Built WebApp at '{v.IndexHtmlPath}'{skippedNote}");
+                return ExitCodes.Success;
             }
 
-            return await previewHost.ServeDirectoryAsync(
-                previewTarget,
-                context.Console,
-                noWait,
-                context.GlobalOptions.Json,
-                silent: context.GlobalOptions.Quiet,
-                cancellationToken: context.CancellationToken,
-                extraMetadata: previewExtraMetadata);
+            return Result.Failure(new Error(
+                "Json.FileNotFound",
+                $"Input file or directory '{target}' was not found.",
+                ErrorType.NotFound,
+                Hint: "Pass an existing spec file/directory, '-' for stdin, or a valid Session_* ID.")).ToExitCode(context.Console, context.GlobalOptions.Json);
         }
 
         private static bool IsWorkspaceDatabaseDirectory(string path)

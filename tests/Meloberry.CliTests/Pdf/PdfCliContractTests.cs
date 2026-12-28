@@ -18,7 +18,7 @@ public sealed class PdfCliContractTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task MbyPdf_RuntimeStatusCacheClearUninstall_AndGuiOnlySubcommandsRejected()
+    public async Task MbyPdf_RuntimeStatus_AndGuiOnlySubcommandsRejected()
     {
         // 1. mby pdf runtime status --json
         var cStatus = new TestConsole();
@@ -31,19 +31,11 @@ public sealed class PdfCliContractTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace(data.GetProperty("activeInferenceEngine").GetString()));
         }
 
-        // 2. mby pdf cache clear --json
-        var cCacheClear = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "cache", "clear", "--json"], cCacheClear, _fx.AppDataDir));
-        Assert.True(JsonDocument.Parse(cCacheClear.StandardOutput).RootElement.GetProperty("success").GetBoolean());
-
-        // 3. mby pdf runtime uninstall --keep-model --json (succeeds cleanly even when nothing is installed)
-        var cUninstall = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "runtime", "uninstall", "--keep-model", "--json"], cUninstall, _fx.AppDataDir));
-        Assert.True(JsonDocument.Parse(cUninstall.StandardOutput).RootElement.GetProperty("success").GetBoolean());
-
-        // 4. GUI-only PDF subcommands were removed from CLI surface (handlers stay registered for PdfRpcController)
+        // 2. GUI-only PDF subcommands were removed from CLI surface (handlers stay registered for PdfRpcController)
         foreach (var removed in new[]
         {
+            new[] { "pdf", "cache", "clear", "--json" },
+            new[] { "pdf", "runtime", "uninstall", "--keep-model", "--json" },
             new[] { "pdf", "config", "get", "--json" },
             new[] { "pdf", "model", "info", "--json" },
             new[] { "pdf", "cache", "status", "--json" },

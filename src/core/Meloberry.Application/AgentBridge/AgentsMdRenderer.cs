@@ -68,11 +68,10 @@ public static class AgentsMdRenderer
         sb.AppendLine("- **Strict Topic Scope**:");
         sb.AppendLine($"  - **Article blocks ({blocks.Count})** *(valid in `article` and `caseStudy`)*: {string.Join(", ", blocks)}.");
         sb.AppendLine($"  - **Quiz questions ({questions.Count})** *(valid in `quiz` and `caseStudy`)*: {string.Join(", ", questions)}.");
-        sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " preset list --json`) provide structural starters, not full textbook arcs. For large source material, outline your pedagogical modules (paired articles + quizzes) before authoring specs.");
+        sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " session preset list --json`) provide structural starters, not full textbook arcs. For large source material, outline your pedagogical modules (paired articles + quizzes) before authoring specs.");
         sb.AppendLine("- **PDF Ligature & OCR Proofreading**: PDF-extracted captions and mask labels may contain font-ligature or OCR glitches (e.g., `fbrin` -> `fibrin`, `fow` -> `flow`). Always proofread and clean extracted text before embedding.");
         sb.AppendLine("- **Assets**: Any workspace-relative image or mask path works directly (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.svg`), including `.meloberry/sources/<slug>/...` straight from `mby pdf unpack` or `assets/...`. Do NOT bulk-copy unused figures into `assets/`; `session save` and `build` automatically bundle only referenced images.");
         sb.AppendLine("- **Attaching Source PDFs**: `mby pdf unpack` and `mby pdf index` extract text and figures locally without attaching the PDF to the session. To attach a source PDF to the session, pass `--attach-source <pdf>` on `mby session save` (or on `mby build` together with `--save-session` or `--session <id>`), or run `mby media upload <pdf> --session <id> --json`.");
-        sb.AppendLine("- **Never block on servers**: pass `--no-wait` on `build --preview`.");
         sb.AppendLine();
     }
 
@@ -85,7 +84,7 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- **Step 1 — Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit `./session.json`.");
         sb.AppendLine($"- **Step 2 — Validate Session**: `{cmd} check ./session.json --json` *(exits `2` on any missing/invalid spec; pass `--readiness` for a non-failing completeness report)*");
         sb.AppendLine($"- **Step 3 — Save & Build**: `{cmd} session save ./session.json --json` *(saves the session, updating the checked-out session in place if linked)* -> `{cmd} build ./session.json --all-themes --verify --json` *(compiles & runs headless QA in one turn; pass `--skip-invalid` only for opt-in partial builds)*");
-        sb.AppendLine($"- **Post-Study Remediation Loop**: Inspect `.meloberry/study-summary.json` or run `{cmd} review insights --workspace . --limit 15 --json` to retrieve weak/leech prompts, recurring distractors, and missed sub-items -> strengthen explanations, callouts, or mnemonics in `build_study.py` / `./content/*.md` (preserving explicit component and spec `id=` values so spaced-repetition history stays linked) -> `{cmd} session save ./session.json --json` -> `{cmd} build --all-themes --verify --json`.");
+        sb.AppendLine($"- **Post-Study Remediation Loop**: Ingest exported attempt telemetry via `{cmd} review ingest <file|dir|-> --json` (or summarize via `{cmd} review report <webDir|report.json> --json`), inspect `.meloberry/study-summary.json` or run `{cmd} review insights --workspace . --limit 15 --json` to retrieve weak/leech prompts, recurring distractors, and missed sub-items -> strengthen explanations, callouts, or mnemonics in `build_study.py` / `./content/*.md` (preserving explicit component and spec `id=` values so spaced-repetition history stays linked) -> `{cmd} session save ./session.json --json` -> `{cmd} build --all-themes --verify --json`.");
         sb.AppendLine();
     }
 
@@ -104,10 +103,9 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- Quick terminal lookup: `{cmd} spec` (compact index), `{cmd} spec mcq relabel --json`, or `{cmd} spec --schema --json` (machine-readable JSON Schema).");
         sb.AppendLine();
         sb.AppendLine("### Secondary CLI Tools (discover flags on demand via `mby help <cmd> [subcmd] --json`)");
-        sb.AppendLine($"- **Sessions & Taxonomy**: Run `{cmd} session taxonomy list --json` first to reuse canonical Subject & Topic names before `{cmd} session create --subject \"<Subject>\" --topic \"<Topic>\" --title \"<Title>\" --json`. Inspect/export with `{cmd} session list --json`, `{cmd} session info <sessionId> --json`, `{cmd} session export-ir <sessionId> -o ./session.json --json`, `{cmd} session census --json`.");
-        sb.AppendLine($"- **Presets & Layouts**: `{cmd} preset list --json`, `{cmd} preset show <id> --json`, `{cmd} layout get --json`, `{cmd} layout get mcq --json`.");
+        sb.AppendLine($"- **Sessions, Taxonomy & Presets**: Run `{cmd} session taxonomy --json` first to reuse canonical Subject & Topic names before `{cmd} session create --subject \"<Subject>\" --topic \"<Topic>\" --title \"<Title>\" --json`. Inspect starter presets with `{cmd} session preset list --json` / `{cmd} session preset show <id> --json`, and inspect/export sessions with `{cmd} session list --json`, `{cmd} session info <sessionId> --json`, `{cmd} session export-ir <sessionId> -o ./session.json --json`, `{cmd} session census --json`.");
         sb.AppendLine($"- **Builds, Packages & Verification**: `{cmd} build --help --json`, `{cmd} pkg --help --json` (`.mbypkg` export, inspect, import, `open-for-edit`), `{cmd} verify <webDir|out.html> --json`.");
-        sb.AppendLine($"- **Media, Telemetry & Review**: `{cmd} media --help --json`, `{cmd} analyze --help --json`, `{cmd} review status --json`, `{cmd} review insights --workspace . --json` *(discover all commands via `{cmd} help --json`)*.");
+        sb.AppendLine($"- **Media, Attempt Telemetry & Review**: `{cmd} media --help --json`, `{cmd} review ingest <file|dir|-> --json`, `{cmd} review report <webDir|report.json> --json`, `{cmd} review status --json`, `{cmd} review insights --workspace . --json`, `{cmd} review dashboard --json`, `{cmd} review exams --json` *(discover all commands via `{cmd} help --json`)*.");
         sb.AppendLine();
     }
 

@@ -108,38 +108,38 @@ public sealed class CliUnifiedSessionAndPresetTests : IDisposable
         Assert.True(File.Exists(irOut));
         Assert.Contains("Beta-1 selective blocker?", await File.ReadAllTextAsync(irOut));
 
-        // 7. session taxonomy list & prune-orphans
+        // 7. flat session taxonomy
         var taxListC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "taxonomy", "list", "--json"], taxListC, _fx.AppDataDir));
+            ["session", "taxonomy", "--json"], taxListC, _fx.AppDataDir));
         Assert.Contains("Pharmacology", taxListC.StandardOutput);
 
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["session", "rm", sid, "--json"], new TestConsole(), _fx.AppDataDir));
 
-        var pruneTaxC = new TestConsole();
+        var orphanTaxC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "taxonomy", "prune-orphans", "--json"], pruneTaxC, _fx.AppDataDir));
-        Assert.True(JsonDocument.Parse(pruneTaxC.StandardOutput).RootElement.GetProperty("success").GetBoolean());
+            ["session", "taxonomy", "--status", "orphaned", "--json"], orphanTaxC, _fx.AppDataDir));
+        Assert.Contains("Pharmacology", orphanTaxC.StandardOutput);
     }
 
     [Fact]
-    public async Task PresetVerb_IsReadOnlyListAndShow_RejectingGuiMutations()
+    public async Task SessionPresetSubcommand_IsReadOnlyListAndShow_RejectingGuiMutations()
     {
         var listC = new TestConsole();
-        var listExit = await CliApplicationRunner.ExecuteAsync(["preset", "list", "--json"], listC, _fx.AppDataDir);
+        var listExit = await CliApplicationRunner.ExecuteAsync(["session", "preset", "list", "--json"], listC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, listExit);
         Assert.Contains("session-standard-study", listC.StandardOutput);
 
         var showC = new TestConsole();
-        var showExit = await CliApplicationRunner.ExecuteAsync(["preset", "show", "session-standard-study", "--json"], showC, _fx.AppDataDir);
+        var showExit = await CliApplicationRunner.ExecuteAsync(["session", "preset", "show", "session-standard-study", "--json"], showC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, showExit);
         Assert.Contains("Core Concepts", showC.StandardOutput);
 
         foreach (var removedSub in new[] { "apply", "export", "import", "rm" })
         {
             var badC = new TestConsole();
-            Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["preset", removedSub, "--json"], badC, _fx.AppDataDir));
+            Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["session", "preset", removedSub, "--json"], badC, _fx.AppDataDir));
         }
     }
 }

@@ -183,21 +183,20 @@ public sealed partial class CliAgentsContractTests : IDisposable
         }
 
         var quizSpecC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "quiz", "layouts", "build", "--json"], quizSpecC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "quiz", "review", "build", "--json"], quizSpecC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(quizSpecC.StandardOutput))
         {
             var schemas = doc.RootElement.GetProperty("data").GetProperty("schemas").EnumerateArray().ToList();
             var quizSig = schemas.Single(s => s.GetProperty("topic").GetString() == "quiz").GetProperty("compactSignature").GetString()!;
             Assert.DoesNotContain("|case|", quizSig, StringComparison.OrdinalIgnoreCase);
 
-            var layoutsSchema = schemas.Single(s => s.GetProperty("topic").GetString() == "layouts");
-            Assert.DoesNotContain("edit", layoutsSchema.GetProperty("command").GetString()!, StringComparison.OrdinalIgnoreCase);
-            var targetField = layoutsSchema.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "targetType");
-            Assert.Contains("case-study", targetField.GetProperty("description").GetString()!, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("'quiz'", targetField.GetProperty("description").GetString()!, StringComparison.OrdinalIgnoreCase);
+            var reviewSchema = schemas.Single(s => s.GetProperty("topic").GetString() == "review");
+            Assert.Contains("mby review ingest", reviewSchema.GetProperty("compactSignature").GetString()!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("analyze live", reviewSchema.GetProperty("compactSignature").GetString()!, StringComparison.OrdinalIgnoreCase);
 
             var buildSchema = schemas.Single(s => s.GetProperty("topic").GetString() == "build");
             Assert.Contains(buildSchema.GetProperty("fields").EnumerateArray(), f => f.GetProperty("name").GetString() == "--attach-source");
+            Assert.DoesNotContain(buildSchema.GetProperty("fields").EnumerateArray(), f => f.GetProperty("name").GetString() == "--preview");
         }
 
         var sdk = WorkspaceDocsRenderer.LoadPythonBuilderSdk();

@@ -230,18 +230,18 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "checkout", sid, "-o", checkoutDir, "--force", "--json"], coForceC, _fx.AppDataDir));
         Assert.NotEqual("SENTINEL_CHECKOUT", await File.ReadAllTextAsync(existingCheckoutJson));
 
-        // 2. R2-4: prime docs refuses to overwrite existing AGENTS.md unless --force
+        // 2. R2-4: prime refuses to overwrite existing AGENTS.md unless --force
         var primeDir = _fx.SubDir("ow_prime");
         var existingAgents = Path.Combine(primeDir, "AGENTS.md");
         await File.WriteAllTextAsync(existingAgents, "SENTINEL_AGENTS");
 
         var prFailC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["prime", "docs", "--workspace", primeDir, "--json"], prFailC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["prime", "--workspace", primeDir, "--json"], prFailC, _fx.AppDataDir));
         Assert.Contains("File.AlreadyExists", prFailC.StandardError);
         Assert.Equal("SENTINEL_AGENTS", await File.ReadAllTextAsync(existingAgents));
 
         var prForceC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["prime", "docs", "--workspace", primeDir, "--force", "--json"], prForceC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["prime", "--workspace", primeDir, "--force", "--json"], prForceC, _fx.AppDataDir));
         Assert.NotEqual("SENTINEL_AGENTS", await File.ReadAllTextAsync(existingAgents));
 
         // 3. R2-16a: session export-ir refuses to overwrite existing output file unless --force
@@ -301,12 +301,6 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
     public async Task R1_11_R1_12_R1_14_R2_12_Cli_NegativePositionalsPdfHelpAndAppDataValidation()
     {
         // R1-11: negative numeric positional arguments parse as numbers, not unknown options
-        var layoutC = new TestConsole();
-        var layoutExit = await CliApplicationRunner.ExecuteAsync(
-            ["layout", "set", "article", "blockSpacingPx", "-999999", "--json"], layoutC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, layoutExit);
-        Assert.DoesNotContain("Unknown option", layoutC.StandardError);
-
         var maskRmC = new TestConsole();
         var maskRmExit = await CliApplicationRunner.ExecuteAsync(
             ["pdf", "masks", "rm", "Fig_fake", "-1", "--json"], maskRmC, _fx.AppDataDir);
@@ -386,112 +380,6 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
         Assert.DoesNotContain("Cli.UnexpectedError", dashC.StandardError);
     }
 
-    [Fact]
-    public async Task R2_1_Cli_AnalyzeLive_BlocksCrossOriginCsrfAndDnsRebindingHostHeaders()
-    {
-        var webDir = _fx.SubDir("live_csrf_web");
-        await File.WriteAllTextAsync(Path.Combine(webDir, "index.html"), "<!doctype html><html><body>ok</body></html>");
-
-        using var provider = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
-        var host = provider.GetRequiredService<ILocalPreviewHost>();
-        var console = new ObservableConsole();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-
-        var serverTask = host.ServeForLiveAnalysisAsync(webDir, console, noWait: false, json: false, silent: false, cancellationToken: cts.Token);
-        try
-        {
-            var firstLine = await console.WaitForFirstLineAsync(TimeSpan.FromSeconds(5));
-            var urlMatch = Regex.Match(firstLine, @"http://[^\s]+/");
-            Assert.True(urlMatch.Success, $"Could not parse live analysis URL from: {firstLine}");
-            var baseUri = new Uri(urlMatch.Value);
-
-            var validBody = JsonSerializer.Serialize(new
-            {
-                report = new
-                {
-                    schemaVersion = "1.0",
-                    workspaceId = "Session_LiveCsrf_1",
-                    title = "Live CSRF Test",
-                    startedAtUtc = "2026-12-01T00:00:00Z",
-                    completedAtUtc = "2026-12-01T00:05:00Z",
-                    totalDurationMs = 5000,
-                    summary = new
-                    {
-                        totalSlides = 1,
-                        gradedTotal = 1,
-                        gradedCorrectFirstTry = 1,
-                        gradedCorrectFinal = 1,
-                        gradedAccuracyPercent = 100.0,
-                        flashcardTotal = 0,
-                        flashcardRatings = new { again = 0, hard = 0, good = 0, easy = 0 },
-                        articleSlidesViewed = 0
-                    },
-                    slides = Array.Empty<object>(),
-                    weakItemIds = Array.Empty<string>()
-                },
-                markdown = "# test"
-            });
-
-            using var http = new HttpClient { BaseAddress = baseUri };
-
-            // 1. DNS rebinding: GET / with foreign Host header -> 403 Forbidden
-            using (var rebindReq = new HttpRequestMessage(HttpMethod.Get, "/"))
-            {
-                rebindReq.Headers.Host = "evil.attacker.example";
-                var rebindResp = await http.SendAsync(rebindReq);
-                Assert.Equal(HttpStatusCode.Forbidden, rebindResp.StatusCode);
-            }
-
-            // 2. CORS simple-request CSRF: POST /api/analysis with Origin: https://evil.example & Content-Type: text/plain
-            using (var csrfPlainReq = new HttpRequestMessage(HttpMethod.Post, "/api/analysis"))
-            {
-                csrfPlainReq.Headers.TryAddWithoutValidation("Origin", "https://evil.example");
-                csrfPlainReq.Content = new StringContent(validBody, Encoding.UTF8, "text/plain");
-                var csrfPlainResp = await http.SendAsync(csrfPlainReq);
-                Assert.True(
-                    csrfPlainResp.StatusCode is HttpStatusCode.UnsupportedMediaType or HttpStatusCode.Forbidden,
-                    $"Expected 415 or 403 for cross-origin text/plain CSRF, got {(int)csrfPlainResp.StatusCode}.");
-            }
-
-            await Task.Delay(100);
-            Assert.False(serverTask.IsCompleted, "Cross-origin text/plain CSRF must NOT terminate analyze live.");
-            var reportsDir = Path.Combine(webDir, "reports");
-            Assert.False(Directory.Exists(reportsDir) && Directory.EnumerateFiles(reportsDir).Any(), "CSRF request must NOT write files into reports/.");
-
-            // 3. Cross-origin application/json POST -> 403 Forbidden, server stays alive
-            using (var csrfJsonReq = new HttpRequestMessage(HttpMethod.Post, "/api/analysis"))
-            {
-                csrfJsonReq.Headers.TryAddWithoutValidation("Origin", "https://evil.example");
-                csrfJsonReq.Content = new StringContent(validBody, Encoding.UTF8, "application/json");
-                var csrfJsonResp = await http.SendAsync(csrfJsonReq);
-                Assert.Equal(HttpStatusCode.Forbidden, csrfJsonResp.StatusCode);
-            }
-
-            await Task.Delay(100);
-            Assert.False(serverTask.IsCompleted, "Cross-origin JSON POST must NOT terminate analyze live.");
-
-            // 4. Legitimate same-origin application/json POST -> 200 OK and exits cleanly
-            using (var validReq = new HttpRequestMessage(HttpMethod.Post, "/api/analysis"))
-            {
-                validReq.Headers.TryAddWithoutValidation("Origin", baseUri.GetLeftPart(UriPartial.Authority));
-                validReq.Content = new StringContent(validBody, Encoding.UTF8, "application/json");
-                validReq.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
-                var validResp = await http.SendAsync(validReq);
-                Assert.Equal(HttpStatusCode.OK, validResp.StatusCode);
-            }
-
-            Assert.Equal(ExitCodes.Success, await serverTask.WaitAsync(TimeSpan.FromSeconds(5)));
-        }
-        finally
-        {
-            cts.Cancel();
-            if (!serverTask.IsCompleted)
-            {
-                try { await serverTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
-            }
-        }
-    }
-
     private static void TryCleanupExtendedDirectory(string dirPath)
     {
         if (!OperatingSystem.IsWindows())
@@ -507,63 +395,6 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
         catch
         {
             // Best-effort cleanup of Windows reserved/trailing-dot artifacts during Phase 0 red runs.
-        }
-    }
-
-    private sealed class ObservableConsole : IConsole
-    {
-        private readonly LineCapturingWriter _out = new();
-        private readonly StringWriter _err = new();
-
-        public TextWriter Out => _out;
-        public TextWriter Error => _err;
-        public TextReader In => TextReader.Null;
-
-        public Task<string> WaitForFirstLineAsync(TimeSpan timeout) => _out.WaitForFirstLineAsync(timeout);
-
-        private sealed class LineCapturingWriter : TextWriter
-        {
-            private readonly StringBuilder _buffer = new();
-            private readonly TaskCompletionSource<string> _firstLine = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            public override Encoding Encoding => Encoding.UTF8;
-
-            public override void Write(char value)
-            {
-                lock (_buffer)
-                {
-                    _buffer.Append(value);
-                    if (value == '\n')
-                        _firstLine.TrySetResult(_buffer.ToString().Trim());
-                }
-            }
-
-            public override void Write(string? value)
-            {
-                if (value is null) return;
-                lock (_buffer)
-                {
-                    _buffer.Append(value);
-                    if (value.Contains('\n'))
-                        _firstLine.TrySetResult(_buffer.ToString().Split('\n')[0].Trim());
-                }
-            }
-
-            public override void WriteLine(string? value)
-            {
-                lock (_buffer)
-                {
-                    _buffer.AppendLine(value);
-                    _firstLine.TrySetResult(_buffer.ToString().Split('\n')[0].Trim());
-                }
-            }
-
-            public async Task<string> WaitForFirstLineAsync(TimeSpan timeout)
-            {
-                using var cts = new CancellationTokenSource(timeout);
-                using var reg = cts.Token.Register(() => _firstLine.TrySetCanceled());
-                return await _firstLine.Task;
-            }
         }
     }
 }

@@ -51,7 +51,6 @@ public sealed record SchemaTopicDefinition(
 public sealed record GetSchemaResponse(
     IReadOnlyList<string> RequestedTopics,
     IReadOnlyList<SchemaTopicDefinition> Schemas,
-    IReadOnlyList<SchemaLayoutPropertySpec>? LayoutProperties = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, string>? Icons = null,
     string SchemaVersion = "0.0",
@@ -59,16 +58,6 @@ public sealed record GetSchemaResponse(
     IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? NestedTypes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     JsonElement? SessionIrJsonSchema = null);
-
-public sealed record SchemaLayoutPropertySpec(
-    string Name,
-    string ValueType,
-    string DefaultValue,
-    int? MinValue,
-    int? MaxValue,
-    IReadOnlyList<string>? AllowedValues,
-    IReadOnlyList<string> ApplicableTargets,
-    string Description);
 
 public sealed class GetSchemaHandler
 {
@@ -233,7 +222,6 @@ public sealed class GetSchemaHandler
         }
 
         var schemas = new List<SchemaTopicDefinition>();
-        IReadOnlyList<SchemaLayoutPropertySpec>? layoutProps = null;
 
         foreach (var t in activeTopics)
         {
@@ -270,10 +258,6 @@ public sealed class GetSchemaHandler
                 var def = contributor.BuildSchemaDefinition();
                 if (def is not null)
                     schemas.Add(def with { DisplayName = def.DisplayName ?? contributor.DisplayName });
-
-                var contributedLayouts = contributor.BuildLayoutProperties();
-                if (contributedLayouts is { Count: > 0 })
-                    layoutProps = contributedLayouts;
             }
         }
 
@@ -291,7 +275,6 @@ public sealed class GetSchemaHandler
             new GetSchemaResponse(
                 activeTopics,
                 schemas,
-                layoutProps,
                 icons,
                 SchemaVersion: "0.0",
                 NestedTypes: nestedTypes,

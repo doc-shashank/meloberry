@@ -3,15 +3,17 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
+using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces.Presets;
 
 namespace Meloberry.Cli.Commands;
 
 public sealed class SessionCliCommand : CliCommand
 {
     private const string UsageText =
-        "session <list|create|info|update|rm|save|export-ir|checkout|census|taxonomy> [args...]";
+        "session <list|create|info|update|rm|save|export-ir|checkout|census|taxonomy|preset> [args...]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> ClearableDesc = new(StringComparer.OrdinalIgnoreCase) { "desc" };
@@ -35,11 +37,11 @@ public sealed class SessionCliCommand : CliCommand
                 Description: "Creates a new managed study session with required Subject and Topic taxonomy.",
                 OptionsHelp:
                 [
-                    "--subject <name>  Required Subject name (run 'mby session taxonomy list --json' first to reuse canonical names).",
+                    "--subject <name>  Required Subject name (run 'mby session taxonomy --json' first to reuse canonical names).",
                     "--topic <name>    Required Subject-scoped Topic name.",
                     "--title <text>    Session display title.",
                     "--desc <text>     Session description.",
-                    "--preset <id>     Optional starter workflow preset ID (inspect via 'mby preset list')."
+                    "--preset <id>     Optional starter workflow preset ID (inspect via 'mby session preset list')."
                 ],
                 Examples: ["mby session create --subject \"Cardiology\" --topic \"Cardiac Cycle\" --title \"Systole & Diastole\" --json"],
                 AllowedFlagOptions: EmptySet,
@@ -124,39 +126,49 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["taxonomy"] = new(
-                Usage: "session taxonomy <list|prune-orphans> [options]",
-                Description: "Inspects canonical Subject/Topic taxonomy hierarchy ('list') or prunes unused orphaned entries ('prune-orphans').",
-                Examples:
-                [
-                    "mby session taxonomy list --json",
-                    "mby session taxonomy prune-orphans --json"
-                ],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["taxonomy list"] = new(
-                Usage: "session taxonomy list [--subject name] [--status active|orphaned]",
+                Usage: "session taxonomy [--subject name] [--status active|orphaned]",
                 Description: "Lists canonical Subjects and Subject-scoped Topics with active session counts.",
                 OptionsHelp:
                 [
-                    "--subject <name>          Filter to a specific Subject name.",
+                    "--subject <name>           Filter to a specific Subject name.",
                     "--status <active|orphaned> Filter by Active or Orphaned status."
                 ],
-                Examples: ["mby session taxonomy list --json", "mby session taxonomy list --subject \"Cardiology\" --json"],
+                Examples: ["mby session taxonomy --json", "mby session taxonomy --subject \"Cardiology\" --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subject", "status" }),
-            ["taxonomy prune-orphans"] = new(
-                Usage: "session taxonomy prune-orphans",
-                Description: "Deletes orphaned Subjects and Topics that have zero associated sessions.",
-                Examples: ["mby session taxonomy prune-orphans --json"],
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subject", "status" },
+                MaxArgs: 0),
+            ["preset"] = new(
+                Usage: "session preset <list|show> [presetId]",
+                Description: "Inspects built-in and custom starter workflow presets (pass --preset <id> to 'mby session create').",
+                Examples:
+                [
+                    "mby session preset list --json",
+                    "mby session preset show session-standard-study --json"
+                ],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet)
+                AllowedValueOptions: EmptySet),
+            ["preset list"] = new(
+                Usage: "session preset list",
+                Description: "Lists built-in and custom workflow presets (compact metadata unless --verbose).",
+                Examples: ["mby session preset list --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet,
+                MaxArgs: 0),
+            ["preset show"] = new(
+                Usage: "session preset show <presetId>",
+                Description: "Prints the full component/spec blueprint for a single preset.",
+                Examples: ["mby session preset show session-standard-study --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet,
+                MinArgs: 1,
+                MaxArgs: 1)
         };
 
     public SessionCliCommand()
         : base(new CommandDescriptor(
             Verb: "session",
             Usage: UsageText,
-            Description: "Manages study sessions, session.json save/export, agent workbenches, content census, and Subject/Topic taxonomy.",
+            Description: "Manages study sessions, session.json save/export, agent workbenches, content census, Subject/Topic taxonomy, and starter presets.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
@@ -166,18 +178,18 @@ public sealed class SessionCliCommand : CliCommand
             [
                 "--limit <n>            Maximum recent sessions to show on 'session list' (default 10, range 1..500).",
                 "--all                  List all sessions instead of only recent ones.",
-                "--subject <name>       Subject name for 'create', 'update', or 'taxonomy list'.",
+                "--subject <name>       Subject name for 'create', 'update', or 'taxonomy'.",
                 "--topic <name>         Subject-scoped Topic name for 'create' or 'update'.",
                 "--title <text>         Session title for 'create' or 'update'.",
                 "--desc <text>          Session description for 'create' or 'update'.",
-                "--preset <id>          Starter preset ID for 'create'.",
+                "--preset <id>          Starter preset ID for 'create' (inspect via 'session preset list').",
                 "--session <id>         Target managed session ID for 'save'.",
                 "--attach-source <file> Attach source file(s) to the session during 'save' (repeatable).",
                 "-o, --out <path>       Destination folder ('checkout') or file ('export-ir').",
                 "--no-uploads           Skip copying attached source files during 'checkout'.",
                 "--no-session-json      Skip writing ./session.json during 'checkout'.",
                 "--metadata-only        Export metadata + session.json only (no AGENTS.md/docs) during 'checkout'.",
-                "--status <state>       Filter 'taxonomy list' by 'active' or 'orphaned'."
+                "--status <state>       Filter 'taxonomy' by 'active' or 'orphaned'."
             ],
             Examples:
             [
@@ -186,7 +198,8 @@ public sealed class SessionCliCommand : CliCommand
                 "mby session save ./session.json --json",
                 "mby session export-ir Session_2026... -o ./session.json --json",
                 "mby session checkout Session_2026... -o ./agent-work --json",
-                "mby session taxonomy list --json"
+                "mby session taxonomy --json",
+                "mby session preset list --json"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -201,6 +214,7 @@ public sealed class SessionCliCommand : CliCommand
         PullSessionMetadataHandler pullHandler,
         ApplySpecHandler applySpecHandler,
         GetSessionCensusHandler censusHandler,
+        ListPresetsHandler listPresetsHandler,
         ITaxonomyRegistryStore? taxonomyRegistryStore = null) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -221,10 +235,11 @@ public sealed class SessionCliCommand : CliCommand
                 "checkout" => await HandleCheckoutAsync(context),
                 "census" => await HandleCensusAsync(context),
                 "taxonomy" => await HandleTaxonomyAsync(context),
+                "preset" => await HandlePresetAsync(context),
                 _ => CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unknown session subcommand '{sub}'. Use 'list', 'create', 'info', 'update', 'rm', 'save', 'export-ir', 'checkout', 'census', or 'taxonomy'.",
+                    $"Unknown session subcommand '{sub}'. Use 'list', 'create', 'info', 'update', 'rm', 'save', 'export-ir', 'checkout', 'census', 'taxonomy', or 'preset'.",
                     context.GlobalOptions.Json)
             };
         }
@@ -287,7 +302,7 @@ public sealed class SessionCliCommand : CliCommand
 
                 return Result.Failure(new Error(
                     "Taxonomy.Required",
-                    "Both '--subject <name>' and '--topic <name>' are required. Run 'mby session taxonomy list --json' first to inspect existing canonical Subjects and Topics.",
+                    "Both '--subject <name>' and '--topic <name>' are required. Run 'mby session taxonomy --json' first to inspect existing canonical Subjects and Topics.",
                     ErrorType.Validation,
                     Hint: "Reuse an existing canonical Subject/Topic name or supply a new pair via --subject \"<Subject>\" --topic \"<Topic>\".",
                     Data: availableData)).ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -694,8 +709,69 @@ public sealed class SessionCliCommand : CliCommand
                     context.GlobalOptions.Json);
             }
 
+            if (context.PositionalArgs.Count != 1)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session taxonomy [--subject name] [--status active|orphaned]", context.GlobalOptions.Json);
+
+            var rawStatus = context.GetTrimmedOptionValue("status");
+            string? normalizedStatus = null;
+            if (!string.IsNullOrWhiteSpace(rawStatus))
+            {
+                if (rawStatus.Equals("active", StringComparison.OrdinalIgnoreCase))
+                    normalizedStatus = TaxonomyStatus.Active;
+                else if (rawStatus.Equals("orphaned", StringComparison.OrdinalIgnoreCase))
+                    normalizedStatus = TaxonomyStatus.Orphaned;
+                else
+                    return CliResultExtensions.WriteValidationError(context.Console, "Taxonomy.InvalidStatus", $"Invalid --status '{rawStatus}'. Use 'active' or 'orphaned'.", context.GlobalOptions.Json);
+            }
+
+            var subjects = await taxonomyRegistryStore.ListTaxonomyAsync(
+                subjectFilter: context.GetTrimmedOptionValue("subject"),
+                statusFilter: normalizedStatus,
+                cancellationToken: context.CancellationToken);
+
+            int totalTopics = subjects.Sum(s => s.Topics.Count);
+            object payload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    subjectCount = subjects.Count,
+                    topicCount = totalTopics,
+                    subjects = subjects.Select(s => new
+                    {
+                        s.Name,
+                        s.Status,
+                        topics = s.Topics.Select(t => t.Name).ToList()
+                    }).ToList()
+                }
+                : new
+                {
+                    subjectCount = subjects.Count,
+                    topicCount = totalTopics,
+                    subjects
+                };
+
+            var sb = new StringBuilder();
+            if (subjects.Count == 0)
+            {
+                sb.Append("No taxonomy entries found.");
+            }
+            else
+            {
+                foreach (var s in subjects)
+                {
+                    sb.AppendLine($"{s.Name} [{s.Status}] ({s.ActiveSessionCount} session(s))");
+                    foreach (var t in s.Topics)
+                        sb.AppendLine($"  - {t.Name} [{t.Status}] ({t.ActiveSessionCount} session(s))");
+                }
+            }
+
+            CliCommandHelpers.WriteOutput(context, payload, sb.ToString().TrimEnd());
+            return ExitCodes.Success;
+        }
+
+        private async Task<int> HandlePresetAsync(CliInvocationContext context)
+        {
             if (context.PositionalArgs.Count < 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session taxonomy <list|prune-orphans> [options]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session preset <list|show> [presetId]", context.GlobalOptions.Json);
 
             var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
             switch (action)
@@ -703,74 +779,61 @@ public sealed class SessionCliCommand : CliCommand
                 case "list":
                 {
                     if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session taxonomy list [--subject name] [--status active|orphaned]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby session preset list", context.GlobalOptions.Json);
 
-                    var rawStatus = context.GetTrimmedOptionValue("status");
-                    string? normalizedStatus = null;
-                    if (!string.IsNullOrWhiteSpace(rawStatus))
-                    {
-                        if (rawStatus.Equals("active", StringComparison.OrdinalIgnoreCase))
-                            normalizedStatus = TaxonomyStatus.Active;
-                        else if (rawStatus.Equals("orphaned", StringComparison.OrdinalIgnoreCase))
-                            normalizedStatus = TaxonomyStatus.Orphaned;
-                        else
-                            return CliResultExtensions.WriteValidationError(context.Console, "Taxonomy.InvalidStatus", $"Invalid --status '{rawStatus}'. Use 'active' or 'orphaned'.", context.GlobalOptions.Json);
-                    }
+                    var listRes = await listPresetsHandler.HandleAsync(context.CancellationToken);
+                    if (!listRes.IsSuccess)
+                        return listRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-                    var subjects = await taxonomyRegistryStore.ListTaxonomyAsync(
-                        subjectFilter: context.GetTrimmedOptionValue("subject"),
-                        statusFilter: normalizedStatus,
-                        cancellationToken: context.CancellationToken);
-
-                    int totalTopics = subjects.Sum(s => s.Topics.Count);
-                    object payload = context.GlobalOptions.Quiet
-                        ? new
-                        {
-                            subjectCount = subjects.Count,
-                            topicCount = totalTopics,
-                            subjects = subjects.Select(s => new
+                    object payload = context.GlobalOptions.Verbose
+                        ? listRes.Value
+                        : context.GlobalOptions.Quiet
+                            ? new
                             {
-                                s.Name,
-                                s.Status,
-                                topics = s.Topics.Select(t => t.Name).ToList()
-                            }).ToList()
-                        }
-                        : new
-                        {
-                            subjectCount = subjects.Count,
-                            topicCount = totalTopics,
-                            subjects
-                        };
-
-                    var sb = new StringBuilder();
-                    if (subjects.Count == 0)
-                    {
-                        sb.Append("No taxonomy entries found.");
-                    }
-                    else
-                    {
-                        foreach (var s in subjects)
-                        {
-                            sb.AppendLine($"{s.Name} [{s.Status}] ({s.ActiveSessionCount} session(s))");
-                            foreach (var t in s.Topics)
-                                sb.AppendLine($"  - {t.Name} [{t.Status}] ({t.ActiveSessionCount} session(s))");
-                        }
-                    }
-
-                    CliCommandHelpers.WriteOutput(context, payload, sb.ToString().TrimEnd());
+                                count = listRes.Value.Presets.Count,
+                                presetIds = listRes.Value.Presets.Select(p => p.Id).ToList()
+                            }
+                            : new
+                            {
+                                presets = listRes.Value.Presets.Select(p =>
+                                {
+                                    var comps = p.Components ?? [];
+                                    var topics = comps
+                                        .SelectMany(c => c.OrderedItems ?? [])
+                                        .Select(i => i.Topic)
+                                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                                        .ToList();
+                                    return new
+                                    {
+                                        p.Id,
+                                        p.Name,
+                                        p.Description,
+                                        p.IsBuiltIn,
+                                        componentCount = comps.Count,
+                                        specCount = comps.Sum(c => c.OrderedItems?.Count ?? 0),
+                                        topics
+                                    };
+                                }).ToList()
+                            };
+                    CliCommandHelpers.WriteOutput(context, payload, FormatPresetList(listRes.Value));
                     return ExitCodes.Success;
                 }
 
-                case "prune-orphans":
+                case "show":
                 {
-                    if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session taxonomy prune-orphans", context.GlobalOptions.Json);
+                    if (context.PositionalArgs.Count != 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby session preset show <presetId>", context.GlobalOptions.Json);
 
-                    var pruned = await taxonomyRegistryStore.PruneOrphansAsync(context.CancellationToken);
-                    CliCommandHelpers.WriteOutput(
-                        context,
-                        pruned,
-                        $"Pruned {pruned.RemovedSubjectCount} orphaned subject(s) and {pruned.RemovedTopicCount} orphaned topic(s).");
+                    var listRes = await listPresetsHandler.HandleAsync(context.CancellationToken);
+                    if (!listRes.IsSuccess)
+                        return listRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var targetId = context.PositionalArgs[2].Trim();
+                    var preset = listRes.Value.Presets.FirstOrDefault(p => string.Equals(p.Id, targetId, StringComparison.OrdinalIgnoreCase));
+                    if (preset is null)
+                        return CliResultExtensions.WriteNotFoundError(context.Console, "Preset.NotFound", $"Preset '{targetId}' was not found.", context.GlobalOptions.Json);
+
+                    CliCommandHelpers.WriteOutput(context, preset, FormatPresetShow(preset));
                     return ExitCodes.Success;
                 }
 
@@ -778,9 +841,28 @@ public sealed class SessionCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown taxonomy subcommand '{action}'. Use 'list' or 'prune-orphans'.",
+                        $"Unknown preset subcommand '{action}'. Use 'list' or 'show'.",
                         context.GlobalOptions.Json);
             }
+        }
+
+        private static string FormatPresetList(ListPresetsResponse res)
+        {
+            var sb = new StringBuilder();
+            foreach (var p in res.Presets)
+                sb.AppendLine($"{p.Id} | {(p.IsBuiltIn ? "built-in" : "custom")} | {p.Name}");
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string FormatPresetShow(WorkflowPreset p)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"{p.Name} ({p.Id}) [{(p.IsBuiltIn ? "built-in" : "custom")}]");
+            if (!string.IsNullOrWhiteSpace(p.Description))
+                sb.AppendLine($"  {p.Description}");
+            foreach (var comp in p.Components ?? [])
+                sb.AppendLine($"  - {comp.Id} [{comp.Kind}] \"{comp.Title}\" ({comp.OrderedItems?.Count ?? 0} spec(s))");
+            return sb.ToString().TrimEnd();
         }
 
         private static string FormatSessionList(IReadOnlyList<WorkspaceListItem> sessions)

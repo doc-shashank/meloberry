@@ -108,17 +108,19 @@ public sealed class CliPhase3To5RegressionTests : IDisposable
             Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir));
         }
 
-        // VER-18: layout reset preserves Tier-1 article override
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["layout", "set", "article", "blockSpacingPx", "36", "--json"], new TestConsole(), _fx.AppDataDir));
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["layout", "set", "callout", "blockSpacingPx", "24", "--json"], new TestConsole(), _fx.AppDataDir));
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["layout", "reset", "callout", "--json"], new TestConsole(), _fx.AppDataDir));
-        var getCalloutC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["layout", "get", "callout", "--json"], getCalloutC, _fx.AppDataDir));
-        Assert.Contains("\"currentValue\":\"36\"", getCalloutC.StandardOutput);
+        // VER-18: layout reset preserves Tier-1 article override (verified directly via Application handlers used by Studio)
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        using var scope = sp.CreateScope();
+        var setLayout = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Layouts.SetLayoutPropertyHandler>();
+        var resetLayout = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Layouts.ResetLayoutProfileHandler>();
+        var getLayout = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Layouts.GetLayoutBoundsHandler>();
+
+        Assert.True((await setLayout.HandleAsync(new Meloberry.Application.Layouts.SetLayoutPropertyCommand("article", "blockSpacingPx", "36"))).IsSuccess);
+        Assert.True((await setLayout.HandleAsync(new Meloberry.Application.Layouts.SetLayoutPropertyCommand("callout", "blockSpacingPx", "24"))).IsSuccess);
+        Assert.True((await resetLayout.HandleAsync(new Meloberry.Application.Layouts.ResetLayoutProfileCommand("callout"))).IsSuccess);
+        var calloutBounds = await getLayout.HandleAsync(new Meloberry.Application.Layouts.GetLayoutBoundsQuery("callout"));
+        Assert.True(calloutBounds.IsSuccess);
+        Assert.Equal("36", calloutBounds.Value.Properties.First(p => p.Property == "blockSpacingPx").CurrentValue);
     }
 
     [Fact]
