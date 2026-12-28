@@ -15,7 +15,13 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         WriteIndented = true
     };
 
-    public Result<SessionAnalysisReport> ParseAndValidateReport(string rawReportJson, string sourceLabel = "analysis.json")
+    public Result<SessionAnalysisReport> ParseAndValidateReport(string rawReportJson, string sourceLabel = "analysis.json") =>
+        ParseAndValidateReportCore(rawReportJson, sourceLabel, allowEmptySlides: false);
+
+    private static Result<SessionAnalysisReport> ParseAndValidateReportCore(
+        string rawReportJson,
+        string sourceLabel,
+        bool allowEmptySlides)
     {
         if (string.IsNullOrWhiteSpace(rawReportJson))
             return AnalysisErrors.InvalidReportFormat(sourceLabel, "Report payload is empty.");
@@ -30,7 +36,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
             return AnalysisErrors.InvalidReportFormat(sourceLabel, ex.Message);
         }
 
-        if (!IsValidReport(parsed, out var invalidReason))
+        if (!IsValidReport(parsed, allowEmptySlides, out var invalidReason))
         {
             return AnalysisErrors.InvalidReportFormat(sourceLabel, invalidReason);
         }
@@ -77,12 +83,13 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
     }
 
     public async Task<Result<SavedAnalysisFiles>> SaveReportToWebAppDirectoryAsync(
-        string webAppDirectory, string rawReportJson, string? rawMarkdown = null, CancellationToken cancellationToken = default)
+        string webAppDirectory, string rawReportJson, string? rawMarkdown = null, CancellationToken cancellationToken = default, string sourceLabel = "POST /api/analysis")
     {
         if (string.IsNullOrWhiteSpace(webAppDirectory) || !Directory.Exists(webAppDirectory))
             return AnalysisErrors.WebAppOrReportNotFound(webAppDirectory);
 
-        var parsedRes = ParseAndValidateReport(rawReportJson, "POST /api/analysis");
+        var label = string.IsNullOrWhiteSpace(sourceLabel) ? "analysis.json" : sourceLabel.Trim();
+        var parsedRes = ParseAndValidateReport(rawReportJson, label);
         if (!parsedRes.IsSuccess) return parsedRes.Error!;
         var parsed = parsedRes.Value;
 
@@ -177,7 +184,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         try
         {
             var text = await File.ReadAllTextAsync(filePath, cancellationToken);
-            return ParseAndValidateReport(text, filePath);
+            return ParseAndValidateReportCore(text, filePath, allowEmptySlides: true);
         }
         catch (IOException ex)
         {
@@ -187,7 +194,14 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
 
     private const int MaxFlashcardRatingCount = 1_000_000;
 
-    private static bool IsValidReport(SessionAnalysisReport? r, out string reason)
+    private static readonly DateTimeOffset MinValidTimestampUtc = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private static readonly HashSet<string> ValidFlashcardRatings = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "again", "hard", "good", "easy", "known", "needsReview"
+    };
+
+    private static bool IsValidReport(SessionAnalysisReport? r, bool allowEmptySlides, out string reason)
     {
         if (r is null ||
             !string.Equals(r.SchemaVersion?.Trim(), SessionAnalysisReport.CurrentSchemaVersion, StringComparison.Ordinal) ||
@@ -201,6 +215,12 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
             return false;
         }
 
+        if (!allowEmptySlides && r.Slides.Count == 0)
+        {
+            reason = "Report must contain at least one slide in 'slides[]'.";
+            return false;
+        }
+
         var wsIdCheck = SessionIdValidator.Validate(r.WorkspaceId.Trim());
         if (!wsIdCheck.IsSuccess)
         {
@@ -208,18 +228,35 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(r.CompletedAtUtc) &&
-            !DateTimeOffset.TryParse(r.CompletedAtUtc.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out _))
+        var maxValidTimestampUtc = DateTimeOffset.UtcNow.AddDays(1);
+        if (!string.IsNullOrWhiteSpace(r.CompletedAtUtc))
         {
-            reason = $"Invalid completedAtUtc timestamp '{r.CompletedAtUtc}'. Expected an ISO-8601 UTC timestamp.";
-            return false;
+            if (!DateTimeOffset.TryParse(r.CompletedAtUtc.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var completedDt))
+            {
+                reason = $"Invalid completedAtUtc timestamp '{r.CompletedAtUtc}'. Expected an ISO-8601 UTC timestamp.";
+                return false;
+            }
+            var completedUtc = completedDt.ToUniversalTime();
+            if (completedUtc < MinValidTimestampUtc || completedUtc > maxValidTimestampUtc)
+            {
+                reason = $"completedAtUtc timestamp '{r.CompletedAtUtc}' is out of valid bounds (must be between 2020-01-01T00:00:00Z and current UTC time + 1 day).";
+                return false;
+            }
         }
 
-        if (!string.IsNullOrWhiteSpace(r.StartedAtUtc) &&
-            !DateTimeOffset.TryParse(r.StartedAtUtc.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out _))
+        if (!string.IsNullOrWhiteSpace(r.StartedAtUtc))
         {
-            reason = $"Invalid startedAtUtc timestamp '{r.StartedAtUtc}'. Expected an ISO-8601 UTC timestamp.";
-            return false;
+            if (!DateTimeOffset.TryParse(r.StartedAtUtc.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var startedDt))
+            {
+                reason = $"Invalid startedAtUtc timestamp '{r.StartedAtUtc}'. Expected an ISO-8601 UTC timestamp.";
+                return false;
+            }
+            var startedUtc = startedDt.ToUniversalTime();
+            if (startedUtc < MinValidTimestampUtc || startedUtc > maxValidTimestampUtc)
+            {
+                reason = $"startedAtUtc timestamp '{r.StartedAtUtc}' is out of valid bounds (must be between 2020-01-01T00:00:00Z and current UTC time + 1 day).";
+                return false;
+            }
         }
 
         if (r.TotalDurationMs < 0 || r.IdlePausedMs < 0)
@@ -255,6 +292,22 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
             if (slide is null)
             {
                 reason = $"slides[{i}] cannot be null.";
+                return false;
+            }
+
+            var slideKind = slide.Kind?.Trim();
+            if (string.IsNullOrWhiteSpace(slideKind) ||
+                (!string.Equals(slideKind, "article", StringComparison.OrdinalIgnoreCase) &&
+                 !QuestionKindRegistry.IsQuestionKind(slideKind)))
+            {
+                reason = $"slides[{i}].kind '{slide.Kind}' is not a supported slide kind.";
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(slide.FlashcardRating) &&
+                !ValidFlashcardRatings.Contains(slide.FlashcardRating.Trim()))
+            {
+                reason = $"slides[{i}].flashcardRating '{slide.FlashcardRating}' is invalid. Expected one of: again, hard, good, easy, known, needsReview.";
                 return false;
             }
 

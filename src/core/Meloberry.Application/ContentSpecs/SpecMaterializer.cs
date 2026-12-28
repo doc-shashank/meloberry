@@ -235,7 +235,7 @@ public static class SpecMaterializer
                     var opts = (q.Options ?? [])
                         .Select(o => McqOption.Create(Math.Max(1, o.Index), o.Text, o.ImagePath, o.IsCorrect))
                         .ToList();
-                    int maxOpts = q.MaxOptions ?? Math.Max(4, opts.Count > 0 ? opts.Max(o => o.Index) : 4);
+                    int maxOpts = q.MaxOptions ?? Math.Clamp(opts.Count > 0 ? Math.Max(opts.Max(o => o.Index), opts.Count) : 2, 2, 26);
                     quizQuestions.Add(McqQuestion.Rehydrate(
                         entityId, componentId, quizQuestions.Count + 1,
                         q.Text ?? string.Empty, maxOpts, q.IsMultiCorrect, opts,
@@ -567,11 +567,9 @@ public static class SpecMaterializer
             {
                 if (highestIndex > 26 || spec.Options.Count > 26)
                     return QuestionErrors.InvalidMaxOptions(Math.Max(highestIndex, spec.Options.Count));
-                if (highestIndex > mcq.MaxOptions)
-                {
-                    var maxRes = mcq.SetMaxOptions(highestIndex);
-                    if (!maxRes.IsSuccess) return maxRes.Error!;
-                }
+                int inferredMax = Math.Clamp(Math.Max(highestIndex, spec.Options.Count), 2, 26);
+                var maxRes = mcq.SetMaxOptions(inferredMax);
+                if (!maxRes.IsSuccess) return maxRes.Error!;
             }
             if (spec.IsMultiCorrect) mcq.ConvertToMultiple();
 

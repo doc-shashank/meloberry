@@ -251,6 +251,10 @@ public interface IReviewScheduleStore
     Task<int> RecalculateLeechesAsync(
         int leechThreshold,
         CancellationToken cancellationToken = default);
+
+    Task DeleteWorkspaceDataAsync(
+        string workspaceId,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IStudySidecarObserver

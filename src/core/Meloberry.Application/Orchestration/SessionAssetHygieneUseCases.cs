@@ -86,6 +86,10 @@ public sealed class ScanUnusedSessionAssetsHandler(
 
             CollectPendingReferencedPaths(doc.PendingSpecs, storageDir, referenced);
         }
+        else
+        {
+            CollectSessionJsonReferencedPaths(storageDir, referenced);
+        }
 
         // 2. Always protect placeholder.png if present
         referenced.Add("assets/placeholder.png");
@@ -223,6 +227,9 @@ public sealed class ScanUnusedSessionAssetsHandler(
         {
             var resolved = await sessionResolver.ResolveTargetSessionAsync(explicitSessionId, null, cancellationToken);
             if (!resolved.IsSuccess) return resolved.Error!;
+            var entry = await workspaceRepository.GetCatalogEntryAsync(resolved.Value.SessionId, cancellationToken);
+            if (entry is null && !File.Exists(Path.Combine(resolved.Value.StorageDirectory, $"{resolved.Value.SessionId}.db")))
+                return SessionErrors.NotFound(resolved.Value.SessionId);
             return (resolved.Value.SessionId, resolved.Value.StorageDirectory);
         }
 
@@ -244,7 +251,12 @@ public sealed class ScanUnusedSessionAssetsHandler(
 
         var autoResolved = await sessionResolver.ResolveTargetSessionAsync(null, null, cancellationToken);
         if (autoResolved.IsSuccess)
+        {
+            var entry = await workspaceRepository.GetCatalogEntryAsync(autoResolved.Value.SessionId, cancellationToken);
+            if (entry is null && !File.Exists(Path.Combine(autoResolved.Value.StorageDirectory, $"{autoResolved.Value.SessionId}.db")))
+                return SessionErrors.NotFound(autoResolved.Value.SessionId);
             return (autoResolved.Value.SessionId, autoResolved.Value.StorageDirectory);
+        }
 
         return new Error(
             "Session.TargetRequired",
@@ -294,6 +306,75 @@ public sealed class ScanUnusedSessionAssetsHandler(
                 }
                 catch { }
             }
+        }
+    }
+
+    private static void CollectSessionJsonReferencedPaths(string storageDirectory, HashSet<string> referenced)
+    {
+        var sessionJsonPath = Path.Combine(storageDirectory, "session.json");
+        if (!File.Exists(sessionJsonPath))
+            return;
+
+        try
+        {
+            var rawJson = File.ReadAllText(sessionJsonPath);
+            using var jsonDoc = JsonDocument.Parse(rawJson);
+            var collected = new List<string>();
+            MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonElement(
+                jsonDoc.RootElement,
+                collected,
+                includeUnprefixedImageFields: true);
+            foreach (var p in collected)
+                AddNormalizedReference(referenced, p);
+
+            var bodyFiles = new List<string>();
+            CollectBodyFileProperties(jsonDoc.RootElement, bodyFiles);
+            foreach (var bodyFile in bodyFiles.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                AddNormalizedReference(referenced, bodyFile);
+                if (PathConfinement.TryResolveInside(storageDirectory, bodyFile, out var bodyFullPath) &&
+                    File.Exists(bodyFullPath))
+                {
+                    try
+                    {
+                        var bodyText = File.ReadAllText(bodyFullPath);
+                        collected.Clear();
+                        MarkdownAssetReferenceExtractor.ExtractAssetPaths(bodyText, collected);
+                        foreach (var p in collected)
+                            AddNormalizedReference(referenced, p);
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static void CollectBodyFileProperties(JsonElement element, List<string> bodyFiles)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var prop in element.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, "bodyFile", StringComparison.OrdinalIgnoreCase) &&
+                        prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var val = prop.Value.GetString();
+                        if (!string.IsNullOrWhiteSpace(val))
+                            bodyFiles.Add(val.Trim());
+                    }
+                    else if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                    {
+                        CollectBodyFileProperties(prop.Value, bodyFiles);
+                    }
+                }
+                break;
+
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                    CollectBodyFileProperties(item, bodyFiles);
+                break;
         }
     }
 

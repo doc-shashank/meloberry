@@ -65,7 +65,7 @@ public sealed class PdfiumPageRenderer(IPdfPasswordVault? passwordVault = null) 
                 {
                     fpdfview.FPDF_CloseDocument(doc);
                     pinnedHandle.Free();
-                    return DocumentErrors.InvalidPdfFormat(pdfPath, "PDFium opened 0 pages.");
+                    return DocumentErrors.InvalidPdfFormat(pdfPath, "PDF document contains 0 readable pages.");
                 }
             }
 
@@ -176,7 +176,7 @@ public sealed class PdfiumPageRenderer(IPdfPasswordVault? passwordVault = null) 
                 {
                     page = fpdfview.FPDF_LoadPage(doc, pageNumber - 1);
                     if (page is null || page.__Instance == IntPtr.Zero)
-                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNumber, $"PDFium failed to load page {pageNumber}.");
+                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNumber, $"Failed to load page {pageNumber}.");
 
                     double pageWidthPts = Math.Max(1.0, fpdfview.FPDF_GetPageWidth(page));
                     double pageHeightPts = Math.Max(1.0, fpdfview.FPDF_GetPageHeight(page));
@@ -188,7 +188,7 @@ public sealed class PdfiumPageRenderer(IPdfPasswordVault? passwordVault = null) 
 
                     bitmap = fpdfview.FPDFBitmapCreate(destW, destH, 0);
                     if (bitmap is null || bitmap.__Instance == IntPtr.Zero)
-                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNumber, $"PDFium failed to allocate {destW}x{destH} bitmap.");
+                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNumber, $"Failed to allocate {destW}x{destH} render bitmap.");
 
                     fpdfview.FPDFBitmapFillRect(bitmap, 0, 0, destW, destH, 0xFFFFFFFFu);
 
@@ -205,7 +205,7 @@ public sealed class PdfiumPageRenderer(IPdfPasswordVault? passwordVault = null) 
                     IntPtr bufferPtr = fpdfview.FPDFBitmapGetBuffer(bitmap);
                     int stride = fpdfview.FPDFBitmapGetStride(bitmap);
                     if (bufferPtr == IntPtr.Zero || stride < destW * 4)
-                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNumber, "PDFium returned an invalid bitmap buffer.");
+                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNumber, "PDF renderer returned an invalid bitmap buffer.");
 
                     byte[] rgb = ConvertBgrxBufferToRgb(bufferPtr, destW, destH, stride);
                     return new RenderedRgbBitmap(destW, destH, dpi, rgb, RenderEngine);

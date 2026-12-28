@@ -71,6 +71,7 @@ public static class MarkdownUrlPolicy
         for (int pass = 0; pass < 3; pass++)
         {
             var next = WebUtility.HtmlDecode(decoded);
+            next = DecodeLenientNumericHtmlEntities(next);
             if (string.Equals(next, decoded, StringComparison.Ordinal))
                 break;
             decoded = next;
@@ -84,6 +85,58 @@ public static class MarkdownUrlPolicy
             if (char.IsWhiteSpace(c) || char.IsControl(c))
                 continue;
             sb.Append(c);
+        }
+
+        return sb.ToString();
+    }
+
+    private static string DecodeLenientNumericHtmlEntities(string input)
+    {
+        if (!input.Contains("&#", StringComparison.Ordinal))
+            return input;
+
+        var sb = new StringBuilder(input.Length);
+        int i = 0;
+        while (i < input.Length)
+        {
+            if (input[i] == '&' && i + 2 < input.Length && input[i + 1] == '#')
+            {
+                int pos = i + 2;
+                bool isHex = false;
+                if (pos < input.Length && (input[pos] is 'x' or 'X'))
+                {
+                    isHex = true;
+                    pos++;
+                }
+
+                int digitsStart = pos;
+                long codePoint = 0;
+                while (pos < input.Length)
+                {
+                    int digit = isHex ? HexVal(input[pos]) : (input[pos] is >= '0' and <= '9' ? input[pos] - '0' : -1);
+                    if (digit < 0)
+                        break;
+                    if (codePoint <= 0x10FFFF)
+                        codePoint = (codePoint * (isHex ? 16 : 10)) + digit;
+                    pos++;
+                }
+
+                if (pos > digitsStart)
+                {
+                    if (pos < input.Length && input[pos] == ';')
+                        pos++;
+
+                    if (codePoint is > 0 and <= 0x10FFFF && !(codePoint is >= 0xD800 and <= 0xDFFF))
+                    {
+                        sb.Append(char.ConvertFromUtf32((int)codePoint));
+                        i = pos;
+                        continue;
+                    }
+                }
+            }
+
+            sb.Append(input[i]);
+            i++;
         }
 
         return sb.ToString();

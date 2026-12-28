@@ -48,6 +48,7 @@ public static class FigureErrors
     public static Error InvalidObfuscationStyle(string raw) => new("Figure.InvalidObfuscationStyle", $"Obfuscation style '{raw}' is unsupported. Use solid, blur, pixelate, or whiteout.", ErrorType.Validation);
     public static Error InvalidColorHex(string raw) => new("Figure.InvalidColorHex", $"Color '{raw}' must be a 6-digit hex RGB value like '#1E293B'.", ErrorType.Validation);
     public static Error InvalidMaskLabel(string reason) => new("Figure.InvalidMaskLabel", $"Invalid mask label: {reason}", ErrorType.Validation);
+    public static Error DuplicateMask(int existingIndex) => new("Figure.DuplicateMask", $"A mask with identical geometry already exists at index #{existingIndex}.", ErrorType.Conflict);
     public static Error MaskNotFound(int index, int count) => new("Figure.MaskNotFound", $"Mask index #{index} was not found (figure currently has {count} mask(s)).", ErrorType.NotFound);
 
     public static Error NumberNotFound(string query, DocumentVocabulary vocab, IEnumerable<string> availableNumbers)

@@ -40,11 +40,13 @@ public sealed record FigureLabelMask(
                 return FigureErrors.InvalidMaskLabel("Label cannot contain control characters or newlines.");
 
             var trimmedLabel = labelText.Trim();
+            if (trimmedLabel.Length == 0)
+                return FigureErrors.InvalidMaskLabel("Label cannot be empty or whitespace.");
+
             if (trimmedLabel.Length > MaxLabelLength)
                 return FigureErrors.InvalidMaskLabel($"Label cannot exceed {MaxLabelLength} characters (got {trimmedLabel.Length}).");
 
-            if (trimmedLabel.Length > 0)
-                normalizedLabel = trimmedLabel;
+            normalizedLabel = trimmedLabel;
         }
 
         string? normalizedColor = null;

@@ -657,6 +657,7 @@ public sealed class CheckSessionReadinessHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     ManagedSessionResolver sessionResolver,
     ISessionIrLoader sessionIrLoader,
+    ISidecarFileReader sidecarFileReader,
     LintHandler lintHandler)
 {
     public async Task<Result<SessionReadinessReport>> HandleAsync(
@@ -684,7 +685,7 @@ public sealed class CheckSessionReadinessHandler(
                 sourceLabel: string.IsNullOrWhiteSpace(query.Target) ? "session.json" : query.Target.Trim(),
                 cancellationToken);
 
-            return EvaluateSessionIrReadiness(irRes, baseDir);
+            return await EvaluateSessionIrReadinessAsync(irRes, baseDir, cancellationToken);
         }
 
         var sessionId = !string.IsNullOrWhiteSpace(query.SessionId)
@@ -729,7 +730,10 @@ public sealed class CheckSessionReadinessHandler(
         return wd.FileExists(resolved) || wd.DirectoryExists(resolved);
     }
 
-    private static Result<SessionReadinessReport> EvaluateSessionIrReadiness(SessionIrLoadResult irRes, string? baseDirectory = null)
+    private async Task<Result<SessionReadinessReport>> EvaluateSessionIrReadinessAsync(
+        SessionIrLoadResult irRes,
+        string baseDirectory,
+        CancellationToken ct)
     {
         if (irRes.Document is null)
         {
@@ -743,6 +747,26 @@ public sealed class CheckSessionReadinessHandler(
         var allIssues = new List<SessionIrValidationIssue>(irRes.Issues);
         if (!string.IsNullOrWhiteSpace(baseDirectory))
             CollectConfinedAssetPathIssues(irRes.Document, baseDirectory, allIssues);
+
+        for (int cIdx = 0; cIdx < irRes.Document.Components.Count; cIdx++)
+        {
+            var comp = irRes.Document.Components[cIdx];
+            if (comp.Specs.Count == 0)
+            {
+                allIssues.Add(new SessionIrValidationIssue(
+                    $"$.components[{cIdx}].specs",
+                    "Lint.EmptyComponent",
+                    $"Component '{comp.Id}' contains 0 specs.",
+                    null,
+                    comp.Id,
+                    null));
+            }
+        }
+
+        if (irRes.Spec is not null && !string.IsNullOrWhiteSpace(baseDirectory))
+        {
+            await MaterializeAndLintSessionIrAsync(irRes.Document, irRes.Spec, baseDirectory, allIssues, ct);
+        }
 
         var issueBySpec = new Dictionary<(string CompId, string SpecId), SessionIrValidationIssue>();
         var specKeySet = new HashSet<(string CompId, string SpecId)>();
@@ -908,6 +932,253 @@ public sealed class CheckSessionReadinessHandler(
         }
 
         return PathConfinement.TryResolveInside(baseDirectory, trimmed, out _);
+    }
+
+    private async Task MaterializeAndLintSessionIrAsync(
+        SessionIrDocument doc,
+        DeclarativeApplySpec spec,
+        string baseDirectory,
+        List<SessionIrValidationIssue> issues,
+        CancellationToken ct)
+    {
+        var sessionRes = StudySession.Create("Session_check_inmemory", baseDirectory);
+        if (!sessionRes.IsSuccess)
+            return;
+        var session = sessionRes.Value;
+
+        if (!string.IsNullOrWhiteSpace(spec.Title))
+        {
+            var nameRes = session.SetName(spec.Title);
+            if (!nameRes.IsSuccess)
+                issues.Add(new SessionIrValidationIssue("$.title", nameRes.Error!.Code, nameRes.Error.Description, nameRes.Error.Hint));
+        }
+
+        if (spec.Description is not null)
+        {
+            var descRes = session.SetDescription(spec.Description);
+            if (!descRes.IsSuccess)
+                issues.Add(new SessionIrValidationIssue("$.description", descRes.Error!.Code, descRes.Error.Description, descRes.Error.Hint));
+        }
+
+        var targetLookup = new Dictionary<string, (string CompId, string SpecId)>(StringComparer.OrdinalIgnoreCase);
+        var compIdToDocId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var comps = spec.Components ?? [];
+
+        Task<Result<string?>> ResolveCheckImageAsync(string? rawPath, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return Task.FromResult(Result<string?>.Success(null));
+
+            var trimmed = rawPath.Trim();
+            if (!ConfinedFileResolver.TryResolveConfinedInputFile(trimmed, baseDirectory, baseDirectory, out var resolved))
+                return Task.FromResult<Result<string?>>(new Error("Asset.InvalidPath", $"Image path '{rawPath}' must be relative and stay inside the workspace directory.", ErrorType.Validation));
+
+            var rel = Path.GetRelativePath(baseDirectory, resolved).Replace('\\', '/');
+            return Task.FromResult(Result<string?>.Success(rel));
+        }
+
+        for (int cIdx = 0; cIdx < comps.Count; cIdx++)
+        {
+            var compSpec = comps[cIdx];
+            var docComp = cIdx < doc.Components.Count ? doc.Components[cIdx] : null;
+            var docCompId = docComp?.Id ?? compSpec.Ref ?? $"c{cIdx + 1}";
+
+            var kindStr = compSpec.Kind?.Trim().ToLowerInvariant();
+            ComponentKind kind;
+            QuizType? quizType = null;
+            if (kindStr == "article")
+            {
+                kind = ComponentKind.Article;
+            }
+            else if (kindStr == "quiz")
+            {
+                kind = ComponentKind.Quiz;
+                quizType = !string.IsNullOrWhiteSpace(compSpec.QuizType) && Quiz.TryParseQuizType(compSpec.QuizType, out var parsedQt)
+                    ? parsedQt
+                    : QuizType.Mixed;
+            }
+            else if (kindStr is "casestudy" or "case-study" or "case_study")
+            {
+                kind = ComponentKind.CaseStudy;
+                quizType = QuizType.Mixed;
+            }
+            else
+            {
+                continue;
+            }
+
+            var compId = $"c{cIdx + 1}";
+            var addCompRes = session.AddComponent(compId, kind, quizType);
+            if (!addCompRes.IsSuccess)
+            {
+                issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}]", addCompRes.Error!.Code, addCompRes.Error.Description, addCompRes.Error.Hint, docCompId, null));
+                continue;
+            }
+
+            var comp = addCompRes.Value;
+            compIdToDocId[comp.Id] = docCompId;
+            if (comp.Quiz is not null)
+                compIdToDocId[comp.Quiz.Id] = docCompId;
+
+            if (!string.IsNullOrWhiteSpace(compSpec.Ref))
+                _ = comp.SetRefKey(compSpec.Ref);
+            else if (!string.IsNullOrWhiteSpace(docCompId))
+                _ = comp.SetRefKey(docCompId);
+
+            if (!string.IsNullOrWhiteSpace(compSpec.Title))
+                _ = comp.SetTitle(compSpec.Title);
+
+            if (compSpec.LayoutOverrides is not null)
+            {
+                foreach (var (prop, val) in compSpec.LayoutOverrides)
+                {
+                    var lRes = comp.SetLayoutOverride(prop, val);
+                    if (!lRes.IsSuccess)
+                        issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].layoutOverrides.{prop}", lRes.Error!.Code, lRes.Error.Description, lRes.Error.Hint, docCompId, null));
+                }
+            }
+
+            var blockSpecIds = docComp is null
+                ? []
+                : docComp.Specs
+                    .Where(s => ContentTopicCatalog.IsArticleTopic(s.Topic) && !string.Equals(s.Topic, "link", StringComparison.OrdinalIgnoreCase))
+                    .Select(s => s.Id)
+                    .ToList();
+            var linkSpecIds = docComp is null
+                ? []
+                : docComp.Specs
+                    .Where(s => string.Equals(s.Topic, "link", StringComparison.OrdinalIgnoreCase))
+                    .Select(s => s.Id)
+                    .ToList();
+            var questionSpecIds = docComp is null
+                ? []
+                : docComp.Specs
+                    .Where(s => ContentTopicCatalog.IsQuizTopic(s.Topic))
+                    .Select(s => s.Id)
+                    .ToList();
+
+            if (comp.SupportsArticleBlocks)
+            {
+                int bi = 0;
+                foreach (var b in compSpec.Blocks ?? [])
+                {
+                    var specId = bi < blockSpecIds.Count ? blockSpecIds[bi] : (b.Ref ?? $"block_{bi + 1}");
+                    var blockId = $"{compId}_b{bi + 1}";
+                    bi++;
+
+                    var blockRes = await SpecMaterializer.MaterializeArticleBlockAsync(
+                        comp, blockId, b, baseDirectory, baseDirectory, sidecarFileReader, ResolveCheckImageAsync, ct);
+                    if (!blockRes.IsSuccess)
+                    {
+                        issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].specs[{specId}]", blockRes.Error!.Code, blockRes.Error.Description, blockRes.Error.Hint, docCompId, specId));
+                        continue;
+                    }
+                    if (b.StageIndex > 0) blockRes.Value.SetStageIndex(b.StageIndex);
+                    targetLookup[blockId] = (docCompId, specId);
+                }
+
+                int li = 0;
+                foreach (var l in compSpec.Links ?? [])
+                {
+                    var specId = li < linkSpecIds.Count ? linkSpecIds[li] : $"link_{li + 1}";
+                    li++;
+
+                    string? resolvedImg = null;
+                    if (!string.IsNullOrWhiteSpace(l.ImagePath))
+                    {
+                        var imgRes = await ResolveCheckImageAsync(l.ImagePath, ct);
+                        if (!imgRes.IsSuccess)
+                        {
+                            issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].specs[{specId}]", imgRes.Error!.Code, imgRes.Error.Description, imgRes.Error.Hint, docCompId, specId));
+                            continue;
+                        }
+                        resolvedImg = imgRes.Value;
+                    }
+
+                    var addLinkRes = comp.AddOrReplaceLinkCard(new ArticleLinkCard(l.Id, l.Title, l.Text, resolvedImg));
+                    if (!addLinkRes.IsSuccess)
+                    {
+                        issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].specs[{specId}]", addLinkRes.Error!.Code, addLinkRes.Error.Description, addLinkRes.Error.Hint, docCompId, specId));
+                        continue;
+                    }
+                    targetLookup[$"{comp.Id}:link:{l.Id}"] = (docCompId, specId);
+                }
+            }
+
+            if (comp.SupportsQuestions && comp.Quiz is not null)
+            {
+                int qi = 0;
+                foreach (var qSpec in compSpec.Questions ?? [])
+                {
+                    var specId = qi < questionSpecIds.Count ? questionSpecIds[qi] : (qSpec.Ref ?? $"q_{qi + 1}");
+                    var qId = $"{compId}_q{qi + 1}";
+                    qi++;
+
+                    var matRes = await SpecMaterializer.MaterializeQuestionAsync(
+                        qId, comp.Quiz.Id, comp.Quiz.Questions.Count + 1, qSpec, baseDirectory, baseDirectory, sidecarFileReader, ResolveCheckImageAsync, ct);
+                    if (!matRes.IsSuccess)
+                    {
+                        issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].specs[{specId}]", matRes.Error!.Code, matRes.Error.Description, matRes.Error.Hint, docCompId, specId));
+                        continue;
+                    }
+                    if (qSpec.StageIndex > 0) matRes.Value.SetStageIndex(qSpec.StageIndex);
+                    var insRes = comp.Quiz.InsertQuestion(matRes.Value);
+                    if (!insRes.IsSuccess)
+                    {
+                        issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].specs[{specId}]", insRes.Error!.Code, insRes.Error.Description, insRes.Error.Hint, docCompId, specId));
+                        continue;
+                    }
+                    targetLookup[qId] = (docCompId, specId);
+                }
+            }
+        }
+
+        var lintReport = await lintHandler.LintSessionInMemoryAsync(session, baseDirectory, ct, checkAssetDirectory: false);
+        foreach (var li in lintReport.Issues)
+        {
+            if (!string.Equals(li.Severity, "Error", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (TryResolveTargetOwner(li.TargetId, targetLookup, out var owner))
+            {
+                issues.Add(new SessionIrValidationIssue(
+                    $"$.components[{owner.CompId}].specs[{owner.SpecId}]",
+                    li.Code,
+                    li.Message,
+                    null,
+                    owner.CompId,
+                    owner.SpecId));
+            }
+            else if (compIdToDocId.TryGetValue(li.TargetId, out var mappedCompId))
+            {
+                issues.Add(new SessionIrValidationIssue(
+                    $"$.components[{mappedCompId}]",
+                    li.Code,
+                    li.Message,
+                    null,
+                    mappedCompId,
+                    null));
+            }
+            else
+            {
+                issues.Add(new SessionIrValidationIssue("$", li.Code, li.Message));
+            }
+        }
+    }
+
+    private static bool TryResolveTargetOwner(
+        string targetId,
+        Dictionary<string, (string CompId, string SpecId)> lookup,
+        out (string CompId, string SpecId) owner)
+    {
+        if (lookup.TryGetValue(targetId, out owner))
+            return true;
+
+        int colonIdx = targetId.IndexOf(':');
+        if (colonIdx > 0 && lookup.TryGetValue(targetId[..colonIdx], out owner))
+            return true;
+
+        return false;
     }
 }
 

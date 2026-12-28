@@ -183,6 +183,18 @@ internal sealed partial class StaticBundleValidator
                         var val = prop.Value.GetString();
                         if (!string.IsNullOrWhiteSpace(val)) onImagePath(val);
                     }
+                    else if (prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var val = prop.Value.GetString();
+                        if (!string.IsNullOrWhiteSpace(val) &&
+                            val.Contains("<img", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var inlineImgs = new List<string>();
+                            MarkdownAssetReferenceExtractor.ExtractAssetPaths(val, inlineImgs, requireAssetsPrefix: false);
+                            foreach (var imgPath in inlineImgs)
+                                onImagePath(imgPath);
+                        }
+                    }
                     else
                     {
                         CollectImagePathsRecursive(prop.Value, onImagePath);

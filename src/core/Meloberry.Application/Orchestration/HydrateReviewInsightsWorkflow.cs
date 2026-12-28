@@ -63,6 +63,12 @@ public sealed class HydrateReviewInsightsWorkflow(
             return new Error("Review.InvalidLimit", $"Option --limit must be between 1 and 200 (received {query.Top}).", ErrorType.Validation);
 
         string? resolvedWsId = await ResolveWorkspaceFilterAsync(query.WorkspaceFilter, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(resolvedWsId))
+        {
+            var entry = await workspaceRepository.GetCatalogEntryAsync(resolvedWsId, cancellationToken);
+            if (entry is null && await workspaceRepository.FindSessionAsync(resolvedWsId, cancellationToken) is null)
+                return SessionErrors.NotFound(resolvedWsId);
+        }
         var weakCards = await scheduleStore.GetWeakCardDiagnosticsAsync(
             resolvedWsId,
             limit: query.Top,

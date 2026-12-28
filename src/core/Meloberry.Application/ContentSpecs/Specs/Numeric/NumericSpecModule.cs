@@ -58,6 +58,10 @@ public sealed class NumericSpecModule : IContentSpecModule
             context.AddError("Lint.InvalidNumericAnswer", pq.Id, "Numeric answer must be a finite number.");
         if (!double.IsFinite(p.Tolerance) || p.Tolerance < 0)
             context.AddError("Lint.InvalidNumericTolerance", pq.Id, $"Numeric tolerance '{p.Tolerance}' must be a finite number >= 0.");
+        else if (string.Equals(p.ToleranceMode, "percent", StringComparison.OrdinalIgnoreCase) &&
+                 double.IsFinite(p.Answer) &&
+                 !double.IsFinite(Math.Abs(p.Answer) * (p.Tolerance / 100.0)))
+            context.AddError("Lint.InvalidNumericTolerance", pq.Id, "Numeric percentage tolerance overflows finite numeric bounds.");
         if (!PayloadRules.IsValidToleranceMode(p.ToleranceMode))
             context.AddError("Lint.InvalidQuestionPayload", pq.Id, $"Invalid toleranceMode '{p.ToleranceMode}'. Use 'absolute' or 'percent'.");
         if (!string.IsNullOrWhiteSpace(p.ImagePath))

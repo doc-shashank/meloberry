@@ -594,6 +594,51 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
+    public async Task DeleteWorkspaceDataAsync(string workspaceId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceId))
+            return;
+
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+        var wsId = workspaceId.Trim();
+
+        await using (var delLog = conn.CreateCommand())
+        {
+            delLog.Transaction = (SqliteTransaction)tx;
+            delLog.CommandText = "DELETE FROM ReviewLog WHERE WorkspaceId = $wsId OR SourceSessionWorkspaceId = $wsId;";
+            delLog.Parameters.AddWithValue("$wsId", wsId);
+            await delLog.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var delCards = conn.CreateCommand())
+        {
+            delCards.Transaction = (SqliteTransaction)tx;
+            delCards.CommandText = "DELETE FROM ReviewCards WHERE WorkspaceId = $wsId;";
+            delCards.Parameters.AddWithValue("$wsId", wsId);
+            await delCards.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var delReports = conn.CreateCommand())
+        {
+            delReports.Transaction = (SqliteTransaction)tx;
+            delReports.CommandText = "DELETE FROM IngestedReports WHERE WorkspaceId = $wsId;";
+            delReports.Parameters.AddWithValue("$wsId", wsId);
+            await delReports.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var delExams = conn.CreateCommand())
+        {
+            delExams.Transaction = (SqliteTransaction)tx;
+            delExams.CommandText = "DELETE FROM ExamTargets WHERE WorkspaceId = $wsId;";
+            delExams.Parameters.AddWithValue("$wsId", wsId);
+            await delExams.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await tx.CommitAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ExamTargetDto>> GetExamTargetsAsync(
         string? workspaceIdFilter = null,
         CancellationToken cancellationToken = default)
@@ -801,7 +846,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             repCmd.CommandText = $"""
                 SELECT WorkspaceId, Title, CompletedAtUtc, SessionMode, GradedAccuracyPercent, TotalDurationMs,
                        GradedTotal, GradedCorrectFirstTry, GradedCorrectFinal, FlashcardTotal, WeakItemCount,
-                       Subject, Topic
+                       Subject, Topic, IngestedAtUtc
                 FROM IngestedReports
                 {where}
                 ORDER BY CompletedAtUtc DESC
@@ -826,7 +871,21 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                     reader.FieldCount > 11 && !reader.IsDBNull(11) ? reader.GetString(11) : null,
                     reader.FieldCount > 12 && !reader.IsDBNull(12) ? reader.GetString(12) : null);
 
-                if (DateTimeOffset.TryParse(summary.CompletedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var compDt))
+                bool hasCompDt = DateTimeOffset.TryParse(
+                    summary.CompletedAtUtc,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var compDt);
+                if (!hasCompDt && reader.FieldCount > 13 && !reader.IsDBNull(13))
+                {
+                    hasCompDt = DateTimeOffset.TryParse(
+                        reader.GetString(13),
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                        out compDt);
+                }
+
+                if (hasCompDt)
                 {
                     if (!windowStart.HasValue || compDt >= windowStart.Value)
                     {

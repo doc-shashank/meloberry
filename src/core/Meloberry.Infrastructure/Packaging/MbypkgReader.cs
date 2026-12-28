@@ -131,6 +131,13 @@ internal static class MbypkgReader
         if (!integrityRes.IsSuccess) return integrityRes.Error!;
         var integrity = integrityRes.Value;
 
+        if (integrity.Verified &&
+            integrity.EntriesByNormalizedPath.TryGetValue("layouts.json", out var layoutsEntry))
+        {
+            var layoutsRes = await ValidateLayoutsEntryAsync(layoutsEntry, vm.BytesRead, cancellationToken);
+            if (!layoutsRes.IsSuccess) return layoutsRes.Error!;
+        }
+
         string? coverDataUri = null;
         if (includeCoverThumbnail &&
             integrity.Verified &&
@@ -794,28 +801,10 @@ internal static class MbypkgReader
         Dictionary<string, LayoutProfile>? validatedProfileMap = null;
         if (entriesByPath.TryGetValue("layouts.json", out var layoutsEntry))
         {
-            var lRes = await ReadBoundedJsonAsync<Dictionary<string, Dictionary<string, string>>>(layoutsEntry, "layouts.json", "Package.InvalidLayouts", totalBytesRead, cancellationToken);
-            if (!lRes.IsSuccess) return lRes.Error!;
-            totalBytesRead += lRes.Value.BytesRead;
-            var layoutMap = lRes.Value.Data;
-            validatedProfileMap = new Dictionary<string, LayoutProfile>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (targetType, values) in layoutMap)
-            {
-                if (!LayoutBoundsCatalog.IsValidTargetType(targetType))
-                    return new Error("Package.InvalidLayouts", $"Unsupported layout target '{targetType}' in layouts.json.", ErrorType.Validation);
-                var profileRes = LayoutProfile.CreateDefault(targetType);
-                if (!profileRes.IsSuccess) return profileRes.Error!;
-                var profile = profileRes.Value;
-                if (values is not null)
-                {
-                    foreach (var (prop, val) in values)
-                    {
-                        var setRes = profile.SetProperty(prop, val);
-                        if (!setRes.IsSuccess) return setRes.Error!;
-                    }
-                }
-                validatedProfileMap[profile.TargetType] = profile;
-            }
+            var layoutsRes = await ValidateLayoutsEntryAsync(layoutsEntry, totalBytesRead, cancellationToken);
+            if (!layoutsRes.IsSuccess) return layoutsRes.Error!;
+            validatedProfileMap = layoutsRes.Value.Layouts;
+            totalBytesRead += layoutsRes.Value.BytesRead;
         }
 
         var sessionPayloads = new List<ValidatedSessionPayload>(vm.Sessions.Count);
@@ -914,6 +903,37 @@ internal static class MbypkgReader
         return true;
     }
 
+    private static async Task<Result<(Dictionary<string, LayoutProfile> Layouts, long BytesRead)>> ValidateLayoutsEntryAsync(
+        ZipArchiveEntry layoutsEntry,
+        long currentTotalBytes,
+        CancellationToken cancellationToken)
+    {
+        var lRes = await ReadBoundedJsonAsync<Dictionary<string, Dictionary<string, string>>>(
+            layoutsEntry, "layouts.json", "Package.InvalidLayouts", currentTotalBytes, cancellationToken);
+        if (!lRes.IsSuccess) return lRes.Error!;
+        var layoutMap = lRes.Value.Data;
+        var validatedProfileMap = new Dictionary<string, LayoutProfile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (targetType, values) in layoutMap)
+        {
+            if (!LayoutBoundsCatalog.IsValidTargetType(targetType))
+                return new Error("Package.InvalidLayouts", $"Unsupported layout target '{targetType}' in layouts.json.", ErrorType.Validation);
+            var profileRes = LayoutProfile.CreateDefault(targetType);
+            if (!profileRes.IsSuccess) return profileRes.Error!;
+            var profile = profileRes.Value;
+            if (values is not null)
+            {
+                foreach (var (prop, val) in values)
+                {
+                    var setRes = profile.SetProperty(prop, val);
+                    if (!setRes.IsSuccess) return setRes.Error!;
+                }
+            }
+            validatedProfileMap[profile.TargetType] = profile;
+        }
+
+        return (validatedProfileMap, lRes.Value.BytesRead);
+    }
+
     private static async Task<Result<(T Data, long BytesRead)>> ReadBoundedJsonAsync<T>(
         ZipArchiveEntry entry, string entryLabel, string errorCode, long currentTotalBytes, CancellationToken ct)
     {
@@ -929,9 +949,9 @@ internal static class MbypkgReader
                 ? new Error(errorCode, $"Package {entryLabel} is empty or corrupted.", ErrorType.Validation)
                 : (data, (long)bytesRes.Value.Length);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            return new Error(errorCode, $"Package {entryLabel} is invalid JSON: {ex.Message}", ErrorType.Validation);
+            return new Error(errorCode, $"Package {entryLabel} contains malformed JSON or unexpected value types.", ErrorType.Validation);
         }
     }
 

@@ -49,13 +49,24 @@ public sealed class ManageExamTargetsHandler(IReviewScheduleStore store)
         if (string.IsNullOrWhiteSpace(command.ExamName))
             return new Error("Analytics.InvalidExamName", "Exam name is required.", ErrorType.Validation);
 
+        var targetDateUtc = command.TargetDateUtc.ToUniversalTime();
+        var nowUtc = DateTimeOffset.UtcNow;
+        var minAllowedDateUtc = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        if (targetDateUtc < minAllowedDateUtc || targetDateUtc > nowUtc.AddYears(10))
+        {
+            return new Error(
+                "Analytics.InvalidDate",
+                $"Exam target date '{targetDateUtc:yyyy-MM-dd}' is outside the valid range (must not exceed 10 years in the future).",
+                ErrorType.Validation);
+        }
+
         int cap = Math.Clamp(command.DailyCap, 1, 500);
         var dto = new ExamTargetDto(
             command.WorkspaceId.Trim(),
             command.ExamName.Trim(),
-            command.TargetDateUtc.ToUniversalTime(),
+            targetDateUtc,
             cap,
-            DateTimeOffset.UtcNow);
+            nowUtc);
         await store.UpsertExamTargetAsync(dto, cancellationToken);
         return dto;
     }

@@ -19,6 +19,6 @@ public interface IAnalysisReportStore
 {
     Result<SessionAnalysisReport> ParseAndValidateReport(string rawReportJson, string sourceLabel = "analysis.json");
     Task<Result<IReadOnlyList<SessionAnalysisReport>>> LoadReportsAsync(string webAppOrReportPath, CancellationToken cancellationToken = default);
-    Task<Result<SavedAnalysisFiles>> SaveReportToWebAppDirectoryAsync(string webAppDirectory, string rawReportJson, string? rawMarkdown = null, CancellationToken cancellationToken = default);
+    Task<Result<SavedAnalysisFiles>> SaveReportToWebAppDirectoryAsync(string webAppDirectory, string rawReportJson, string? rawMarkdown = null, CancellationToken cancellationToken = default, string sourceLabel = "POST /api/analysis");
     Task<Result<IReadOnlyList<DiscoveredWebAppDto>>> DiscoverWebAppsAsync(string directory, CancellationToken cancellationToken = default);
 }

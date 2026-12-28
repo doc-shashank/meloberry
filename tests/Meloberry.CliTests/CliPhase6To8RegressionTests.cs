@@ -224,7 +224,45 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             reviewExampleJson = schema.GetProperty("example").GetRawText();
         }
 
-        var ingestExC = new TestConsole(reviewExampleJson);
+        // Seed a real managed session matching the example slide refKey so N1-40/N2-23 target validation passes
+        var reviewSeedWs = _fx.SubDir("ver12_review_seed");
+        await TestAssets.WritePngAsync(Path.Combine(reviewSeedWs, "assets", "fig.png"));
+        var reviewSeedJson = Path.Combine(reviewSeedWs, "session.json");
+        await File.WriteAllTextAsync(reviewSeedJson, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Cardiology Review",
+              "subject": "Cardiology",
+              "topic": "Review",
+              "components": [
+                {
+                  "id": "quiz_1",
+                  "kind": "quiz",
+                  "title": "Quiz 1",
+                  "specs": [
+                    {
+                      "id": "relabel_1",
+                      "topic": "relabel",
+                      "data": {
+                        "imagePath": "assets/fig.png",
+                        "mode": "bank",
+                        "boxes": [{ "label": "Selectin", "rect": [0.1, 0.1, 0.2, 0.2] }]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+        var seedSaveC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["session", "save", reviewSeedJson, "--json"], seedSaveC, _fx.AppDataDir));
+        var seededWsId = JsonDocument.Parse(seedSaveC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+        var seededReviewExampleJson = reviewExampleJson
+            .Replace("Session_20261201_120000_001", seededWsId, StringComparison.Ordinal)
+            .Replace("quiz_1.relabel_1", "relabel_1", StringComparison.Ordinal);
+
+        var ingestExC = new TestConsole(seededReviewExampleJson);
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["review", "ingest", "-", "--json"], ingestExC, _fx.AppDataDir));
         using (var ingDoc = JsonDocument.Parse(ingestExC.StandardOutput))

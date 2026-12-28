@@ -27,6 +27,9 @@ public sealed partial class SlidingWebAppGenerator(
     [GeneratedRegex(@"(?<attr>\b(?:href|src)\s*=\s*)(?<quote>[""'])(?<url>[^""']*)\k<quote>", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex MarkdownUrlAttributeRegex();
 
+    [GeneratedRegex(@"<a\b(?<before>[^>]*?\bhref\s*=\s*)(?<quote>[""'])(?<url>[^""']*)\k<quote>(?<after>[^>]*)>(?<inner>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled)]
+    private static partial Regex AnchorTagRegex();
+
     [GeneratedRegex(@"<[^>]+>", RegexOptions.Compiled)]
     private static partial Regex HtmlTagStripRegex();
 
@@ -149,6 +152,23 @@ public sealed partial class SlidingWebAppGenerator(
         {
             throw new MarkdownComplexityException($"Markdown exceeds safe parsing depth or complexity limits: {ex.Message}");
         }
+
+        rawHtml = AnchorTagRegex().Replace(rawHtml, match =>
+        {
+            var rawUrl = match.Groups["url"].Value;
+            if (MarkdownUrlPolicy.IsSafeLinkHref(rawUrl))
+                return match.Value;
+
+            var q = match.Groups["quote"].Value;
+            var inner = match.Groups["inner"].Value;
+            var decodedUrl = WebUtility.HtmlDecode(rawUrl).Trim();
+            var decodedInner = WebUtility.HtmlDecode(HtmlTagStripRegex().Replace(inner, string.Empty)).Trim();
+            bool innerLeaksBlockedUrl =
+                string.Equals(decodedInner, decodedUrl, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(decodedInner) && !MarkdownUrlPolicy.IsSafeLinkHref(decodedInner));
+            var safeInner = innerLeaksBlockedUrl ? "[blocked link]" : inner;
+            return $"<a{match.Groups["before"].Value}{q}#{q}{match.Groups["after"].Value}>{safeInner}</a>";
+        });
 
         var rewriter = renderContext?.AssetUrlRewriter;
         return MarkdownUrlAttributeRegex().Replace(rawHtml, match =>

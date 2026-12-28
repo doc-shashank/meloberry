@@ -293,7 +293,8 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         Assert.True(actRes.IsSuccess, actRes.Error?.Description);
 
         var primeRes = await exportDocs.HandleAsync(new ExportWorkspaceDocsCommand(
-            WorkspacePath: ws));
+            WorkspacePath: ws,
+            Force: true));
         Assert.True(primeRes.IsSuccess, primeRes.Error?.Description);
 
         var agentsMd = await File.ReadAllTextAsync(Path.Combine(ws, "AGENTS.md"));

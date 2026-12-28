@@ -50,10 +50,22 @@ public sealed class HttpLocalWebHost(
                     async ctx =>
                     {
                         var path = ctx.Request.Url?.AbsolutePath ?? "/";
-                        if (ctx.Request.HttpMethod == "POST" && string.Equals(path, "/api/analysis", StringComparison.OrdinalIgnoreCase))
+                        var method = ctx.Request.HttpMethod;
+                        if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(path, "/api/analysis", StringComparison.OrdinalIgnoreCase))
                         {
                             return await WebAppAnalysisEndpointHandler.HandlePostAsync(
                                 ctx, fullDir, scopeFactory, listeningPort, exitAfterFirstAnalysis, onAnalysisCaptured, linkedCts.Token);
+                        }
+
+                        if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ctx.Response.Headers["Allow"] = string.Equals(path, "/api/analysis", StringComparison.OrdinalIgnoreCase)
+                                ? "POST"
+                                : "GET, HEAD";
+                            await LocalHttpServerLoop.TryWriteStatusAsync(ctx.Response, 405, linkedCts.Token);
+                            return false;
                         }
 
                         if (!Uri.TryCreate("http://localhost" + path, UriKind.Absolute, out _))

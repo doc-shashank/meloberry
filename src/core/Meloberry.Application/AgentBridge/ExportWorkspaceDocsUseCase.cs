@@ -65,7 +65,16 @@ public sealed class ExportWorkspaceDocsHandler(
         }
         else
         {
-            agentsPath = workingDirectoryProvider.ResolvePath(command.OutputFilePath.Trim());
+            var pathCheck = PathSafetyValidator.ValidatePathSyntax(command.OutputFilePath, "-o / --out");
+            if (!pathCheck.IsSuccess) return pathCheck.Error!;
+            agentsPath = workingDirectoryProvider.ResolvePath(pathCheck.Value);
+            if (workingDirectoryProvider.DirectoryExists(agentsPath))
+            {
+                return new Error(
+                    "Cli.InvalidPath",
+                    $"Expected a file path for '-o / --out', but '{agentsPath}' is an existing directory.",
+                    ErrorType.Validation);
+            }
         }
 
         if (!command.Force)

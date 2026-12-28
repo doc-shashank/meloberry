@@ -19,7 +19,8 @@ public sealed record ApplyWorkspaceSpecCommand(
     bool Verbose = false,
     string? AssetBaseDirectoryOverride = null,
     DeclarativeApplySpec? PreParsedSpec = null,
-    string? ExistingSessionId = null);
+    string? ExistingSessionId = null,
+    bool FailOnLintErrors = false);
 
 public sealed record AppliedComponentSummary(
     string P,
@@ -153,6 +154,9 @@ public sealed class WorkspaceApplyHandler(
                 finalStorageDir = confinedDir;
                 alreadyExisted = File.Exists(Path.Combine(finalStorageDir, $"{sessionId}.db"));
             }
+
+            if (!alreadyExisted)
+                return SessionErrors.NotFound(sessionId);
         }
         else
         {
@@ -224,18 +228,23 @@ public sealed class WorkspaceApplyHandler(
                     LintReport: report);
             }
 
-            if (isUpdatingExisting)
-                await repository.SaveSessionAsync(session, ct);
-            else
-                await repository.CreateSessionAsync(session, ct);
-
             ApplyLintSummary? lintSummary = null;
             LintReportResponse? createdReport = null;
             if (!skipPostPersistLint)
             {
-                createdReport = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
+                createdReport = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct, checkAssetDirectory: false);
+                if (command.FailOnLintErrors && createdReport.ErrorCount > 0)
+                {
+                    if (shouldCleanupOnFailure) CleanupDirectory(storageDir);
+                    return LintHandler.FailLint(session.Id, createdReport);
+                }
                 lintSummary = new ApplyLintSummary(createdReport.IsClean, createdReport.ErrorCount, createdReport.WarningCount);
             }
+
+            if (isUpdatingExisting)
+                await repository.SaveSessionAsync(session, ct);
+            else
+                await repository.CreateSessionAsync(session, ct);
 
             return new ApplyWorkspaceSpecResponse(
                 session.Id, "session", storageDir, CreatedWorkspace: !alreadyExisted, DryRun: false,

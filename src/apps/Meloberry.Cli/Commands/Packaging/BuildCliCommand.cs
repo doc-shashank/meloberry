@@ -34,6 +34,8 @@ public sealed partial class BuildCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
+            MutuallyExclusiveOptions: [new OptionExclusion("save-session", "session", "Cannot specify both '--save-session' and '--session' together.")],
+            RepeatableValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "attach-source" },
             Prerequisites: "Pass a managed Session_* ID, a canonical session.json file, or '-' (stdin). One-shot session.json builds are ephemeral unless --save-session or --session <id> is specified.",
             OptionsHelp:
             [

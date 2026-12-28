@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
@@ -233,7 +234,7 @@ public sealed class CheckoutAgentWorkbenchHandler(
             if (doc is not null)
             {
                 sessionJsonPath = Path.Combine(fullTarget, "session.json");
-                var json = WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session);
+                var json = WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session, doc.PendingSpecs);
                 await File.WriteAllTextAsync(sessionJsonPath, json, cancellationToken);
             }
         }
@@ -300,7 +301,8 @@ public sealed record PullSessionMetadataCommand(
     string? SessionId,
     string OutputDirectory,
     bool IncludeUploads = false,
-    bool Force = false);
+    bool Force = false,
+    bool CopySessionJson = true);
 
 public sealed record PullSessionMetadataResponse(
     string SessionId,
@@ -346,7 +348,7 @@ public sealed class PullSessionMetadataHandler(
         var plannedSessionJson = Path.Combine(outDir, "session.json");
         if (!command.Force)
         {
-            if (File.Exists(plannedSessionJson))
+            if (command.CopySessionJson && File.Exists(plannedSessionJson))
             {
                 return new Error(
                     "File.AlreadyExists",
@@ -370,11 +372,14 @@ public sealed class PullSessionMetadataHandler(
         if (doc is not null)
         {
             editorSnapshot = SessionDocumentProjector.ProjectSnapshot(doc);
-            sessionJsonPath = plannedSessionJson;
-            await File.WriteAllTextAsync(
-                sessionJsonPath,
-                WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session),
-                cancellationToken);
+            if (command.CopySessionJson)
+            {
+                sessionJsonPath = plannedSessionJson;
+                await File.WriteAllTextAsync(
+                    sessionJsonPath,
+                    WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session, doc.PendingSpecs),
+                    cancellationToken);
+            }
         }
 
         IReadOnlyList<SessionUploadLink> uploads = uploadVaultStore is not null
@@ -408,6 +413,31 @@ public sealed class PullSessionMetadataHandler(
             MetadataFilePath: metadataFilePath,
             SessionJsonPath: sessionJsonPath,
             CopiedUploadCount: copiedUploads);
+    }
+}
+
+public sealed class DeleteManagedSessionHandler(
+    IWorkspaceRepository workspaceRepository,
+    IReviewScheduleStore? reviewScheduleStore = null)
+{
+    public async Task<Result> HandleAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var idCheck = SessionIdValidator.Validate(sessionId);
+        if (!idCheck.IsSuccess)
+            return idCheck.Error!;
+
+        var validId = idCheck.Value;
+        var existing = await workspaceRepository.GetCatalogEntryAsync(validId, cancellationToken);
+        if (existing is null)
+            return SessionErrors.NotFound(validId);
+
+        await workspaceRepository.DeleteSessionAsync(validId, cancellationToken);
+        if (reviewScheduleStore is not null)
+            await reviewScheduleStore.DeleteWorkspaceDataAsync(validId, cancellationToken);
+
+        return Result.Success();
     }
 }
 

@@ -55,6 +55,7 @@ public sealed class RecordAnalysisToScheduleHandler(
         }
 
         var inBatchStates = new Dictionary<(string WorkspaceId, string QuestionId), ReviewCardState>();
+        var seenSlideTargets = new HashSet<(string WorkspaceId, string QuestionId)>();
         var cardUpserts = new List<ReviewCardState>();
         var logEntries = new List<ReviewLogEntry>();
         var rekeyedCards = new List<RekeyedCardReference>();
@@ -84,6 +85,12 @@ public sealed class RecordAnalysisToScheduleHandler(
             }
 
             var key = (targetWsId, targetQId);
+            if (!seenSlideTargets.Add(key))
+            {
+                skipped++;
+                continue;
+            }
+
             if (!inBatchStates.TryGetValue(key, out var existing))
             {
                 existing = await store.GetCardAsync(targetWsId, targetQId, cancellationToken);
@@ -209,7 +216,7 @@ public sealed class RecordAnalysisToScheduleHandler(
             CardsUpdated: committed ? cardUpserts.Count : 0,
             SlidesSkipped: committed ? skipped : (report.Slides?.Count ?? 0),
             ReconciledRefKeys: committed ? rekeyedCards.Count : 0,
-            ScheduleModified: committed && modifySchedule);
+            ScheduleModified: committed && modifySchedule && cardUpserts.Count > 0);
     }
 
     private static string ComputeDeterministicReportDedupKey(string workspaceId, SessionAnalysisReport report)

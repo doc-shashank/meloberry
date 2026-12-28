@@ -65,7 +65,8 @@ public sealed class AnalyzeWebAppHandler(
         var payloadRes = await LoadRawJsonAsync(command.SourceFilePath, command.InlineJson, cancellationToken);
         if (!payloadRes.IsSuccess) return payloadRes.Error!;
 
-        var savedRes = await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, payloadRes.Value, null, cancellationToken);
+        var sourceLabel = string.IsNullOrWhiteSpace(command.SourceFilePath) ? "-" : command.SourceFilePath.Trim();
+        var savedRes = await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, payloadRes.Value, null, cancellationToken, sourceLabel);
         if (!savedRes.IsSuccess) return savedRes.Error!;
 
         if (reviewRecorder is not null)
