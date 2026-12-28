@@ -9,8 +9,8 @@ using Meloberry.Infrastructure.ContentSpecs;
 namespace Meloberry.Infrastructure.Layouts;
 
 /// <summary>
-/// Generates the canvas-first, direct-manipulation Layout Editor served by <c>mby layout edit</c>
-/// and Desktop Studio (<see cref="LayoutEditorTransportMode.HostBridge"/>).
+/// Generates the canvas-first, direct-manipulation Layout Editor served by Desktop Studio
+/// (<see cref="LayoutEditorTransportMode.HostBridge"/>).
 /// Reuses <see cref="ILayoutPreviewAssetsProvider"/> so previewed cards match <c>mby build</c> 1:1.
 /// </summary>
 public sealed class LayoutEditorPageBuilder(
