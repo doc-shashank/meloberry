@@ -35,6 +35,16 @@ public static partial class TaxonomyNameValidator
                 ErrorType.Validation);
         }
 
+        if (cleaned.Contains("..", StringComparison.Ordinal) ||
+            cleaned.Contains('/') ||
+            cleaned.Contains('\\'))
+        {
+            return new Error(
+                "Taxonomy.InvalidName",
+                $"{fieldName} cannot contain path separators ('/', '\\') or '..'.",
+                ErrorType.Validation);
+        }
+
         return cleaned;
     }
 

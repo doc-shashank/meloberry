@@ -5,6 +5,7 @@ using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
 using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Cli.Abstractions;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Workspaces.Presets;
 
@@ -31,7 +32,8 @@ public sealed class SessionCliCommand : CliCommand
                 ],
                 Examples: ["mby session list --json", "mby session list --limit 25 --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit" },
+                MutuallyExclusiveOptions: [new OptionExclusion("limit", "all", "Cannot specify both '--limit' and '--all' together.")]),
             ["create"] = new(
                 Usage: "session create --subject <name> --topic <name> [--title text] [--desc text] [--preset id]",
                 Description: "Creates a new managed study session with required Subject and Topic taxonomy.",
@@ -85,7 +87,8 @@ public sealed class SessionCliCommand : CliCommand
                     "mby session save ./session.json --session Session_2026... --attach-source ./chapter.pdf --json"
                 ],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "attach-source" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "attach-source" },
+                RepeatableValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "attach-source" }),
             ["export-ir"] = new(
                 Usage: "session export-ir [sessionId] [-o, --out <file>] [--force]",
                 Description: "Exports a saved session to session.json (writes to -o file or stdout).",
@@ -215,7 +218,8 @@ public sealed class SessionCliCommand : CliCommand
         ApplySpecHandler applySpecHandler,
         GetSessionCensusHandler censusHandler,
         ListPresetsHandler listPresetsHandler,
-        ITaxonomyRegistryStore? taxonomyRegistryStore = null) : ICommandHandler
+        ITaxonomyRegistryStore? taxonomyRegistryStore = null,
+        DeleteManagedSessionHandler? deleteManagedSessionHandler = null) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -489,11 +493,20 @@ public sealed class SessionCliCommand : CliCommand
                 return Result.Failure(idCheck.Error!).ToExitCode(context.Console, context.GlobalOptions.Json);
 
             var sessionId = idCheck.Value;
-            var existing = await workspaceRepository.GetCatalogEntryAsync(sessionId, context.CancellationToken);
-            if (existing is null)
-                return Result.Failure(SessionErrors.NotFound(sessionId)).ToExitCode(context.Console, context.GlobalOptions.Json);
+            if (deleteManagedSessionHandler is not null)
+            {
+                var delRes = await deleteManagedSessionHandler.HandleAsync(sessionId, context.CancellationToken);
+                if (!delRes.IsSuccess)
+                    return delRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
+            else
+            {
+                var existing = await workspaceRepository.GetCatalogEntryAsync(sessionId, context.CancellationToken);
+                if (existing is null)
+                    return Result.Failure(SessionErrors.NotFound(sessionId)).ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            await workspaceRepository.DeleteSessionAsync(sessionId, context.CancellationToken);
+                await workspaceRepository.DeleteSessionAsync(sessionId, context.CancellationToken);
+            }
             var payload = new { deleted = true, sessionId };
             CliCommandHelpers.WriteOutput(context, payload, $"Removed session {sessionId} and unlinked Vault uploads.");
             return ExitCodes.Success;
@@ -521,7 +534,8 @@ public sealed class SessionCliCommand : CliCommand
                     Verbose: context.GlobalOptions.Verbose,
                     Ephemeral: false,
                     ExistingSessionId: explicitSessionId,
-                    AttachSourcePaths: attachSources.Count > 0 ? attachSources : null),
+                    AttachSourcePaths: attachSources.Count > 0 ? attachSources : null,
+                    FailOnLintErrors: true),
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -562,7 +576,7 @@ public sealed class SessionCliCommand : CliCommand
             if (doc is null)
                 return Result.Failure(SessionErrors.NotFound(sessionId)).ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var irJson = WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session);
+            var irJson = WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session, doc.PendingSpecs);
             var outFile = context.GetTrimmedOptionValue("out");
             if (!string.IsNullOrWhiteSpace(outFile))
             {
@@ -584,12 +598,54 @@ public sealed class SessionCliCommand : CliCommand
                     Directory.CreateDirectory(parent);
                 await File.WriteAllTextAsync(fullOut, irJson, new UTF8Encoding(false), context.CancellationToken);
 
+                int exportedAssetCount = 0;
+                if (!string.IsNullOrWhiteSpace(parent) && !string.IsNullOrWhiteSpace(doc.StorageDirectory))
+                {
+                    var referencedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var rel in WorkspaceAssetCollector.CollectSessionAssets(doc.Session))
+                    {
+                        var norm = PathConfinement.NormalizeRelativeAssetPath(rel);
+                        if (!string.IsNullOrWhiteSpace(norm))
+                            referencedAssets.Add(norm);
+                    }
+                    foreach (var pending in doc.PendingSpecs)
+                    {
+                        if (!string.IsNullOrWhiteSpace(pending.RawDataJson))
+                        {
+                            var pendingRefs = new List<string>();
+                            MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonText(pending.RawDataJson, pendingRefs);
+                            foreach (var rel in pendingRefs)
+                            {
+                                var norm = PathConfinement.NormalizeRelativeAssetPath(rel);
+                                if (!string.IsNullOrWhiteSpace(norm))
+                                    referencedAssets.Add(norm);
+                            }
+                        }
+                    }
+
+                    foreach (var rel in referencedAssets)
+                    {
+                        if (!PathConfinement.TryResolveInside(doc.StorageDirectory, rel, out var srcAsset) || !File.Exists(srcAsset))
+                            continue;
+                        if (!PathConfinement.TryResolveInside(parent, rel, out var dstAsset))
+                            continue;
+                        if (string.Equals(srcAsset, dstAsset, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        var dstAssetDir = Path.GetDirectoryName(dstAsset);
+                        if (!string.IsNullOrWhiteSpace(dstAssetDir))
+                            Directory.CreateDirectory(dstAssetDir);
+                        File.Copy(srcAsset, dstAsset, overwrite: true);
+                        exportedAssetCount++;
+                    }
+                }
+
                 var payload = new
                 {
                     sessionId = doc.Session.Id,
                     outputPath = fullOut,
                     componentCount = doc.Session.Components.Count,
-                    pendingSpecCount = doc.PendingSpecs.Count
+                    pendingSpecCount = doc.PendingSpecs.Count,
+                    exportedAssetCount
                 };
                 CliCommandHelpers.WriteOutput(context, payload, $"Exported canonical IR for {doc.Session.Id} to '{fullOut}'.");
                 return ExitCodes.Success;
@@ -642,7 +698,8 @@ public sealed class SessionCliCommand : CliCommand
                             SessionId: explicitId,
                             OutputDirectory: targetDir,
                             IncludeUploads: copyUploads,
-                            Force: force),
+                            Force: force,
+                            CopySessionJson: !context.HasFlag("no-session-json")),
                         context.CancellationToken),
                     r => $"Exported {r.SessionId} metadata to {r.OutputDirectory} ({r.CopiedUploadCount} upload(s)).");
             }

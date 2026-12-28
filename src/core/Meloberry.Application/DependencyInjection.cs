@@ -289,6 +289,7 @@ public static class DependencyInjection
         services.AddScoped<IExternalSessionPreviewProvider, WorkspaceExternalSessionPreviewProvider>();
         services.AddScoped<IPackageWorkspaceStore, WorkspacePackageStoreAdapter>();
         services.AddScoped<IWebAppAnalysisIngestor, WebAppAnalysisIngestor>();
+        services.AddScoped<ValidateAnalysisReportTargetsWorkflow>();
         services.AddScoped<IStudySidecarObserver, WorkspaceStudySidecarObserver>();
         services.AddScoped<ApplySpecHandler>();
         services.AddScoped<BuildWebAppHandler>();
@@ -302,6 +303,7 @@ public static class DependencyInjection
         services.AddScoped<HydrateReviewInsightsWorkflow>();
         services.AddScoped<ReconcileRefKeyWorkflow>();
         services.AddScoped<CreateManagedSessionHandler>();
+        services.AddScoped<DeleteManagedSessionHandler>();
         services.AddScoped<CheckoutAgentWorkbenchHandler>();
         services.AddScoped<PullSessionMetadataHandler>();
         services.AddScoped<UploadSessionAssetHandler>();

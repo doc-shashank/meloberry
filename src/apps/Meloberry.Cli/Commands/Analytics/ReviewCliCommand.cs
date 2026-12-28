@@ -176,7 +176,8 @@ public sealed class ReviewCliCommand : CliCommand
         BuildReviewDeckWorkflow buildReviewDeckWorkflow,
         BuildCramDeckWorkflow buildCramDeckWorkflow,
         HydrateReviewInsightsWorkflow hydrateInsightsWorkflow,
-        IWorkspaceRepository workspaceRepository) : ICommandHandler
+        IWorkspaceRepository workspaceRepository,
+        ValidateAnalysisReportTargetsWorkflow? reportTargetValidator = null) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -204,6 +205,13 @@ public sealed class ReviewCliCommand : CliCommand
 
                     if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 30, out int limit, out int? limitErr))
                         return limitErr!.Value;
+
+                    if (!string.IsNullOrWhiteSpace(workspaceFilter))
+                    {
+                        var wsErr = await EnsureWorkspaceExistsAsync(workspaceFilter, context.CancellationToken);
+                        if (wsErr is not null)
+                            return Result.Failure(wsErr).ToExitCode(context.Console, context.GlobalOptions.Json);
+                    }
 
                     var res = await dueQueueHandler.HandleAsync(
                         new GetDueReviewQueueQuery(limit, workspaceFilter, kindFilter, LeechesOnly: leechesOnly),
@@ -274,6 +282,13 @@ public sealed class ReviewCliCommand : CliCommand
                         return daysErr!.Value;
                     if (!CliCommandHelpers.TryParseBoundedIntOption(context, "leech-threshold", 1, 50, ReviewCardState.DefaultLeechThreshold, out int threshold, out int? threshErr))
                         return threshErr!.Value;
+
+                    if (!string.IsNullOrWhiteSpace(workspaceFilter))
+                    {
+                        var wsErr = await EnsureWorkspaceExistsAsync(workspaceFilter, context.CancellationToken);
+                        if (wsErr is not null)
+                            return Result.Failure(wsErr).ToExitCode(context.Console, context.GlobalOptions.Json);
+                    }
 
                     var res = await dashboardHandler.HandleAsync(
                         new GetAnalyticsDashboardQuery(workspaceFilter, days, AsOfUtc: null, LeechThreshold: threshold),
@@ -448,6 +463,13 @@ public sealed class ReviewCliCommand : CliCommand
             var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, ingestTarget);
             if (errExit is not null) return errExit.Value;
 
+            if (reportTargetValidator is not null)
+            {
+                var targetCheck = await reportTargetValidator.ValidateFileOrInlineAsync(filePath, inlineJson, context.CancellationToken);
+                if (!targetCheck.IsSuccess)
+                    return targetCheck.ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
+
             if (context.PositionalArgs.Count == 2)
             {
                 var standaloneRes = await analyzeHandler.IngestStandaloneAsync(
@@ -557,6 +579,16 @@ public sealed class ReviewCliCommand : CliCommand
             return ExitCodes.Success;
         }
 
+        private async Task<Error?> EnsureWorkspaceExistsAsync(string workspaceId, CancellationToken cancellationToken)
+        {
+            var trimmed = workspaceId.Trim();
+            var entry = await workspaceRepository.GetCatalogEntryAsync(trimmed, cancellationToken);
+            if (entry is not null)
+                return null;
+            var found = await workspaceRepository.FindSessionAsync(trimmed, cancellationToken);
+            return found is not null ? null : SessionErrors.NotFound(trimmed);
+        }
+
         private async Task<int> HandleIngestFolderAsync(CliInvocationContext context, string folderPath, bool updateScheduleOnCram)
         {
             var fullFolder = Path.GetFullPath(folderPath.Trim());
@@ -582,6 +614,17 @@ public sealed class ReviewCliCommand : CliCommand
 
             foreach (var file in distinctFiles)
             {
+                if (reportTargetValidator is not null)
+                {
+                    var targetCheck = await reportTargetValidator.ValidateFileOrInlineAsync(file, inlineJson: null, context.CancellationToken);
+                    if (!targetCheck.IsSuccess)
+                    {
+                        failed++;
+                        items.Add(new { fileName = Path.GetFileName(file), status = "failed", error = targetCheck.Error!.Description });
+                        continue;
+                    }
+                }
+
                 var res = await analyzeHandler.IngestStandaloneAsync(
                     new IngestStandaloneReportCommand(file, InlineJson: null, SourceOrigin: "cli-folder-import", UpdateScheduleOnCram: updateScheduleOnCram),
                     context.CancellationToken);

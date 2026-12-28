@@ -111,12 +111,7 @@ internal sealed class ActiveChainTransaction
             if (assetsDirExisted)
             {
                 var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-                initialAssetFiles = Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories)
-                    .Select(Path.GetFullPath)
-                    .ToHashSet(comparer);
-                initialAssetDirs = Directory.EnumerateDirectories(assetsDir, "*", SearchOption.AllDirectories)
-                    .Select(d => Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-                    .ToHashSet(comparer);
+                (initialAssetFiles, initialAssetDirs) = EnumerateNonReparseEntries(assetsDir, comparer);
             }
 
             _mutatedWorkspaces[fullDir] = new TrackedWorkspaceMutation(
@@ -399,17 +394,17 @@ internal sealed class ActiveChainTransaction
                 {
                     if (Directory.Exists(assetsDir))
                     {
-                        foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
+                        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                        var (currentFiles, currentDirs) = EnumerateNonReparseEntries(assetsDir, comparer);
+
+                        foreach (var fullFile in currentFiles)
                         {
-                            var fullFile = Path.GetFullPath(file);
                             if (ws.InitialAssetFiles is null || !ws.InitialAssetFiles.Contains(fullFile))
                                 FileIoRetry.TryDeleteFileWithRetry(fullFile, _diagnostics, nameof(ActiveChainTransaction));
                         }
 
-                        foreach (var subDir in Directory.EnumerateDirectories(assetsDir, "*", SearchOption.AllDirectories)
-                                     .OrderByDescending(d => d.Length))
+                        foreach (var fullSubDir in currentDirs.OrderByDescending(d => d.Length))
                         {
-                            var fullSubDir = Path.GetFullPath(subDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                             if ((ws.InitialAssetDirectories is null || !ws.InitialAssetDirectories.Contains(fullSubDir)) &&
                                 Directory.Exists(fullSubDir) &&
                                 !Directory.EnumerateFileSystemEntries(fullSubDir).Any())
@@ -441,6 +436,60 @@ internal sealed class ActiveChainTransaction
                 FileIoRetry.TryDeleteFileWithRetry(appSettingsDbPath, _diagnostics, nameof(ActiveChainTransaction));
             }
         });
+    }
+
+    private static (HashSet<string> Files, HashSet<string> Directories) EnumerateNonReparseEntries(
+        string rootDir,
+        StringComparer comparer)
+    {
+        var files = new HashSet<string>(comparer);
+        var dirs = new HashSet<string>(comparer);
+        if (!Directory.Exists(rootDir) || IsReparsePoint(rootDir))
+            return (files, dirs);
+
+        var stack = new Stack<string>();
+        stack.Push(Path.GetFullPath(rootDir));
+
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+
+            IEnumerable<string> childFiles;
+            try { childFiles = Directory.EnumerateFiles(current); }
+            catch { childFiles = []; }
+
+            foreach (var f in childFiles)
+            {
+                if (IsReparsePoint(f)) continue;
+                files.Add(Path.GetFullPath(f));
+            }
+
+            IEnumerable<string> childDirs;
+            try { childDirs = Directory.EnumerateDirectories(current); }
+            catch { childDirs = []; }
+
+            foreach (var d in childDirs)
+            {
+                if (IsReparsePoint(d)) continue;
+                var fullD = Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (dirs.Add(fullD))
+                    stack.Push(fullD);
+            }
+        }
+
+        return (files, dirs);
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     private void RunRestoreStep(string label, Action action)

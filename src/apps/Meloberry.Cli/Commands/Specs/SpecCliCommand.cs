@@ -16,6 +16,7 @@ public sealed class SpecCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "nested", "templates", "schema" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype" },
+            MutuallyExclusiveOptions: [new OptionExclusion("subtype", "schema", "Cannot specify both '--subtype' and '--schema' together.")],
             Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, pkg, build, review, verify) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit for a compact index.",
             OptionsHelp:
             [

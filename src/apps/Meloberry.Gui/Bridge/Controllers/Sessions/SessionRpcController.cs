@@ -25,7 +25,8 @@ public sealed class SessionRpcController(
     IStoragePathProvider storagePathProvider,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
     ListTaxonomyHandler? listTaxonomyHandler = null,
-    PruneOrphanTaxonomyHandler? pruneOrphanTaxonomyHandler = null) : IRpcController
+    PruneOrphanTaxonomyHandler? pruneOrphanTaxonomyHandler = null,
+    DeleteManagedSessionHandler? deleteManagedSessionHandler = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -265,7 +266,15 @@ public sealed class SessionRpcController(
                 if (entry is null)
                     return SessionErrors.NotFound(trimmedId);
 
-                await workspaceRepository.DeleteSessionAsync(trimmedId, cancellationToken);
+                if (deleteManagedSessionHandler is not null)
+                {
+                    var delRes = await deleteManagedSessionHandler.HandleAsync(trimmedId, cancellationToken);
+                    if (!delRes.IsSuccess) return delRes.Error!;
+                }
+                else
+                {
+                    await workspaceRepository.DeleteSessionAsync(trimmedId, cancellationToken);
+                }
                 if (!string.IsNullOrWhiteSpace(entry.StorageDirectory) &&
                     !string.IsNullOrWhiteSpace(activeWorkspaceDirectory.ActiveDirectory) &&
                     PathConfinement.IsSameOrInsideDirectory(entry.StorageDirectory, activeWorkspaceDirectory.ActiveDirectory))

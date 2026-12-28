@@ -163,6 +163,8 @@ public sealed class DocumentFigure : IIndexedEntity
     {
         var maskRes = FigureLabelMask.Create(_labelMasks.Count + 1, box, page, labelText, style, colorHex);
         if (!maskRes.IsSuccess) return maskRes.Error!;
+        var dupIndex = FindDuplicateMaskIndex(maskRes.Value);
+        if (dupIndex > 0) return FigureErrors.DuplicateMask(dupIndex);
         _labelMasks.Add(maskRes.Value);
         return maskRes.Value;
     }
@@ -173,8 +175,52 @@ public sealed class DocumentFigure : IIndexedEntity
     {
         var maskRes = FigureLabelMask.Create(_labelMasks.Count + 1, polygon, page, labelText, style, colorHex);
         if (!maskRes.IsSuccess) return maskRes.Error!;
+        var dupIndex = FindDuplicateMaskIndex(maskRes.Value);
+        if (dupIndex > 0) return FigureErrors.DuplicateMask(dupIndex);
         _labelMasks.Add(maskRes.Value);
         return maskRes.Value;
+    }
+
+    private int FindDuplicateMaskIndex(FigureLabelMask candidate)
+    {
+        const double tolerance = 0.01 + 1e-9;
+        foreach (var existing in _labelMasks)
+        {
+            if (candidate.Polygon is not null || existing.Polygon is not null)
+            {
+                if (candidate.Polygon is not null &&
+                    existing.Polygon is not null &&
+                    candidate.Polygon.Points.Count == existing.Polygon.Points.Count)
+                {
+                    bool allMatch = true;
+                    for (int i = 0; i < candidate.Polygon.Points.Count; i++)
+                    {
+                        var a = candidate.Polygon.Points[i];
+                        var b = existing.Polygon.Points[i];
+                        if (Math.Abs(a.X - b.X) > tolerance || Math.Abs(a.Y - b.Y) > tolerance)
+                        {
+                            allMatch = false;
+                            break;
+                        }
+                    }
+
+                    if (allMatch)
+                        return existing.Index;
+                }
+
+                continue;
+            }
+
+            if (Math.Abs(existing.BoundingBox.X - candidate.BoundingBox.X) <= tolerance &&
+                Math.Abs(existing.BoundingBox.Y - candidate.BoundingBox.Y) <= tolerance &&
+                Math.Abs(existing.BoundingBox.Width - candidate.BoundingBox.Width) <= tolerance &&
+                Math.Abs(existing.BoundingBox.Height - candidate.BoundingBox.Height) <= tolerance)
+            {
+                return existing.Index;
+            }
+        }
+
+        return -1;
     }
 
     public Result RemoveLabelMask(int oneBasedIndex)

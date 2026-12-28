@@ -348,8 +348,10 @@ public sealed class LintHandler(
                 await LintArticleBlockAsync(block, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
             foreach (var lc in component.LinkCards)
             {
+                var lcTargetId = $"{component.Id}:link:{lc.Id}";
                 if (!string.IsNullOrWhiteSpace(lc.ImagePath))
-                    await CheckImageAssetAsync(storageDirectory, lc.ImagePath, $"{component.Id}:link:{lc.Id}", issues, verifiedAssets, ct, allowPlaceholderImages);
+                    await CheckImageAssetAsync(storageDirectory, lc.ImagePath, lcTargetId, issues, verifiedAssets, ct, allowPlaceholderImages);
+                await CheckMarkdownAssetsAsync(storageDirectory, lcTargetId, [lc.Title, lc.Text], issues, verifiedAssets, ct, allowPlaceholderImages);
             }
             if (component.Quiz is null || component.Quiz.Questions.Count == 0)
                 issues.Add(new LintIssue("Error", "Lint.EmptyComponent", component.Id, "Case Study component requires at least 1 question."));
@@ -367,8 +369,10 @@ public sealed class LintHandler(
                 await LintArticleBlockAsync(block, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
             foreach (var lc in component.LinkCards)
             {
+                var lcTargetId = $"{component.Id}:link:{lc.Id}";
                 if (!string.IsNullOrWhiteSpace(lc.ImagePath))
-                    await CheckImageAssetAsync(storageDirectory, lc.ImagePath, $"{component.Id}:link:{lc.Id}", issues, verifiedAssets, ct, allowPlaceholderImages);
+                    await CheckImageAssetAsync(storageDirectory, lc.ImagePath, lcTargetId, issues, verifiedAssets, ct, allowPlaceholderImages);
+                await CheckMarkdownAssetsAsync(storageDirectory, lcTargetId, [lc.Title, lc.Text], issues, verifiedAssets, ct, allowPlaceholderImages);
             }
         }
         else if (component.Quiz is not null)
@@ -381,7 +385,7 @@ public sealed class LintHandler(
         }
     }
 
-    private Task LintArticleBlockAsync(
+    private async Task LintArticleBlockAsync(
         ArticleBlock block,
         string storageDirectory,
         List<LintIssue> issues,
@@ -391,9 +395,12 @@ public sealed class LintHandler(
     {
         var context = CreateLintContext(storageDirectory, issues, verifiedAssets, allowPlaceholderImages);
         if (specRegistry.TryGetByBlockKind(block.Kind, out var module))
-            return module.LintBlockAsync(block, context, ct);
+            await module.LintBlockAsync(block, context, ct);
+        else
+            await CheckImageAssetAsync(storageDirectory, block.ImagePath, block.Id, issues, verifiedAssets, ct, allowPlaceholderImages);
 
-        return CheckImageAssetAsync(storageDirectory, block.ImagePath, block.Id, issues, verifiedAssets, ct, allowPlaceholderImages);
+        if (DomainContentSpecRegistry.TryGetByBlockKind(block.Kind, out var descriptor))
+            await CheckMarkdownAssetsAsync(storageDirectory, block.Id, descriptor.EnumerateBlockMarkdownStrings(block), issues, verifiedAssets, ct, allowPlaceholderImages);
     }
     private async Task LintQuizAsync(
         Quiz quiz,
@@ -423,7 +430,7 @@ public sealed class LintHandler(
         }
     }
 
-    private Task LintQuestionAsync(
+    private async Task LintQuestionAsync(
         Question question,
         string storageDirectory,
         List<LintIssue> issues,
@@ -433,10 +440,31 @@ public sealed class LintHandler(
     {
         var context = CreateLintContext(storageDirectory, issues, verifiedAssets, allowPlaceholderImages);
         if (specRegistry.TryGetByQuestionType(question.Type, out var module))
-            return module.LintQuestionAsync(question, context, ct);
+            await module.LintQuestionAsync(question, context, ct);
+        else
+            issues.Add(new LintIssue("Error", "Lint.InvalidQuestionPayload", question.Id, $"Unsupported payload question type '{question.Type}'."));
 
-        issues.Add(new LintIssue("Error", "Lint.InvalidQuestionPayload", question.Id, $"Unsupported payload question type '{question.Type}'."));
-        return Task.CompletedTask;
+        await CheckMarkdownAssetsAsync(storageDirectory, question.Id, PayloadRules.EnumerateQuestionMarkdownStrings(question), issues, verifiedAssets, ct, allowPlaceholderImages);
+    }
+
+    private async Task CheckMarkdownAssetsAsync(
+        string storageDirectory,
+        string targetId,
+        IEnumerable<string?> markdownStrings,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages)
+    {
+        var mdAssets = new List<string>();
+        foreach (var mdText in markdownStrings)
+        {
+            if (!string.IsNullOrWhiteSpace(mdText))
+                MarkdownAssetReferenceExtractor.ExtractAssetPaths(mdText, mdAssets, requireAssetsPrefix: true);
+        }
+
+        foreach (var relAsset in mdAssets.Distinct(StringComparer.OrdinalIgnoreCase))
+            await CheckImageAssetAsync(storageDirectory, relAsset, targetId, issues, verifiedAssets, ct, allowPlaceholderImages);
     }
 
     private SpecLintContext CreateLintContext(

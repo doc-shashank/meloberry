@@ -306,6 +306,25 @@ public sealed class SqliteWorkspaceRepository(
         string? updatedTopic = null;
         if (subject is not null || topic is not null)
         {
+            if (subject is not null && topic is null)
+            {
+                var incomingSubCheck = TaxonomyNameValidator.ValidateRequired(subject, "Subject");
+                if (!incomingSubCheck.IsSuccess)
+                    return incomingSubCheck.Error!;
+
+                if (!string.Equals(
+                        TaxonomyNameValidator.NormalizeKey(incomingSubCheck.Value),
+                        TaxonomyNameValidator.NormalizeKey(row.Subject ?? string.Empty),
+                        StringComparison.Ordinal))
+                {
+                    return new Error(
+                        "Taxonomy.TopicRequiredForSubjectChange",
+                        "Changing '--subject' requires specifying '--topic' as well so topics are not silently cloned across subjects.",
+                        ErrorType.Validation,
+                        Hint: "Pass both '--subject <Subject>' and '--topic <Topic>' together.");
+                }
+            }
+
             var targetSubject = subject ?? row.Subject;
             var targetTopic = topic ?? row.Topic;
             var subRes = TaxonomyNameValidator.ValidateRequired(targetSubject, "Subject");

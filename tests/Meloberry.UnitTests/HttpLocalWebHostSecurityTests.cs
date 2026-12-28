@@ -109,7 +109,20 @@ public sealed class HttpLocalWebHostSecurityTests : IDisposable
                     flashcardRatings = new { again = 0, hard = 0, good = 0, easy = 0 },
                     articleSlidesViewed = 0
                 },
-                slides = Array.Empty<object>(),
+                slides = new object[]
+                {
+                    new
+                    {
+                        slideIndex = 0,
+                        id = "q_live_1",
+                        kind = "mcq",
+                        visitedCount = 1,
+                        activeTimeSpentMs = 5000,
+                        checkAttempts = 1,
+                        isCorrect = true,
+                        firstTryCorrect = true
+                    }
+                },
                 weakItemIds = Array.Empty<string>()
             },
             markdown = "# test"

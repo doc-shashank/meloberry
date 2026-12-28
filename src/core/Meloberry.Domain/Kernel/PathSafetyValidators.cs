@@ -38,14 +38,54 @@ public static class WindowsPathSegmentValidator
         if (segment.IndexOfAny(ForbiddenChars) >= 0)
             return false;
 
-        if (ReservedDeviceNames.Contains(segment))
-            return false;
-
-        int dotIndex = segment.IndexOf('.');
-        if (dotIndex > 0 && ReservedDeviceNames.Contains(segment[..dotIndex]))
+        if (IsReservedDeviceName(segment))
             return false;
 
         return true;
+    }
+
+    public static bool IsReservedDeviceName(string? segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment))
+            return false;
+
+        var trimmed = segment.Trim();
+        if (ReservedDeviceNames.Contains(trimmed))
+            return true;
+
+        int dotIndex = trimmed.IndexOf('.');
+        return dotIndex > 0 && ReservedDeviceNames.Contains(trimmed[..dotIndex]);
+    }
+}
+
+public static class PathSafetyValidator
+{
+    private static readonly char[] IllegalPathChars = ['<', '>', '|', '"', '*', '?'];
+
+    public static Result<string> ValidatePathSyntax(string? rawPath, string optionLabel = "-o / --out")
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return new Error("Cli.InvalidPath", $"Path for '{optionLabel}' cannot be empty or whitespace.", ErrorType.Validation);
+
+        var trimmed = rawPath.Trim();
+        foreach (char c in trimmed)
+        {
+            if (char.IsControl(c))
+                return new Error("Cli.InvalidPath", $"Path '{trimmed}' contains illegal control characters.", ErrorType.Validation);
+        }
+
+        if (trimmed.IndexOfAny(IllegalPathChars) >= 0)
+            return new Error("Cli.InvalidPath", $"Path '{trimmed}' contains illegal path characters (<, >, |, \", *, ?).", ErrorType.Validation);
+
+        int firstColon = trimmed.IndexOf(':');
+        if (firstColon >= 0)
+        {
+            bool validDriveColon = firstColon == 1 && char.IsAsciiLetter(trimmed[0]) && trimmed.IndexOf(':', 2) < 0;
+            if (!validDriveColon)
+                return new Error("Cli.InvalidPath", $"Path '{trimmed}' contains an illegal ':' character.", ErrorType.Validation);
+        }
+
+        return trimmed;
     }
 }
 

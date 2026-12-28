@@ -86,7 +86,7 @@ internal static class PdfiumDocumentReader
                 ? DocumentErrors.PasswordRequired(pdfPath)
                 : DocumentErrors.InvalidPassword(pdfPath);
 
-        return DocumentErrors.InvalidPdfFormat(pdfPath, $"PDFium failed to open document (error {err}).");
+        return DocumentErrors.InvalidPdfFormat(pdfPath, "Unable to open PDF document: file is corrupted or unsupported.");
     }
 
     public static Result<PdfiumDocumentMetadata> ReadDocumentMetadata(
@@ -113,7 +113,7 @@ internal static class PdfiumDocumentReader
 
                 int pageCount = fpdfview.FPDF_GetPageCount(doc);
                 if (pageCount <= 0)
-                    return DocumentErrors.InvalidPdfFormat(pdfPath, "PDFium opened 0 pages.");
+                    return DocumentErrors.InvalidPdfFormat(pdfPath, "PDF document contains 0 readable pages.");
 
                 string title = ReadMetaString(doc, "Title");
                 if (string.IsNullOrWhiteSpace(title))
@@ -124,18 +124,33 @@ internal static class PdfiumDocumentReader
                 var pages = new List<PdfPageInfo>(pageCount);
                 for (int i = 0; i < pageCount; i++)
                 {
-                    double w = 612.0, h = 792.0;
-                    if (fpdfview.FPDF_GetPageSizeByIndex(doc, i, ref w, ref h) == 0 || w <= 0 || h <= 0)
+                    double w = 0.0, h = 0.0;
+                    if (fpdfview.FPDF_GetPageSizeByIndex(doc, i, ref w, ref h) == 0 ||
+                        !double.IsFinite(w) || !double.IsFinite(h) || w <= 0 || h <= 0)
                     {
-                        w = 612.0;
-                        h = 792.0;
+                        return DocumentErrors.InvalidPdfFormat(pdfPath, $"Page {i + 1} has invalid or zero-area dimensions.");
                     }
                     int rot = 0;
                     var pg = fpdfview.FPDF_LoadPage(doc, i);
                     if (pg is not null && pg.__Instance != IntPtr.Zero)
                     {
-                        rot = (fpdf_edit.FPDFPageGetRotation(pg) & 3) * 90;
-                        fpdfview.FPDF_ClosePage(pg);
+                        try
+                        {
+                            float mbLeft = 0f, mbBottom = 0f, mbRight = 0f, mbTop = 0f;
+                            if (fpdf_transformpage.FPDFPageGetMediaBox(pg, ref mbLeft, ref mbBottom, ref mbRight, ref mbTop) != 0)
+                            {
+                                double mbW = Math.Abs((double)mbRight - mbLeft);
+                                double mbH = Math.Abs((double)mbTop - mbBottom);
+                                if (!double.IsFinite(mbW) || !double.IsFinite(mbH) || mbW <= 0 || mbH <= 0)
+                                    return DocumentErrors.InvalidPdfFormat(pdfPath, $"Page {i + 1} has invalid or zero-area dimensions.");
+                            }
+
+                            rot = (fpdf_edit.FPDFPageGetRotation(pg) & 3) * 90;
+                        }
+                        finally
+                        {
+                            fpdfview.FPDF_ClosePage(pg);
+                        }
                     }
                     pages.Add(new PdfPageInfo(i + 1, Math.Round(w, 2), Math.Round(h, 2), rot));
                 }
@@ -193,7 +208,7 @@ internal static class PdfiumDocumentReader
 
                 int pageCount = fpdfview.FPDF_GetPageCount(doc);
                 if (pageCount <= 0)
-                    return DocumentErrors.InvalidPdfFormat(pdfPath, "PDFium opened 0 pages.");
+                    return DocumentErrors.InvalidPdfFormat(pdfPath, "PDF document contains 0 readable pages.");
 
                 var scenes = new List<ParsedPageScene>(pageNumbers.Count);
                 foreach (int pageNum in pageNumbers)
@@ -203,7 +218,7 @@ internal static class PdfiumDocumentReader
 
                     FpdfPageT? page = fpdfview.FPDF_LoadPage(doc, pageNum - 1);
                     if (page is null || page.__Instance == IntPtr.Zero)
-                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNum, "PDFium could not load page.");
+                        return DocumentErrors.PdfRenderFailed(pdfPath, pageNum, $"Failed to load page {pageNum}.");
 
                     try
                     {

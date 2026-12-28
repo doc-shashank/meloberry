@@ -237,7 +237,8 @@ public sealed class CommandDispatcher(
         int? MaxArgs,
         IReadOnlySet<string> AllowEmptyValues,
         IReadOnlyList<OptionExclusion>? Exclusions,
-        IReadOnlyList<OptionRequirement>? Requirements);
+        IReadOnlyList<OptionRequirement>? Requirements,
+        IReadOnlySet<string> RepeatableValues);
 
     private static EffectiveCommandScope ResolveEffectiveScope(
         CliCommand cliCommand,
@@ -261,7 +262,8 @@ public sealed class CommandDispatcher(
                     MaxArgs: subHelp.MaxArgs,
                     AllowEmptyValues: subHelp.AllowEmptyValueOptions ?? desc.AllowEmptyValueOptions ?? EmptyOptionSet,
                     Exclusions: subHelp.MutuallyExclusiveOptions ?? desc.MutuallyExclusiveOptions,
-                    Requirements: subHelp.RequiredWithOptions ?? desc.RequiredWithOptions);
+                    Requirements: subHelp.RequiredWithOptions ?? desc.RequiredWithOptions,
+                    RepeatableValues: subHelp.RepeatableValueOptions ?? desc.RepeatableValueOptions ?? EmptyOptionSet);
             }
         }
 
@@ -275,7 +277,8 @@ public sealed class CommandDispatcher(
             MaxArgs: desc.MaxArgs,
             AllowEmptyValues: desc.AllowEmptyValueOptions ?? EmptyOptionSet,
             Exclusions: desc.MutuallyExclusiveOptions,
-            Requirements: desc.RequiredWithOptions);
+            Requirements: desc.RequiredWithOptions,
+            RepeatableValues: desc.RepeatableValueOptions ?? EmptyOptionSet);
     }
 
     private static (IReadOnlySet<string> Flags, IReadOnlySet<string> Values, string ScopeLabel) ResolveEffectiveOptionSets(
@@ -313,6 +316,16 @@ public sealed class CommandDispatcher(
                 return true;
             }
 
+            if (!isFlag && values.Count > 1 && !scope.RepeatableValues.Contains(optName))
+            {
+                exitCode = CliResultExtensions.WriteValidationError(
+                    console,
+                    "Cli.InvalidArgs",
+                    $"Option '--{optName}' cannot be specified multiple times.",
+                    json);
+                return true;
+            }
+
             if (!isFlag && !scope.AllowEmptyValues.Contains(optName) && values.Any(string.IsNullOrWhiteSpace))
             {
                 exitCode = CliResultExtensions.WriteValidationError(
@@ -321,6 +334,19 @@ public sealed class CommandDispatcher(
                     $"Option '--{optName}' cannot be empty or whitespace.",
                     json);
                 return true;
+            }
+
+            if (!isFlag && string.Equals(optName, "out", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var outVal in values)
+                {
+                    var pathCheck = PathSafetyValidator.ValidatePathSyntax(outVal, "-o / --out");
+                    if (!pathCheck.IsSuccess)
+                    {
+                        exitCode = Result.Failure(pathCheck.Error!).ToExitCode(console, json);
+                        return true;
+                    }
+                }
             }
         }
 
@@ -603,7 +629,7 @@ public sealed class CommandDispatcher(
             if (token is "-v" or "-h") continue;
             if (token == "-o")
             {
-                if (i + 1 < args.Length) i++;
+                if (i + 1 < args.Length && !IsOptionLikeToken(args[i + 1])) i++;
                 continue;
             }
 
@@ -615,7 +641,7 @@ public sealed class CommandDispatcher(
                 if (opt is "json" or "quiet" or "verbose" or "help" or "version") continue;
                 if (opt is "app-data" or "app-data-temp" || scanValues.Contains(opt))
                 {
-                    if (i + 1 < args.Length) i++;
+                    if (i + 1 < args.Length && !IsOptionLikeToken(args[i + 1])) i++;
                 }
                 continue;
             }
@@ -694,6 +720,13 @@ public sealed class CommandDispatcher(
             var token = args[i];
             if (!endOfOptions && token == "--")
             {
+                if (rawPositionals.Count == 0)
+                {
+                    globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                    errorCode = "Cli.InvalidArgs";
+                    errorMessage = "Unexpected '--' before command name.";
+                    return false;
+                }
                 endOfOptions = true;
                 continue;
             }
@@ -712,7 +745,7 @@ public sealed class CommandDispatcher(
 
             if (!endOfOptions && token == "-o")
             {
-                if (i + 1 >= args.Length)
+                if (i + 1 >= args.Length || IsOptionLikeToken(args[i + 1]))
                 {
                     globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
                     errorCode = "Cli.ParseError";
@@ -796,7 +829,7 @@ public sealed class CommandDispatcher(
                         showVersion = true;
                         break;
                     case "app-data":
-                        if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        if (i + 1 >= args.Length || IsOptionLikeToken(args[i + 1]))
                         {
                             globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
                             errorCode = "Cli.InvalidArgs";
@@ -807,7 +840,7 @@ public sealed class CommandDispatcher(
                         appDataDir = args[++i];
                         break;
                     case "app-data-temp":
-                        if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        if (i + 1 >= args.Length || IsOptionLikeToken(args[i + 1]))
                         {
                             globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
                             errorCode = "Cli.InvalidArgs";
@@ -824,7 +857,7 @@ public sealed class CommandDispatcher(
                         }
                         else if (scopedValues.Contains(opt))
                         {
-                            if (i + 1 >= args.Length)
+                            if (i + 1 >= args.Length || IsOptionLikeToken(args[i + 1]))
                             {
                                 globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
                                 errorCode = "Cli.ParseError";
@@ -906,10 +939,22 @@ public sealed class CommandDispatcher(
         if (rawPositionals.Count == 0)
             return true;
 
+        if (string.IsNullOrWhiteSpace(rawPositionals[0]))
+        {
+            errorCode = "Cli.InvalidArgs";
+            errorMessage = "Command name cannot be empty or whitespace. Run 'mby help' for supported commands.";
+            return false;
+        }
+
         verb = rawPositionals[0];
         positional.AddRange(rawPositionals.Skip(1));
         return true;
     }
+
+    private static bool IsOptionLikeToken(string token) =>
+        token == "--" ||
+        token.StartsWith("--", StringComparison.Ordinal) ||
+        token is "-h" or "-v" or "-o";
 
     private static bool LooksLikeNegativeNumber(string token) =>
         token.Length > 1 &&

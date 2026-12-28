@@ -194,7 +194,7 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
         Assert.Equal(ExitCodes.ValidationError, rootExit);
 
         using var doc = JsonDocument.Parse(rootC.StandardError);
-        var data = doc.RootElement.GetProperty("error").GetProperty("data");
+        var data = doc.RootElement.GetProperty("data");
         Assert.True(data.GetProperty("invalidSpecs").GetInt32() > 0);
         Assert.True(data.TryGetProperty("issues", out var issuesEl), "mby check --json must include 'issues' array when root/component errors exist.");
         Assert.Equal(JsonValueKind.Array, issuesEl.ValueKind);
@@ -278,22 +278,24 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
         var jsonPath = Path.Combine(_fx.SubDir("created_ws_src"), "session.json");
         await File.WriteAllTextAsync(jsonPath, BuildMinimalValidSessionJson("Explicit Session Create"));
 
-        // First save with new explicit --session -> createdWorkspace == true
+        // First save creating a new managed session -> createdWorkspace == true
         var save1C = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "save", jsonPath, "--session", "Session_ExplicitNew_001", "--json"], save1C, _fx.AppDataDir));
-        Assert.True(JsonDocument.Parse(save1C.StandardOutput).RootElement.GetProperty("data").GetProperty("createdWorkspace").GetBoolean());
+            ["session", "save", jsonPath, "--json"], save1C, _fx.AppDataDir));
+        var save1Data = JsonDocument.Parse(save1C.StandardOutput).RootElement.GetProperty("data");
+        Assert.True(save1Data.GetProperty("createdWorkspace").GetBoolean());
+        var createdId = save1Data.GetProperty("targetId").GetString()!;
 
-        // Second save with same --session -> createdWorkspace == false
+        // Second save updating that existing --session -> createdWorkspace == false
         var save2C = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "save", jsonPath, "--session", "Session_ExplicitNew_001", "--json"], save2C, _fx.AppDataDir));
+            ["session", "save", jsonPath, "--session", createdId, "--json"], save2C, _fx.AppDataDir));
         Assert.False(JsonDocument.Parse(save2C.StandardOutput).RootElement.GetProperty("data").GetProperty("createdWorkspace").GetBoolean());
 
-        // First build with new explicit --session -> createdWorkspace == true
+        // Build with --save-session -> createdWorkspace == true
         var buildC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["build", jsonPath, "--session", "Session_ExplicitBuild_001", "-o", _fx.SubDir("explicit_build_out"), "--json"], buildC, _fx.AppDataDir));
+            ["build", jsonPath, "--save-session", "-o", _fx.SubDir("explicit_build_out"), "--json"], buildC, _fx.AppDataDir));
         Assert.True(JsonDocument.Parse(buildC.StandardOutput).RootElement.GetProperty("data").GetProperty("createdWorkspace").GetBoolean());
     }
 

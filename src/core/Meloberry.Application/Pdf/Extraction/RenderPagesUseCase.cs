@@ -39,9 +39,24 @@ public sealed class RenderPagesHandler(
         else
             return DocumentErrors.InvalidPageNumber(command.PageNumber ?? 0, doc.PageCount);
 
-        string outDir = string.IsNullOrWhiteSpace(command.OutputDirectory)
-            ? Path.Combine(lookup.StorageDirectory, "pages")
-            : workingDirectoryProvider.NormalizeDirectoryPath(command.OutputDirectory);
+        string outDir;
+        if (string.IsNullOrWhiteSpace(command.OutputDirectory))
+        {
+            outDir = Path.Combine(lookup.StorageDirectory, "pages");
+        }
+        else
+        {
+            var pathCheck = PathSafetyValidator.ValidatePathSyntax(command.OutputDirectory, "-o / --out");
+            if (!pathCheck.IsSuccess) return pathCheck.Error!;
+            outDir = workingDirectoryProvider.NormalizeDirectoryPath(pathCheck.Value);
+            if (workingDirectoryProvider.FileExists(outDir))
+            {
+                return new Error(
+                    "Cli.InvalidPath",
+                    $"Expected a directory path for '-o / --out', but '{outDir}' is an existing file.",
+                    ErrorType.Validation);
+            }
+        }
 
         var exportRes = await exporter.ExportPagesAsync(doc, pageNumbers, optsRes.Value, outDir, cancellationToken);
         if (!exportRes.IsSuccess) return exportRes.Error!;

@@ -71,7 +71,7 @@ public sealed class BuildAgentPromptHandler(
             readiness = editorRes.Value.Readiness;
             effectiveWorkspace = editorRes.Value.WorkspacePath;
         }
-        else if (!string.IsNullOrWhiteSpace(query.WorkspacePath))
+        else if (string.IsNullOrWhiteSpace(query.SessionId) && !string.IsNullOrWhiteSpace(query.WorkspacePath))
         {
             effectiveWorkspace = NormalizeDir(query.WorkspacePath);
             if (!workingDirectoryProvider.DirectoryExists(effectiveWorkspace))
@@ -118,7 +118,16 @@ public sealed class BuildAgentPromptHandler(
         string? writtenPath = null;
         if (!string.IsNullOrWhiteSpace(query.OutputFilePath))
         {
-            writtenPath = workingDirectoryProvider.ResolvePath(query.OutputFilePath.Trim());
+            var pathCheck = PathSafetyValidator.ValidatePathSyntax(query.OutputFilePath, "-o / --out");
+            if (!pathCheck.IsSuccess) return pathCheck.Error!;
+            writtenPath = workingDirectoryProvider.ResolvePath(pathCheck.Value);
+            if (workingDirectoryProvider.DirectoryExists(writtenPath))
+            {
+                return new Error(
+                    "Cli.InvalidPath",
+                    $"Expected a file path for '-o / --out', but '{writtenPath}' is an existing directory.",
+                    ErrorType.Validation);
+            }
             var outputText = query.PlainText ? rendered.PlainText : rendered.Markdown;
             await fileStore.WriteAllTextAtomicAsync(writtenPath, outputText, cancellationToken);
         }

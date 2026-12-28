@@ -108,7 +108,7 @@ internal static class WorkspaceAssetStaging
                 return new Error("Asset.InvalidPath", $"Markdown image path '{rawPath}' must stay confined inside the workspace directory.", ErrorType.Validation);
 
             if (!File.Exists(srcFullPath))
-                continue;
+                return new Error("Asset.NotFound", $"Markdown-referenced asset '{rawPath}' was not found.", ErrorType.NotFound);
 
             var srcRoot = PathConfinement.TryResolveInside(componentBaseDirectory, norm, out _)
                 ? componentBaseDirectory

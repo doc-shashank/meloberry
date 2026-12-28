@@ -84,7 +84,8 @@ public sealed record SubcommandHelp(
     int? MaxArgs = null,
     IReadOnlySet<string>? AllowEmptyValueOptions = null,
     IReadOnlyList<OptionExclusion>? MutuallyExclusiveOptions = null,
-    IReadOnlyList<OptionRequirement>? RequiredWithOptions = null);
+    IReadOnlyList<OptionRequirement>? RequiredWithOptions = null,
+    IReadOnlySet<string>? RepeatableValueOptions = null);
 
 public sealed record CommandDescriptor(
     string Verb,
@@ -101,7 +102,8 @@ public sealed record CommandDescriptor(
     int? MaxArgs = null,
     IReadOnlySet<string>? AllowEmptyValueOptions = null,
     IReadOnlyList<OptionExclusion>? MutuallyExclusiveOptions = null,
-    IReadOnlyList<OptionRequirement>? RequiredWithOptions = null)
+    IReadOnlyList<OptionRequirement>? RequiredWithOptions = null,
+    IReadOnlySet<string>? RepeatableValueOptions = null)
 {
     public static IReadOnlySet<string> UnionFlags(IReadOnlyDictionary<string, SubcommandHelp> subcommands, params string[] extra)
     {

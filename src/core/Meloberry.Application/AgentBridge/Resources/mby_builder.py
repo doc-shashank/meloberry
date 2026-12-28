@@ -23,12 +23,15 @@ _CARD_URI_RE = re.compile(r"mby://card/([a-zA-Z0-9_-]+)")
 _RESERVED_SLUGS = re.compile(r"^[cq][0-9]+$")
 
 _CALLOUT_TONES = {"pearl", "clinical", "warning"}
+_TABLE_ALIGNMENTS = {"left", "center", "right"}
 _AR_ANSWERS = {"both-explain", "both-no-explain", "a-true-r-false", "a-false-r-true", "both-false"}
 _AR_SCHEMES = {"4opt", "5opt"}
 _DIFF_MODES = {"fill", "spot-wrong", "rearrange"}
 _RELABEL_MODES = {"reveal", "bank", "recall"}
 _RELABEL_STYLES = {"solid", "blur", "pixelate", "whiteout"}
 _TOLERANCE_MODES = {"absolute", "percent"}
+_SPOT_ERROR_SPAN_RE = re.compile(r"\[~~[^~\]]*?\S[^~\]]*?~~(?:\s*->\s*[^\]]+)?\]")
+_FILL_BLANK_TOKEN_RE = re.compile(r"\{\{[^{}]*?\S[^{}]*?\}\}")
 _QUIZ_TOPICS = {
     "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
     "diff", "mechanism", "relabel", "classify", "match", "numeric",
@@ -55,6 +58,68 @@ def _validate_slug(slug: str, label: str, errors: list[str]) -> None:
         errors.append(f"{label}: id '{slug}' must match ^[a-z0-9][a-z0-9_-]{{0,31}}$")
     elif _RESERVED_SLUGS.match(slug):
         errors.append(f"{label}: id '{slug}' conflicts with reserved positional syntax (c<n>/q<n>)")
+
+
+def _is_blank(value: str | None) -> bool:
+    return value is None or not str(value).strip()
+
+
+def _validate_confined_path(
+    workspace: Path,
+    rel_path: str,
+    ctx: str,
+    label: str,
+    errors: list[str],
+) -> Path | None:
+    if _is_blank(rel_path):
+        errors.append(f"{ctx}: {label} path cannot be empty.")
+        return None
+    raw = str(rel_path).strip().replace("\\", "/")
+    p = Path(raw)
+    if p.is_absolute() or raw.startswith("/") or (len(raw) >= 2 and raw[1] == ":"):
+        errors.append(f"{ctx}: {label} '{rel_path}' must be a workspace-relative path.")
+        return None
+    ws_root = workspace.resolve()
+    try:
+        resolved = (ws_root / p).resolve()
+        resolved.relative_to(ws_root)
+    except (OSError, ValueError):
+        errors.append(f"{ctx}: {label} '{rel_path}' escapes the workspace directory.")
+        return None
+    return resolved
+
+
+def _validate_fill_blanks(text: str, ctx: str, errors: list[str]) -> int:
+    if _is_blank(text):
+        errors.append(f"{ctx}: fill_blank() text cannot be empty or whitespace.")
+        return 0
+    i = 0
+    n = len(text)
+    count = 0
+    while i < n:
+        if text.startswith("}}", i):
+            errors.append(f"{ctx}: unmatched '}}}}' closing delimiter in fill_blank() text.")
+            return count
+        if text.startswith("{{", i):
+            close_idx = text.find("}}", i + 2)
+            if close_idx == -1:
+                errors.append(f"{ctx}: unclosed '{{{{' delimiter in fill_blank() text.")
+                return count
+            inner = text[i + 2 : close_idx]
+            if "{{" in inner:
+                errors.append(f"{ctx}: nested '{{{{' delimiter inside blank token.")
+                return count
+            answers = [part.strip() for part in inner.split("|")]
+            if not any(answers) or any(not a for a in answers):
+                errors.append(f"{ctx}: blank token '{{{{{inner}}}}}' must contain non-empty answer text.")
+            else:
+                count += 1
+            i = close_idx + 2
+        else:
+            i += 1
+    if count == 0:
+        errors.append(f"{ctx}: fill_blank() text must contain at least one valid {{{{answer}}}} token (use blank()).")
+    return count
 
 
 def _validate_normalized_rect(rect: Any, ctx: str, errors: list[str]) -> list[float] | None:
@@ -186,12 +251,15 @@ class Article(_ComponentBase):
     def text(self, text: str | None = None, *, file: str | None = None, id: str | None = None) -> str:
         sid = self._next_id("text", id)
         errs: list[str] = []
-        if not text and not file:
+        has_file = not _is_blank(file)
+        if text is None and not has_file:
             errs.append(f"{self.id}.{sid}: text() requires 'text' or 'file'.")
-        elif text and file:
+        elif text is not None and has_file:
             errs.append(f"{self.id}.{sid}: text() accepts either 'text' or 'file', not both.")
-        data = {"text": text} if text else None
-        self.specs.append(_SpecEntry(sid, "text", data=data, body_file=file, raw_errors=errs))
+        elif text is not None and _is_blank(text):
+            errs.append(f"{self.id}.{sid}: text() content cannot be empty or whitespace.")
+        data = {"text": text} if (text is not None and not _is_blank(text)) else None
+        self.specs.append(_SpecEntry(sid, "text", data=data, body_file=file if has_file else None, raw_errors=errs))
         return sid
 
     def image(
@@ -231,16 +299,19 @@ class Article(_ComponentBase):
         t = tone.strip().lower()
         if t not in _CALLOUT_TONES:
             errs.append(f"{self.id}.{sid}: invalid callout tone '{tone}'. Allowed: {sorted(_CALLOUT_TONES)}.")
-        if not text and not file:
+        has_file = not _is_blank(file)
+        if text is None and not has_file:
             errs.append(f"{self.id}.{sid}: callout() requires 'text' or 'file'.")
-        elif text and file:
+        elif text is not None and has_file:
             errs.append(f"{self.id}.{sid}: callout() accepts either 'text' or 'file', not both.")
+        elif text is not None and _is_blank(text):
+            errs.append(f"{self.id}.{sid}: callout() text cannot be empty or whitespace.")
         data: dict[str, Any] = {"tone": t}
         if title:
             data["title"] = title
-        if text:
+        if text is not None and not _is_blank(text):
             data["text"] = text.strip()
-        self.specs.append(_SpecEntry(sid, "callout", subtype=t, data=data, body_file=file, raw_errors=errs))
+        self.specs.append(_SpecEntry(sid, "callout", subtype=t, data=data, body_file=file if has_file else None, raw_errors=errs))
         return sid
 
     def table(
@@ -273,8 +344,6 @@ class Article(_ComponentBase):
             data["caption"] = caption
         if sticky_first_col:
             data["stickyFirstCol"] = True
-        if hideable_cols:
-            data["hideableCols"] = [int(c) for c in hideable_cols]
         if footnote:
             data["footnote"] = footnote.strip()
 
@@ -284,10 +353,41 @@ class Article(_ComponentBase):
             data["alignments"] = a
             data["rows"] = r
         elif headers is not None or rows is not None:
-            data["headers"] = [str(c) for c in (headers or [])]
+            header_list = [str(c) for c in (headers or [])]
+            row_list = [[str(cell) for cell in row] for row in (rows or [])]
+            if not header_list:
+                errs.append(f"{self.id}.{sid}: table() requires at least 1 header column.")
+            if not row_list:
+                errs.append(f"{self.id}.{sid}: table() requires at least 1 data row.")
+            for r_idx, row in enumerate(row_list, start=1):
+                if header_list and len(row) != len(header_list):
+                    errs.append(f"{self.id}.{sid}: table() row {r_idx} has {len(row)} cells, expected {len(header_list)}.")
+            data["headers"] = header_list
             if alignments:
-                data["alignments"] = [str(a) for a in alignments]
-            data["rows"] = [[str(cell) for cell in row] for row in (rows or [])]
+                align_list = [str(a).strip().lower() for a in alignments]
+                if header_list and len(align_list) != len(header_list):
+                    errs.append(f"{self.id}.{sid}: table() alignments count ({len(align_list)}) does not match headers ({len(header_list)}).")
+                for a_idx, align in enumerate(align_list):
+                    if align not in _TABLE_ALIGNMENTS:
+                        errs.append(f"{self.id}.{sid}: table() alignment[{a_idx}] '{align}' is invalid. Allowed: {sorted(_TABLE_ALIGNMENTS)}.")
+                data["alignments"] = align_list
+            data["rows"] = row_list
+
+        if hideable_cols is not None:
+            col_indices = [int(c) for c in hideable_cols]
+            data["hideableCols"] = col_indices
+            col_count = len(data.get("headers", []))
+            seen_cols: set[int] = set()
+            for col_idx in col_indices:
+                if col_idx < 1 or (col_count > 0 and col_idx > col_count):
+                    errs.append(
+                        f"{self.id}.{sid}: table() hideable_cols index {col_idx} is out of bounds "
+                        f"(expected 1..{col_count if col_count > 0 else 'N'})."
+                    )
+                elif col_idx in seen_cols:
+                    errs.append(f"{self.id}.{sid}: duplicate table() hideable_cols index {col_idx}.")
+                else:
+                    seen_cols.add(col_idx)
 
         self.specs.append(_SpecEntry(sid, "table", data=data if data else None, body_file=file, raw_errors=errs))
         return sid
@@ -359,8 +459,15 @@ class Article(_ComponentBase):
         errs: list[str] = []
         if not steps:
             errs.append(f"{self.id}.{sid}: reveal() requires at least 1 (heading, body) step.")
+        step_objs: list[dict[str, str]] = []
+        for idx, (h, b) in enumerate(steps, start=1):
+            if _is_blank(h):
+                errs.append(f"{self.id}.{sid}: reveal() step {idx} requires a non-empty heading.")
+            if _is_blank(b):
+                errs.append(f"{self.id}.{sid}: reveal() step {idx} requires a non-empty body.")
+            step_objs.append({"heading": h.strip(), "body": b.strip()})
         data: dict[str, Any] = {
-            "steps": [{"heading": h.strip(), "body": b.strip()} for h, b in steps]
+            "steps": step_objs
         }
         if title:
             data["title"] = title
@@ -421,8 +528,14 @@ class Quiz(_ComponentBase):
             errs.append(f"{self.id}.{sid}: mcq() requires a non-empty prompt or image.")
         if len(options) < 2 or len(options) > 26:
             errs.append(f"{self.id}.{sid}: mcq() requires 2..26 options (got {len(options)}).")
-        if not any(ok for _, ok in options):
+        for opt_idx, (opt_text, _) in enumerate(options, start=1):
+            if _is_blank(opt_text):
+                errs.append(f"{self.id}.{sid}: mcq() option {opt_idx} cannot be empty or whitespace.")
+        correct_count = sum(1 for _, ok in options if ok)
+        if correct_count == 0:
             errs.append(f"{self.id}.{sid}: mcq() requires at least 1 correct option.")
+        elif not multi and correct_count > 1:
+            errs.append(f"{self.id}.{sid}: single-correct mcq() cannot have {correct_count} correct options (pass multi=True).")
         data: dict[str, Any] = {
             "text": prompt.strip(),
             "isMultiCorrect": bool(multi),
@@ -485,8 +598,7 @@ class Quiz(_ComponentBase):
     ) -> str:
         sid = self._next_id("fill-blank", id)
         errs: list[str] = []
-        if "{{" not in text or "}}" not in text:
-            errs.append(f"{self.id}.{sid}: fill_blank() text must contain at least one {{{{answer}}}} token (use blank()).")
+        _validate_fill_blanks(text, f"{self.id}.{sid}", errs)
         data: dict[str, Any] = {
             "text": text.strip(),
             "fuzzy": bool(fuzzy),
@@ -511,12 +623,18 @@ class Quiz(_ComponentBase):
     ) -> str:
         sid = self._next_id("assertion-reason", id)
         errs: list[str] = []
+        if _is_blank(assertion):
+            errs.append(f"{self.id}.{sid}: assertion_reason() requires a non-empty 'assertion'.")
+        if _is_blank(reason):
+            errs.append(f"{self.id}.{sid}: assertion_reason() requires a non-empty 'reason'.")
         ans = answer.strip().lower()
         if ans not in _AR_ANSWERS:
             errs.append(f"{self.id}.{sid}: invalid assertion_reason answer '{answer}'. Allowed: {sorted(_AR_ANSWERS)}.")
         if scheme is not None and scheme not in _AR_SCHEMES:
             errs.append(f"{self.id}.{sid}: invalid scheme '{scheme}'. Allowed: {sorted(_AR_SCHEMES)}.")
         resolved_scheme = scheme or ("5opt" if ans == "both-false" else "4opt")
+        if resolved_scheme == "4opt" and ans == "both-false":
+            errs.append(f"{self.id}.{sid}: assertion_reason() answer 'both-false' requires scheme='5opt' (not '4opt').")
         data: dict[str, Any] = {
             "assertion": assertion.strip(),
             "reason": reason.strip(),
@@ -543,6 +661,8 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if len(re.findall(r"\[[^\]]+\]", text)) < 2:
             errs.append(f"{self.id}.{sid}: spot_error() requires at least 2 [span] tokens.")
+        if not no_error and not _SPOT_ERROR_SPAN_RE.search(text):
+            errs.append(f"{self.id}.{sid}: spot_error() requires at least 1 error span '[~~wrong~~]' when no_error=False.")
         data: dict[str, Any] = {
             "text": text.strip(),
             "requireFix": bool(require_fix),
@@ -608,12 +728,26 @@ class Quiz(_ComponentBase):
             data["alignments"] = a
             data["rows"] = r
         elif headers is not None or rows is not None:
-            data["headers"] = [str(c) for c in (headers or [])]
+            header_list = [str(c) for c in (headers or [])]
+            row_list = [[str(cell) for cell in row] for row in (rows or [])]
+            for r_idx, row in enumerate(row_list, start=1):
+                if header_list and len(row) != len(header_list):
+                    errs.append(f"{self.id}.{sid}: diff() row {r_idx} has {len(row)} cells, expected {len(header_list)}.")
+            data["headers"] = header_list
             if alignments:
                 data["alignments"] = [str(a) for a in alignments]
-            data["rows"] = [[str(cell) for cell in row] for row in (rows or [])]
+            data["rows"] = row_list
         elif not file:
             errs.append(f"{self.id}.{sid}: diff() requires 'table_markdown', 'headers'+'rows', or 'file'.")
+
+        if m == "fill" and not file and "rows" in data:
+            has_blank = any(
+                _FILL_BLANK_TOKEN_RE.search(cell)
+                for row in data["rows"]
+                for cell in row
+            )
+            if not has_blank:
+                errs.append(f"{self.id}.{sid}: diff(mode='fill') requires at least 1 cell with a {{{{answer}}}} blank token.")
 
         self.specs.append(_SpecEntry(sid, "diff", subtype=m, data=data, body_file=file, raw_errors=errs))
         return sid
@@ -636,11 +770,17 @@ class Quiz(_ComponentBase):
             s = step.strip()
             m = re.match(r"^([0-9]+)[a-z]?\.\s+(.*)$", s)
             if m:
-                step_objs.append({"orderGroup": int(m.group(1)), "text": m.group(2).strip()})
+                step_text = m.group(2).strip()
+                step_objs.append({"orderGroup": int(m.group(1)), "text": step_text})
             else:
-                step_objs.append({"orderGroup": idx, "text": s})
+                step_text = s
+                step_objs.append({"orderGroup": idx, "text": step_text})
+            if _is_blank(step_text):
+                errs.append(f"{self.id}.{sid}: mechanism() step {idx} cannot be empty or whitespace.")
         if distractors:
-            for d in distractors:
+            for d_idx, d in enumerate(distractors, start=1):
+                if _is_blank(d):
+                    errs.append(f"{self.id}.{sid}: mechanism() distractor {d_idx} cannot be empty or whitespace.")
                 step_objs.append({"text": d.strip(), "isDistractor": True})
         data: dict[str, Any] = {"steps": step_objs}
         if title:
@@ -734,10 +874,17 @@ class Quiz(_ComponentBase):
         if len(buckets) < 2:
             errs.append(f"{self.id}.{sid}: classify() requires at least 2 buckets.")
         bucket_names = [b.strip() for b in buckets.keys()]
+        for b_idx, bname in enumerate(bucket_names, start=1):
+            if _is_blank(bname):
+                errs.append(f"{self.id}.{sid}: classify() bucket {b_idx} name cannot be empty or whitespace.")
         item_objs: list[dict[str, str]] = []
         for bname, items in buckets.items():
             for it in items:
+                if _is_blank(it):
+                    errs.append(f"{self.id}.{sid}: classify() item in bucket '{bname.strip()}' cannot be empty or whitespace.")
                 item_objs.append({"bucket": bname.strip(), "text": it.strip()})
+        if not item_objs:
+            errs.append(f"{self.id}.{sid}: classify() requires at least 1 item across its buckets.")
         data: dict[str, Any] = {"buckets": bucket_names, "items": item_objs}
         if title:
             data["title"] = title
@@ -759,10 +906,18 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if len(pairs) < 2:
             errs.append(f"{self.id}.{sid}: match() requires at least 2 pairs.")
+        pair_objs: list[dict[str, str]] = []
+        for p_idx, (left, right) in enumerate(pairs, start=1):
+            if _is_blank(left) or _is_blank(right):
+                errs.append(f"{self.id}.{sid}: match() pair {p_idx} requires non-empty left and right text.")
+            pair_objs.append({"left": left.strip(), "right": right.strip()})
         data: dict[str, Any] = {
-            "pairs": [{"left": left.strip(), "right": right.strip()} for left, right in pairs]
+            "pairs": pair_objs
         }
         if distractors:
+            for d_idx, d in enumerate(distractors, start=1):
+                if _is_blank(d):
+                    errs.append(f"{self.id}.{sid}: match() distractor {d_idx} cannot be empty or whitespace.")
             data["distractors"] = [d.strip() for d in distractors]
         if title:
             data["title"] = title
@@ -790,12 +945,25 @@ class Quiz(_ComponentBase):
             errs.append(f"{self.id}.{sid}: numeric() requires a non-empty prompt or image.")
         if tolerance_mode not in _TOLERANCE_MODES:
             errs.append(f"{self.id}.{sid}: invalid tolerance_mode '{tolerance_mode}'. Use 'absolute' or 'percent'.")
-        if not math.isfinite(float(tolerance)) or float(tolerance) < 0:
+        try:
+            ans_val = float(answer)
+        except (TypeError, ValueError):
+            ans_val = float("nan")
+        if not math.isfinite(ans_val):
+            errs.append(f"{self.id}.{sid}: numeric() answer must be a finite number (got {answer!r}).")
+        try:
+            tol_val = float(tolerance)
+        except (TypeError, ValueError):
+            tol_val = float("nan")
+        if not math.isfinite(tol_val) or tol_val < 0:
             errs.append(f"{self.id}.{sid}: numeric() tolerance must be a finite number >= 0.")
+        elif tolerance_mode == "percent" and math.isfinite(ans_val):
+            if not math.isfinite(abs(ans_val) * (tol_val / 100.0)):
+                errs.append(f"{self.id}.{sid}: numeric() percent tolerance overflows finite range.")
         data: dict[str, Any] = {
             "prompt": prompt.strip(),
-            "answer": float(answer),
-            "tolerance": float(tolerance),
+            "answer": ans_val,
+            "tolerance": tol_val,
             "toleranceMode": tolerance_mode,
         }
         if unit:
@@ -897,6 +1065,8 @@ class Session:
     def validate(self) -> list[str]:
         errors: list[str] = []
         warnings: list[str] = []
+        if _is_blank(self.title):
+            errors.append("Session title cannot be empty or whitespace.")
         if not self.components:
             errors.append("Session must contain at least one article, quiz, or caseStudy component.")
         seen_comps: set[str] = set()
@@ -936,17 +1106,31 @@ class Session:
 
                 body_text: str | None = None
                 if sp.body_file:
-                    body_path = self.workspace / sp.body_file
-                    if not body_path.exists():
-                        errors.append(f"{comp.id}.{sp.spec_id}: referenced bodyFile '{sp.body_file}' does not exist.")
-                    else:
-                        try:
-                            body_text = body_path.read_text(encoding="utf-8")
-                        except OSError:
-                            body_text = None
+                    body_path = _validate_confined_path(
+                        self.workspace,
+                        sp.body_file,
+                        f"{comp.id}.{sp.spec_id}",
+                        "bodyFile",
+                        errors,
+                    )
+                    if body_path is not None:
+                        if not body_path.exists():
+                            errors.append(f"{comp.id}.{sp.spec_id}: referenced bodyFile '{sp.body_file}' does not exist.")
+                        else:
+                            try:
+                                body_text = body_path.read_text(encoding="utf-8")
+                            except OSError:
+                                body_text = None
 
                 for asset_rel in sp.asset_paths:
-                    if not (self.workspace / asset_rel).exists():
+                    asset_path = _validate_confined_path(
+                        self.workspace,
+                        asset_rel,
+                        f"{comp.id}.{sp.spec_id}",
+                        "asset",
+                        errors,
+                    )
+                    if asset_path is not None and not asset_path.exists():
                         errors.append(f"{comp.id}.{sp.spec_id}: referenced asset '{asset_rel}' does not exist.")
 
                 if sp.topic == "link" and isinstance(sp.data, dict):
@@ -960,17 +1144,17 @@ class Session:
                             errors.append(f"Lint.DuplicateLinkCardId: Duplicate hover link card id '{raw_cid}' already defined in '{first_comp}'.")
                         else:
                             card_owners[cid_key] = (comp.id, raw_cid)
-                else:
-                    texts_to_scan: list[str] = []
-                    if sp.data is not None:
-                        texts_to_scan.extend(self._iter_strings(sp.data))
-                    if body_text:
-                        texts_to_scan.append(body_text)
-                    for txt in texts_to_scan:
-                        for match in _CARD_URI_RE.finditer(txt):
-                            target_id = match.group(1)
-                            referenced_cards.add(target_id.lower())
-                            pending_card_refs.append((f"{comp.id}.{sp.spec_id}", target_id))
+
+                texts_to_scan: list[str] = []
+                if sp.data is not None:
+                    texts_to_scan.extend(self._iter_strings(sp.data))
+                if body_text:
+                    texts_to_scan.append(body_text)
+                for txt in texts_to_scan:
+                    for match in _CARD_URI_RE.finditer(txt):
+                        target_id = match.group(1)
+                        referenced_cards.add(target_id.lower())
+                        pending_card_refs.append((f"{comp.id}.{sp.spec_id}", target_id))
 
         for loc, target_id in pending_card_refs:
             if target_id.lower() not in card_owners:
@@ -1035,7 +1219,7 @@ class Session:
             print(f"[mby_builder warning] {w}", file=sys.stderr)
         out_path = self.workspace / session_path
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
         return out_path
 
     def check(

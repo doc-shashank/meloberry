@@ -41,7 +41,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         Assert.Equal("Lint.Failed", (await export.HandleAsync(new ExportPackageCommand(mcqApply.TargetId))).Error!.Code);
         Assert.Equal("Lint.Failed", (await build.HandleAsync(new BuildWebAppCommand(mcqApply.TargetId))).Error!.Code);
         var fixedMcqApply = (await apply.HandleAsync(new ApplySpecCommand(null,
-            """{"schemaVersion":"0.0","title":"Good Quiz","components":[{"id":"q_good","kind":"quiz","title":"Quiz","specs":[{"id":"s_mcq","topic":"mcq","data":{"text":"2+2?","options":[{"text":"3","isCorrect":false},{"text":"4","isCorrect":true}]}}]}]}""", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Good Quiz","components":[{"id":"q_good","kind":"quiz","title":"Quiz","specs":[{"id":"s_mcq","topic":"mcq","data":{"text":"2+2?","maxOptions":4,"options":[{"text":"3","isCorrect":false},{"text":"4","isCorrect":true}]}}]}]}""", _fx.WorkDir))).Value;
         var fixedLint = (await lint.HandleAsync(new LintCommand(fixedMcqApply.TargetId))).Value;
         Assert.True(fixedLint.IsClean && fixedLint.WarningCount == 1);
 

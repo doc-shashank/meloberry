@@ -23,6 +23,9 @@ public static class SessionTitleValidator
             return new Error("Session.InvalidTitle", "Session title cannot contain path separators ('/', '\\') or '..'.", ErrorType.Validation);
         }
 
+        if (WindowsPathSegmentValidator.IsReservedDeviceName(trimmed))
+            return new Error("Session.InvalidTitle", $"Session title '{trimmed}' cannot be a reserved Windows device name.", ErrorType.Validation);
+
         return trimmed;
     }
 }

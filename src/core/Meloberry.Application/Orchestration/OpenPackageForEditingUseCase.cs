@@ -94,6 +94,35 @@ public sealed class OpenPackageForEditingHandler(
                     Hint: "Pass '--force' to overwrite existing files.");
             }
         }
+        else if (managedSessionId is not null && !command.Force)
+        {
+            var inspectRes = await packageExporter.InspectPackageAsync(
+                fullPkgPath,
+                includeCoverThumbnail: false,
+                checkConflicts: false,
+                destinationDirectory: null,
+                cancellationToken: cancellationToken);
+            if (!inspectRes.IsSuccess)
+                return inspectRes.Error!;
+
+            var inspected = inspectRes.Value;
+            if (!string.Equals(inspected.Kind, "course", StringComparison.OrdinalIgnoreCase))
+            {
+                var sourceSessionId = inspected.Sessions.FirstOrDefault()?.Id ?? inspected.Id;
+                if (!string.IsNullOrWhiteSpace(sourceSessionId))
+                {
+                    var existingEntry = await workspaceRepository.GetCatalogEntryAsync(sourceSessionId, cancellationToken);
+                    if (existingEntry is not null)
+                    {
+                        return new Error(
+                            "Package.SessionConflict",
+                            $"Session '{sourceSessionId}' from package already exists in the managed library.",
+                            ErrorType.Conflict,
+                            Hint: "Pass '--force' to open a new managed copy.");
+                    }
+                }
+            }
+        }
 
         var unpackRes = await packageExporter.UnpackPackageAsync(
             fullPkgPath,

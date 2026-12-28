@@ -29,7 +29,8 @@ public sealed record ApplySpecCommand(
     bool DeferPostPersistLint = false,
     bool SingleFile = false,
     bool SkipInvalid = false,
-    IReadOnlyList<string>? AttachSourcePaths = null);
+    IReadOnlyList<string>? AttachSourcePaths = null,
+    bool FailOnLintErrors = false);
 
 public sealed record ApplySpecResponse(
     string TargetId,
@@ -91,7 +92,8 @@ public sealed class ApplySpecHandler(
                 Verbose: command.Verbose,
                 AssetBaseDirectoryOverride: command.AssetBaseDirectoryOverride,
                 PreParsedSpec: command.PreParsedSpec,
-                ExistingSessionId: command.ExistingSessionId),
+                ExistingSessionId: command.ExistingSessionId,
+                FailOnLintErrors: command.FailOnLintErrors),
             cancellationToken);
 
         if (!applyRes.IsSuccess || command.DryRun)

@@ -23,12 +23,20 @@ public static class WorkspaceIrProjector
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    public static string ProjectSessionToIrJson(StudySession session)
+    public static string ProjectSessionToIrJson(
+        StudySession session,
+        IReadOnlyList<PendingSpecItem>? pendingSpecs = null)
     {
         ArgumentNullException.ThrowIfNull(session);
 
         var components = new JsonArray();
         var usedCompIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var pendingByComp = pendingSpecs is { Count: > 0 }
+            ? pendingSpecs
+                .GroupBy(p => p.ComponentId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.OrderBy(x => x.SortIndex).ToList(), StringComparer.OrdinalIgnoreCase)
+            : null;
 
         foreach (var comp in session.Components.OrderBy(c => c.Index))
         {
@@ -118,6 +126,42 @@ public static class WorkspaceIrProjector
                 }
             }
 
+            if (pendingByComp is not null && pendingByComp.TryGetValue(comp.Id, out var compPending))
+            {
+                foreach (var pending in compPending)
+                {
+                    var topic = pending.Topic;
+                    int n = perTopic.GetValueOrDefault(topic, 0) + 1;
+                    perTopic[topic] = n;
+                    var specId = RefKeyValidator.GenerateSlug(pending.RefKey ?? pending.Id, $"{topic}_{n}", usedSpecIds);
+
+                    var specObj = new JsonObject
+                    {
+                        ["id"] = specId,
+                        ["topic"] = topic
+                    };
+                    if (!string.IsNullOrWhiteSpace(pending.Subtype))
+                        specObj["subtype"] = pending.Subtype;
+                    if (!string.IsNullOrWhiteSpace(pending.Notes))
+                        specObj["notes"] = pending.Notes;
+                    if (!string.IsNullOrWhiteSpace(pending.BodyFile))
+                        specObj["bodyFile"] = pending.BodyFile;
+                    if (!string.IsNullOrWhiteSpace(pending.RawDataJson))
+                    {
+                        try
+                        {
+                            var dataNode = JsonNode.Parse(pending.RawDataJson);
+                            if (dataNode is not null)
+                                specObj["data"] = dataNode;
+                        }
+                        catch { }
+                    }
+                    if (pending.StageIndex > 0)
+                        specObj["stageIndex"] = pending.StageIndex;
+                    specs.Add(specObj);
+                }
+            }
+
             var compObj = new JsonObject
             {
                 ["id"] = compId,
@@ -144,6 +188,10 @@ public static class WorkspaceIrProjector
         };
         if (!string.IsNullOrWhiteSpace(session.Description))
             root["description"] = session.Description.Trim();
+        if (!string.IsNullOrWhiteSpace(session.Subject))
+            root["subject"] = session.Subject.Trim();
+        if (!string.IsNullOrWhiteSpace(session.Topic))
+            root["topic"] = session.Topic.Trim();
         root["components"] = components;
 
         return root.ToJsonString(IndentedOptions);

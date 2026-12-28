@@ -213,6 +213,18 @@ public static partial class MarkdownAssetReferenceExtractor
         if (queryOrHash >= 0)
             trimmed = trimmed[..queryOrHash].Trim();
 
+        if (trimmed.Contains('%'))
+        {
+            try
+            {
+                trimmed = Uri.UnescapeDataString(trimmed);
+            }
+            catch (UriFormatException)
+            {
+                return false;
+            }
+        }
+
         var norm = PathConfinement.NormalizeRelativeAssetPath(trimmed);
         if (string.IsNullOrWhiteSpace(norm))
             return false;
