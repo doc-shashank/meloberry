@@ -494,12 +494,13 @@ public sealed class GuiRpcRouterAndControllersTests
     [Fact]
     public async Task Phase4_ActivateWorkspace_ExternalCliSave_ReorderAndExport()
     {
+        var configDir = Path.GetFileName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
         var cliExe = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "Meloberry.Cli", "debug_win-x64", "mby.exe"));
+            AppContext.BaseDirectory, "..", "..", "Meloberry.Cli", configDir, "mby.exe"));
         if (!File.Exists(cliExe))
         {
             cliExe = Path.GetFullPath(Path.Combine(
-                AppContext.BaseDirectory, "..", "..", "..", "..", "artifacts", "bin", "Meloberry.Cli", "debug_win-x64", "mby.exe"));
+                AppContext.BaseDirectory, "..", "..", "..", "..", "artifacts", "bin", "Meloberry.Cli", configDir, "mby.exe"));
         }
         Assert.True(File.Exists(cliExe), $"Expected CLI executable at '{cliExe}'.");
 
