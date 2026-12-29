@@ -122,9 +122,12 @@ public sealed class StartPairingTicketHandler(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
+        var live = hostService.CurrentStatus;
+        if (!live.IsRunning)
+            return LanSyncErrors.NotRunning();
+
         var config = await deviceStore.GetConfigurationAsync(cancellationToken);
         var fp = await certificateProvider.GetFingerprintSha256Async(cancellationToken);
-        var live = hostService.CurrentStatus;
 
         var host = !string.IsNullOrWhiteSpace(command.Host)
             ? command.Host.Trim()
@@ -132,7 +135,7 @@ public sealed class StartPairingTicketHandler(
 
         int port = command.Port is { } explicitPort && explicitPort > 0
             ? explicitPort
-            : live.IsRunning && live.Port > 0
+            : live.Port > 0
                 ? live.Port
                 : config.Port > 0
                     ? config.Port
@@ -140,7 +143,9 @@ public sealed class StartPairingTicketHandler(
 
         var serverName = !string.IsNullOrWhiteSpace(command.ServerName)
             ? command.ServerName.Trim()
-            : config.ServerName;
+            : string.IsNullOrWhiteSpace(live.ServerName)
+                ? config.ServerName
+                : live.ServerName;
 
         var pin = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
         var ticketId = "pair_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));

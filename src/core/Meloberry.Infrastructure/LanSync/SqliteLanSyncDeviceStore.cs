@@ -31,7 +31,7 @@ public sealed class SqliteLanSyncDeviceStore(
         }
 
         return LanSyncConfiguration.Restore(
-            enabled: true,
+            enabled: false,
             port: LanSyncConfiguration.DefaultPort,
             serverName: GetDefaultServerName(),
             certFingerprintSha256: string.Empty);

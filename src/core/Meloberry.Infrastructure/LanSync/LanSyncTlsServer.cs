@@ -46,14 +46,27 @@ public sealed class LanSyncTlsServer(
 
     private LanSyncHostStatus _status = new(
         IsRunning: false,
-        Enabled: true,
+        Enabled: false,
         Port: LanSyncConfiguration.DefaultPort,
         BindAddress: IPAddress.Any.ToString(),
         LanAddresses: NetworkAddressHelper.GetLocalLanIpv4Strings(),
         ServerName: GetDefaultServerName(),
         CertFingerprintSha256: string.Empty);
 
-    public LanSyncHostStatus CurrentStatus => Volatile.Read(ref _status);
+    public LanSyncHostStatus CurrentStatus
+    {
+        get
+        {
+            var snapshot = Volatile.Read(ref _status);
+            if (!IPAddress.TryParse(snapshot.BindAddress, out var bindIp) || !IPAddress.IsLoopback(bindIp))
+            {
+                var freshAddresses = NetworkAddressHelper.GetLocalLanIpv4Strings();
+                if (freshAddresses.Count > 0)
+                    snapshot = snapshot with { LanAddresses = freshAddresses };
+            }
+            return snapshot;
+        }
+    }
 
     public async Task<Result<LanSyncHostStatus>> StartAsync(
         LanSyncStartOptions? options = null,
@@ -251,15 +264,9 @@ public sealed class LanSyncTlsServer(
 
     private async Task HandleClientAsync(TcpClient client, X509Certificate2 cert, CancellationToken serverCancellationToken)
     {
-        using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(serverCancellationToken);
-        reqCts.CancelAfter(TimeSpan.FromSeconds(120));
-        var ct = reqCts.Token;
-
         try
         {
             client.NoDelay = true;
-            client.ReceiveTimeout = 30_000;
-            client.SendTimeout = 120_000;
 
             await using var ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
             var authOptions = new SslServerAuthenticationOptions
@@ -269,16 +276,23 @@ public sealed class LanSyncTlsServer(
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck
             };
-            await ssl.AuthenticateAsServerAsync(authOptions, ct);
+            using (var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(serverCancellationToken))
+            {
+                handshakeCts.CancelAfter(TimeSpan.FromSeconds(10));
+                await ssl.AuthenticateAsServerAsync(authOptions, handshakeCts.Token);
+            }
 
-            var parsed = await ReadHttpRequestAsync(ssl, ct);
+            var parsed = await ReadHttpRequestAsync(ssl, serverCancellationToken);
+            using var routeCts = CancellationTokenSource.CreateLinkedTokenSource(serverCancellationToken);
+            routeCts.CancelAfter(TimeSpan.FromSeconds(120));
+
             if (parsed.ErrorStatusCode is { } errStatus)
             {
-                await WriteJsonResponseAsync(ssl, errStatus, new { error = parsed.ErrorMessage }, ct);
+                await WriteJsonResponseAsync(ssl, errStatus, new { error = parsed.ErrorMessage }, routeCts.Token);
                 return;
             }
 
-            await RouteRequestAsync(ssl, parsed.Request!, ct);
+            await RouteRequestAsync(ssl, parsed.Request!, routeCts.Token);
         }
         catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or OperationCanceledException or ObjectDisposedException)
         {
@@ -649,10 +663,15 @@ public sealed class LanSyncTlsServer(
         int? ErrorStatusCode = null,
         string? ErrorMessage = null);
 
-    private static async Task<HttpReadResult> ReadHttpRequestAsync(Stream stream, CancellationToken ct)
+    private static async Task<HttpReadResult> ReadHttpRequestAsync(Stream stream, CancellationToken serverCancellationToken)
     {
         var reader = new BufferedHttpStream(stream);
-        var headerBytes = await reader.ReadHeadersAsync(MaxHeaderBytes, ct);
+        byte[]? headerBytes;
+        using (var headerCts = CancellationTokenSource.CreateLinkedTokenSource(serverCancellationToken))
+        {
+            headerCts.CancelAfter(TimeSpan.FromSeconds(15));
+            headerBytes = await reader.ReadHeadersAsync(MaxHeaderBytes, headerCts.Token);
+        }
         if (headerBytes is null)
             return new HttpReadResult(null, 400, "Malformed or oversized HTTP headers.");
 
@@ -697,8 +716,21 @@ public sealed class LanSyncTlsServer(
 
             var name = line[..colon].Trim();
             var val = line[(colon + 1)..].Trim();
+            if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                headers.TryGetValue(name, out var existingCl) &&
+                !string.Equals(existingCl, val, StringComparison.Ordinal))
+            {
+                return new HttpReadResult(null, 400, "Conflicting Content-Length headers.");
+            }
             headers[name] = val;
         }
+
+        if (headers.ContainsKey("Transfer-Encoding") && headers.ContainsKey("Content-Length"))
+            return new HttpReadResult(null, 400, "Conflicting Transfer-Encoding and Content-Length headers.");
+
+        using var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(serverCancellationToken);
+        bodyCts.CancelAfter(TimeSpan.FromSeconds(120));
+        var ct = bodyCts.Token;
 
         if (headers.TryGetValue("Expect", out var expect) &&
             expect.Contains("100-continue", StringComparison.OrdinalIgnoreCase))

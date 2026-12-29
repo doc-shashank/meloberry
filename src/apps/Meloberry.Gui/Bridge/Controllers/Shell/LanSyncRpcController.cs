@@ -49,6 +49,7 @@ public sealed class LanSyncRpcController(
             isRunning = s.IsRunning,
             enabled = s.Enabled,
             port = s.Port,
+            defaultPort = LanSyncConfiguration.DefaultPort,
             bindAddress = s.BindAddress,
             lanAddresses = s.LanAddresses,
             serverName = s.ServerName,
@@ -72,9 +73,11 @@ public sealed class LanSyncRpcController(
         {
             if (!hostService.CurrentStatus.IsRunning)
             {
-                _ = await hostService.StartAsync(
+                var startRes = await hostService.StartAsync(
                     new LanSyncStartOptions(Port: setRes.Value.Port, EnableMdns: true, ServerName: setRes.Value.ServerName),
                     cancellationToken);
+                if (!startRes.IsSuccess)
+                    return startRes.Error!;
             }
         }
         else if (hostService.CurrentStatus.IsRunning)

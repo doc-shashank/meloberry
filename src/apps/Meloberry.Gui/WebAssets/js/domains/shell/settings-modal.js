@@ -205,15 +205,23 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
           <span id="lanSyncStatusPill" class="pill">Checking...</span>
         </div>
         <label class="check-label" style="font-size:12px;">
-          <input type="checkbox" id="lanSyncEnabledToggle" checked />
+          <input type="checkbox" id="lanSyncEnabledToggle" />
           Enable LAN Sync
         </label>
       </div>
-      <div id="lanSyncStatusDetails" class="muted" style="font-size:12px;margin-bottom:10px;">
+      <div id="lanSyncStatusDetails" class="muted" style="font-size:12px;margin-bottom:8px;">
         Sync sessions, review decks, telemetry, and exam targets directly over your local Wi-Fi with pinned self-signed TLS.
       </div>
+      <div class="muted" style="font-size:11px;margin-bottom:10px;">
+        Tip: When enabling LAN Sync for the first time on Windows, allow Meloberry Studio on Private networks in Windows Defender Firewall (TCP port 47821).
+      </div>
+      <div id="lanSyncHostRow" class="hidden row gap-8 wrap" style="margin-bottom:10px;align-items:center;">
+        <label for="lanSyncHostSelect" class="muted" style="font-size:11.5px;">Pairing IP:</label>
+        <select id="lanSyncHostSelect" class="input" style="max-width:220px;padding:4px 8px;font-size:12px;"></select>
+      </div>
       <div class="row gap-8 wrap" style="margin-bottom:10px;">
-        <button id="btnLanSyncPairStart" class="btn btn-xs btn-primary" type="button">Pair Android Device</button>
+        <button id="btnLanSyncPairStart" class="btn btn-xs btn-primary" type="button" disabled>Pair Android Device</button>
+        <button id="btnLanSyncCopyFp" class="btn btn-xs btn-ghost" type="button" disabled>Copy Full Fingerprint</button>
         <button id="btnLanSyncRefresh" class="btn btn-xs btn-ghost" type="button">Refresh</button>
       </div>
       <div id="lanSyncPairingBox" class="hidden" style="border:1px solid var(--border, #d8dee4);border-radius:10px;padding:12px;margin-bottom:10px;">
@@ -224,6 +232,9 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
             <div id="lanSyncPinDisplay" style="font-size:24px;font-weight:700;letter-spacing:4px;font-variant-numeric:tabular-nums;margin:4px 0;">------</div>
             <div id="lanSyncPairMeta" class="muted" style="font-size:11.5px;"></div>
             <div id="lanSyncPairCountdown" class="muted" style="font-size:11.5px;margin-top:4px;font-variant-numeric:tabular-nums;"></div>
+            <div class="row gap-6 wrap" style="margin-top:8px;">
+              <button id="btnLanSyncCopyLink" class="btn btn-xs btn-ghost" type="button">Copy Pairing Link</button>
+            </div>
           </div>
         </div>
       </div>
@@ -674,11 +685,18 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
       if (host) host.textContent = "Open-source notice unavailable.";
     });
 
+  let currentLanSyncStatus = null;
+  let currentPairingTicket = null;
+
   const loadLanSyncState = async () => {
     const pill = body.querySelector("#lanSyncStatusPill");
     const toggle = body.querySelector("#lanSyncEnabledToggle");
     const details = body.querySelector("#lanSyncStatusDetails");
     const listEl = body.querySelector("#lanSyncDevicesList");
+    const pairBtn = body.querySelector("#btnLanSyncPairStart");
+    const copyFpBtn = body.querySelector("#btnLanSyncCopyFp");
+    const hostRow = body.querySelector("#lanSyncHostRow");
+    const hostSelect = body.querySelector("#lanSyncHostSelect");
     if (!pill || !details || !listEl) return;
 
     try {
@@ -688,17 +706,37 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
       ]);
       if (isStale()) return;
 
+      currentLanSyncStatus = status || null;
       const isRunning = Boolean(status?.isRunning);
       const isEnabled = Boolean(status?.enabled);
       if (toggle) toggle.checked = isEnabled;
+      if (pairBtn) pairBtn.disabled = !isRunning;
+
+      const fullFp = status?.certFingerprintSha256 ? String(status.certFingerprintSha256) : "";
+      if (copyFpBtn) copyFpBtn.disabled = !fullFp;
+
+      const lanList = Array.isArray(status?.lanAddresses) ? status.lanAddresses.filter(Boolean) : [];
+      if (hostRow && hostSelect) {
+        if (lanList.length > 1) {
+          const prevSelection = hostSelect.value;
+          hostSelect.innerHTML = lanList
+            .map((ip, idx) => `<option value="${esc(ip)}">${esc(ip)}${idx === 0 ? " (Recommended)" : ""}</option>`)
+            .join("");
+          hostSelect.value = lanList.includes(prevSelection) ? prevSelection : lanList[0];
+          hostRow.classList.remove("hidden");
+        } else {
+          hostSelect.innerHTML = "";
+          hostRow.classList.add("hidden");
+        }
+      }
 
       pill.className = `pill ${isRunning ? "pill-ok" : isEnabled ? "pill-warn" : ""}`;
       pill.textContent = isRunning ? `Listening :${status.port}` : isEnabled ? "Starting / Stopped" : "Disabled";
 
-      const ips = Array.isArray(status?.lanAddresses) ? status.lanAddresses.join(", ") : "";
-      const fpShort = status?.certFingerprintSha256 ? `${String(status.certFingerprintSha256).slice(0, 16)}…` : "—";
+      const ips = lanList.join(", ");
+      const fpShort = fullFp ? `${fullFp.slice(0, 16)}…` : "—";
       details.innerHTML = isRunning
-        ? `Host: <strong>${esc(status.serverName || "Meloberry Studio")}</strong> · LAN: <code>${esc(ips || "127.0.0.1")}:${esc(status.port)}</code> · Cert FP: <code>${esc(fpShort)}</code>`
+        ? `Host: <strong>${esc(status.serverName || "Meloberry Studio")}</strong> · LAN: <code>${esc(ips || "127.0.0.1")}:${esc(status.port)}</code> · Cert FP: <code title="${esc(fullFp)}">${esc(fpShort)}</code>`
         : esc(status?.lastError || (isEnabled ? "LAN Sync server is not currently listening." : "LAN Sync is disabled. Turn it on to pair Android devices."));
 
       const devices = Array.isArray(devResp?.devices) ? devResp.devices : [];
@@ -738,6 +776,9 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
       }
     } catch {
       if (isStale()) return;
+      currentLanSyncStatus = null;
+      if (pairBtn) pairBtn.disabled = true;
+      if (copyFpBtn) copyFpBtn.disabled = true;
       pill.className = "pill";
       pill.textContent = "Unavailable";
       listEl.textContent = "LAN Sync status unavailable.";
@@ -745,38 +786,61 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
   };
 
   body.querySelector("#lanSyncEnabledToggle")?.addEventListener("change", async (e) => {
-    const enabled = Boolean(e.currentTarget.checked);
-    e.currentTarget.disabled = true;
+    const toggleEl = e.currentTarget;
+    const enabled = Boolean(toggleEl.checked);
+    toggleEl.disabled = true;
     try {
       await rpc.call("lansync.toggle", { enabled });
       toast(enabled ? "LAN Sync enabled." : "LAN Sync disabled.", "ok");
       if (!enabled) {
         clearPairCountdown();
+        currentPairingTicket = null;
         body.querySelector("#lanSyncPairingBox")?.classList.add("hidden");
       }
       if (!isStale()) await loadLanSyncState();
     } catch (err) {
       toast(err.message, "error");
+      if (!isStale()) await loadLanSyncState();
     } finally {
-      if (!isStale() && e.currentTarget) e.currentTarget.disabled = false;
+      if (!isStale() && toggleEl) toggleEl.disabled = false;
     }
   });
 
   body.querySelector("#btnLanSyncRefresh")?.addEventListener("click", () => void loadLanSyncState());
 
+  body.querySelector("#btnLanSyncCopyFp")?.addEventListener("click", async () => {
+    const fp = currentLanSyncStatus?.certFingerprintSha256 ? String(currentLanSyncStatus.certFingerprintSha256) : "";
+    if (!fp) return;
+    if (await copyToClipboard(fp)) toast("Full 64-character certificate fingerprint copied.", "ok");
+    else toast("Could not copy certificate fingerprint.", "warn");
+  });
+
+  body.querySelector("#btnLanSyncCopyLink")?.addEventListener("click", async () => {
+    const qrUri = currentPairingTicket?.qrUri ? String(currentPairingTicket.qrUri) : "";
+    if (!qrUri) return;
+    if (await copyToClipboard(qrUri)) toast("Pairing link copied to clipboard.", "ok");
+    else toast("Could not copy pairing link.", "warn");
+  });
+
   body.querySelector("#btnLanSyncPairStart")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      const ticket = await rpc.call("lansync.pair.start", {});
+      const hostSelect = body.querySelector("#lanSyncHostSelect");
+      const selectedHost = hostSelect && !body.querySelector("#lanSyncHostRow")?.classList.contains("hidden")
+        ? hostSelect.value
+        : "";
+      const params = selectedHost ? { host: selectedHost } : {};
+      const ticket = await rpc.call("lansync.pair.start", params);
       if (isStale()) return;
+      currentPairingTicket = ticket || null;
       const box = body.querySelector("#lanSyncPairingBox");
       const qrHost = body.querySelector("#lanSyncQrHost");
       const pinEl = body.querySelector("#lanSyncPinDisplay");
       const metaEl = body.querySelector("#lanSyncPairMeta");
       const countEl = body.querySelector("#lanSyncPairCountdown");
       if (box && qrHost && pinEl && metaEl && countEl) {
-        const svg = renderQrSvg(ticket?.qrUri || "", { pixelSize: 164, quietZone: 3 });
+        const svg = renderQrSvg(ticket?.qrUri || "", { pixelSize: 164, quietZone: 4 });
         qrHost.innerHTML = svg || `<div class="muted" style="font-size:11px;padding:12px;">QR unavailable</div>`;
         pinEl.textContent = String(ticket?.pin || "------");
         metaEl.textContent = `${ticket?.host || ""}:${ticket?.port || ""}`;
@@ -804,7 +868,7 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
     } catch (err) {
       toast(err.message, "error");
     } finally {
-      if (!isStale()) btn.disabled = false;
+      if (!isStale()) btn.disabled = !Boolean(currentLanSyncStatus?.isRunning);
     }
   });
 

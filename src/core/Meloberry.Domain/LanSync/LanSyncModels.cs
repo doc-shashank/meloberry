@@ -102,7 +102,7 @@ public sealed class LanSyncConfiguration
     public string CertFingerprintSha256 { get; private set; }
 
     public static Result<LanSyncConfiguration> Create(
-        bool enabled = true,
+        bool enabled = false,
         int port = DefaultPort,
         string serverName = "Meloberry Studio",
         string certFingerprintSha256 = "")
@@ -153,6 +153,8 @@ public sealed class LanSyncConfiguration
 public sealed class PairingTicket
 {
     public const int MaxFailedAttempts = 5;
+    public const int MaxQrServerNameLength = 32;
+    public const int MaxQrEscapedNameBytes = 96;
     public static readonly TimeSpan DefaultExpiry = TimeSpan.FromSeconds(120);
 
     private PairingTicket(
@@ -273,8 +275,36 @@ public sealed class PairingTicket
         int port,
         string pin,
         string certFingerprintSha256,
-        string serverName) =>
-        $"meloberry://pair?v=1&host={Uri.EscapeDataString(host)}&port={port}&pin={pin}&fp={certFingerprintSha256}&name={Uri.EscapeDataString(serverName)}";
+        string serverName)
+    {
+        var cappedName = CapServerNameForQr(serverName);
+        return $"meloberry://pair?v=1&host={Uri.EscapeDataString(host)}&port={port}&pin={pin}&fp={certFingerprintSha256}&name={Uri.EscapeDataString(cappedName)}";
+    }
+
+    private static string CapServerNameForQr(string serverName)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(serverName) ? "Meloberry Studio" : serverName.Trim();
+        var sb = new System.Text.StringBuilder(Math.Min(trimmed.Length, MaxQrServerNameLength));
+        int runeCount = 0;
+        int escapedBytes = 0;
+
+        foreach (var rune in trimmed.EnumerateRunes())
+        {
+            if (runeCount >= MaxQrServerNameLength)
+                break;
+
+            var piece = rune.ToString();
+            int pieceEscapedLen = Uri.EscapeDataString(piece).Length;
+            if (escapedBytes + pieceEscapedLen > MaxQrEscapedNameBytes)
+                break;
+
+            sb.Append(piece);
+            runeCount++;
+            escapedBytes += pieceEscapedLen;
+        }
+
+        return sb.Length > 0 ? sb.ToString() : "Meloberry Studio";
+    }
 }
 
 public static class LanSyncErrors

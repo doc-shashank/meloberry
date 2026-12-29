@@ -1,8 +1,12 @@
 using System.Text.Json;
+using Meloberry.Application.LanSync;
+using Meloberry.Domain.Kernel;
+using Meloberry.Domain.LanSync;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
 using Meloberry.Gui.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 using static Meloberry.GuiTests.GuiBugfixTestSupport;
 
@@ -74,12 +78,38 @@ public sealed class LanSyncGuiContractTests : IDisposable
     }
 
     [Fact]
+    public async Task LanSyncRpcController_RejectsPairStartWhenStopped_AndPropagatesToggleStartErrors()
+    {
+        var services = new ServiceCollection();
+        services.AddMeloberryGui(opts => opts.AppDataDirectory = _tempAppData);
+        services.AddSingleton<IWebMessageTransport, StubTransport>();
+        services.AddSingleton<IShellWindowBridge, StubShellWindowBridge>();
+        services.Replace(ServiceDescriptor.Singleton<ILanSyncHostService>(new FailingLanSyncHostService()));
+
+        using var provider = services.BuildServiceProvider();
+        using var router = provider.GetRequiredService<RpcRouter>();
+
+        var pairResp = await router.DispatchAsync(JsonSerializer.Serialize(new { id = "1", method = "lansync.pair.start", @params = new { } }));
+        Assert.False(pairResp.Ok);
+        Assert.Equal("LanSync.NotRunning", pairResp.Error?.Code);
+
+        var toggleResp = await router.DispatchAsync(JsonSerializer.Serialize(new { id = "2", method = "lansync.toggle", @params = new { enabled = true } }));
+        Assert.False(toggleResp.Ok);
+        Assert.Equal("LanSync.StartFailed", toggleResp.Error?.Code);
+    }
+
+    [Fact]
     public void SettingsModal_ContainsAndroidCompanionLanSyncControls()
     {
         var js = ReadGuiWebAsset("js", "domains", "shell", "settings-modal.js");
         Assert.Contains("lansync.status", js, StringComparison.Ordinal);
         Assert.Contains("lansync.pair.start", js, StringComparison.Ordinal);
         Assert.Contains("lansync.devices.revoke", js, StringComparison.Ordinal);
+        Assert.Contains("lanSyncHostSelect", js, StringComparison.Ordinal);
+        Assert.Contains("btnLanSyncCopyFp", js, StringComparison.Ordinal);
+        Assert.Contains("btnLanSyncCopyLink", js, StringComparison.Ordinal);
+        Assert.Contains("quietZone: 4", js, StringComparison.Ordinal);
+        Assert.Contains("Windows Defender Firewall", js, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -112,5 +142,23 @@ public sealed class LanSyncGuiContractTests : IDisposable
         public string? ShowFolderDialog(string? title) => null;
         public bool OpenInExplorer(string path) => false;
         public bool OpenFile(string path) => false;
+    }
+
+    private sealed class FailingLanSyncHostService : ILanSyncHostService
+    {
+        public LanSyncHostStatus CurrentStatus { get; } = new(
+            IsRunning: false,
+            Enabled: false,
+            Port: LanSyncConfiguration.DefaultPort,
+            BindAddress: "0.0.0.0",
+            LanAddresses: ["192.168.1.42"],
+            ServerName: "Test Studio",
+            CertFingerprintSha256: string.Empty,
+            LastError: "Port blocked");
+
+        public Task<Result<LanSyncHostStatus>> StartAsync(LanSyncStartOptions? options = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result<LanSyncHostStatus>.Failure(LanSyncErrors.StartFailed("Port blocked")));
+
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

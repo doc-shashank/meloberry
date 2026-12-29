@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -30,8 +31,17 @@ public sealed class LanSyncOrchestrator(
     TimeProvider timeProvider) : ILanSyncOrchestrator
 {
     private sealed record TelemetryBatchPayload(IReadOnlyList<SessionAnalysisReport>? Reports);
-    private sealed record DeckRequestPayload(string? Mode, int? Limit, string? WorkspaceId, bool? LeechesOnly);
     private sealed record ExamTargetRequestPayload(string? ExamName, DateTimeOffset? TargetDateUtc, int? DailyCap);
+    private sealed record CachedSessionHashEntry(
+        string StorageFingerprint,
+        string Name,
+        string? Description,
+        string Subject,
+        string Topic,
+        string ContentHashSha256);
+
+    private static readonly ConcurrentDictionary<string, CachedSessionHashEntry> SessionHashCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan RacyCleanGuardWindow = TimeSpan.FromSeconds(2);
 
     private static readonly JsonSerializerOptions WebReadOptions = new(JsonSerializerDefaults.Web)
     {
@@ -56,27 +66,76 @@ public sealed class LanSyncOrchestrator(
             return listRes.Error!;
 
         var sessions = new List<LanCatalogSessionDto>();
+        var activeSafeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+
         foreach (var item in listRes.Value)
         {
             if (!string.Equals(item.Status, "Active", StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            activeSafeIds.Add(SanitizeFileNameSegment(item.Id));
+
+            var snapshot = BuildStorageSnapshot(item.Id, item.StorageDirectory, item.UpdatedAtUtc, nowUtc);
+            var cacheKey = $"{item.Id}\0{item.StorageDirectory}";
+
+            if (snapshot.CanUseCache &&
+                SessionHashCache.TryGetValue(cacheKey, out var cached) &&
+                string.Equals(cached.StorageFingerprint, snapshot.Fingerprint, StringComparison.Ordinal))
+            {
+                sessions.Add(new LanCatalogSessionDto(
+                    SessionId: item.Id,
+                    Name: cached.Name,
+                    Description: cached.Description,
+                    Subject: cached.Subject,
+                    Topic: cached.Topic,
+                    ArticleCount: item.ArticleCount,
+                    QuestionCount: item.QuestionCount,
+                    UpdatedAtUtc: item.UpdatedAtUtc,
+                    ContentHashSha256: cached.ContentHashSha256));
+                continue;
+            }
+
             var found = await workspaceRepository.FindSessionAsync(item.Id, cancellationToken);
-            var contentHash = ComputeSessionContentHash(item, found?.Session);
+            var resolvedStorageDir = !string.IsNullOrWhiteSpace(found?.StorageDirectory)
+                ? found.StorageDirectory
+                : item.StorageDirectory;
+            var contentHash = ComputeSessionContentHash(item, found?.Session, resolvedStorageDir);
+
+            var resolvedName = !string.IsNullOrWhiteSpace(found?.Session.Name)
+                ? found.Session.Name
+                : (!string.IsNullOrWhiteSpace(item.Title) ? item.Title : item.Id);
+            var resolvedDescription = found?.Session.Description ?? item.Description;
+            var resolvedSubject = found?.Session.Subject ?? item.Subject;
+            var resolvedTopic = found?.Session.Topic ?? item.Topic;
+
+            if (snapshot.CanUseCache)
+            {
+                if (SessionHashCache.Count > 2048)
+                    SessionHashCache.Clear();
+
+                SessionHashCache[cacheKey] = new CachedSessionHashEntry(
+                    snapshot.Fingerprint,
+                    resolvedName,
+                    resolvedDescription,
+                    resolvedSubject,
+                    resolvedTopic,
+                    contentHash);
+            }
 
             sessions.Add(new LanCatalogSessionDto(
                 SessionId: item.Id,
-                Name: !string.IsNullOrWhiteSpace(found?.Session.Name)
-                    ? found.Session.Name
-                    : (!string.IsNullOrWhiteSpace(item.Title) ? item.Title : item.Id),
-                Description: found?.Session.Description ?? item.Description,
-                Subject: found?.Session.Subject ?? item.Subject,
-                Topic: found?.Session.Topic ?? item.Topic,
+                Name: resolvedName,
+                Description: resolvedDescription,
+                Subject: resolvedSubject,
+                Topic: resolvedTopic,
                 ArticleCount: item.ArticleCount,
                 QuestionCount: item.QuestionCount,
                 UpdatedAtUtc: item.UpdatedAtUtc,
                 ContentHashSha256: contentHash));
         }
+
+        PruneOrphanedPackageCacheEntries(GetPackageCacheDirectory(), activeSafeIds);
 
         return new LanCatalogResponse(sessions, timeProvider.GetUtcNow());
     }
@@ -96,7 +155,8 @@ public sealed class LanSyncOrchestrator(
         var catalogEntry = await workspaceRepository.GetCatalogEntryAsync(trimmedId, cancellationToken);
         var contentHash = ComputeSessionContentHash(
             catalogEntry ?? new WorkspaceListItem(trimmedId, "session", "session", found.StorageDirectory, 0),
-            found.Session);
+            found.Session,
+            found.StorageDirectory);
 
         var cacheDir = GetPackageCacheDirectory();
         Directory.CreateDirectory(cacheDir);
@@ -106,6 +166,7 @@ public sealed class LanSyncOrchestrator(
 
         if (File.Exists(cachedPath))
         {
+            EvictStaleSessionCacheEntries(cacheDir, safeId, cachedPath);
             var info = new FileInfo(cachedPath);
             return new LanPackageStreamResult(cachedPath, $"{safeId}.mbypkg", $"\"{contentHash}\"", info.Length, DeleteAfterSend: false);
         }
@@ -135,6 +196,8 @@ public sealed class LanSyncOrchestrator(
                 // Another concurrent export completed and populated the same content-hashed cache entry.
                 TryDeleteFile(actualPath);
             }
+
+            EvictStaleSessionCacheEntries(cacheDir, safeId, cachedPath);
 
             var finalInfo = new FileInfo(cachedPath);
             return new LanPackageStreamResult(cachedPath, $"{safeId}.mbypkg", $"\"{contentHash}\"", finalInfo.Length, DeleteAfterSend: false);
@@ -335,24 +398,76 @@ public sealed class LanSyncOrchestrator(
         return new LanExamTargetDeleteResponse(workspaceId.Trim(), res.Value);
     }
 
-    public static (string Mode, int Limit, string? WorkspaceId, bool LeechesOnly) ParseDeckRequest(string rawJson)
-    {
-        if (string.IsNullOrWhiteSpace(rawJson))
-            return ("review", 30, null, false);
-
-        var parsed = JsonSerializer.Deserialize<DeckRequestPayload>(rawJson, WebReadOptions);
-        return (
-            parsed?.Mode ?? "review",
-            parsed?.Limit ?? 30,
-            parsed?.WorkspaceId,
-            parsed?.LeechesOnly ?? false);
-    }
-
     private string GetPackageCacheDirectory() =>
         Path.Combine(storagePathProvider.AppDataDirectory, "lan_sync", "pkg_cache");
 
-    private static string ComputeSessionContentHash(WorkspaceListItem item, StudySession? session)
+    private readonly record struct StorageSnapshot(string Fingerprint, bool CanUseCache);
+
+    private static StorageSnapshot BuildStorageSnapshot(
+        string sessionId,
+        string? storageDirectory,
+        DateTimeOffset? catalogUpdatedAtUtc,
+        DateTime nowUtc)
     {
+        if (string.IsNullOrWhiteSpace(storageDirectory) || !Directory.Exists(storageDirectory))
+            return new StorageSnapshot(string.Empty, CanUseCache: false);
+
+        var sb = new StringBuilder();
+        sb.Append(catalogUpdatedAtUtc?.UtcTicks ?? 0).Append('|');
+
+        bool canUseCache = true;
+        var dbPath = Path.Combine(storageDirectory, $"{sessionId}.db");
+        AppendFileStamp(sb, "db", dbPath, nowUtc, ref canUseCache);
+        AppendFileStamp(sb, "wal", dbPath + "-wal", nowUtc, ref canUseCache);
+
+        foreach (var (relativePath, fullPath) in EnumerateConfinedAssetFiles(storageDirectory))
+        {
+            AppendFileStamp(sb, relativePath, fullPath, nowUtc, ref canUseCache);
+        }
+
+        return new StorageSnapshot(sb.ToString(), canUseCache);
+    }
+
+    private static void AppendFileStamp(
+        StringBuilder sb,
+        string label,
+        string fullPath,
+        DateTime nowUtc,
+        ref bool canUseCache)
+    {
+        try
+        {
+            var info = new FileInfo(fullPath);
+            if (!info.Exists)
+            {
+                sb.Append(label).Append(":missing;");
+                return;
+            }
+
+            var lastWriteUtc = info.LastWriteTimeUtc;
+            if ((nowUtc - lastWriteUtc).Duration() < RacyCleanGuardWindow)
+                canUseCache = false;
+
+            sb.Append(label)
+                .Append(':')
+                .Append(info.Length)
+                .Append(':')
+                .Append(lastWriteUtc.Ticks)
+                .Append(';');
+        }
+        catch
+        {
+            canUseCache = false;
+        }
+    }
+
+    private static string ComputeSessionContentHash(
+        WorkspaceListItem item,
+        StudySession? session,
+        string? storageDirectory)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
         string material;
         if (session is not null)
         {
@@ -364,7 +479,157 @@ public sealed class LanSyncOrchestrator(
             material = $"{item.Id}\n{item.Title}\n{item.Description}\n{item.Subject}\n{item.Topic}\n{item.ArticleCount}\n{item.QuestionCount}\n{item.UpdatedAtUtc:O}";
         }
 
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
+        AppendUtf8(hash, material);
+
+        if (!string.IsNullOrWhiteSpace(storageDirectory) && Directory.Exists(storageDirectory))
+        {
+            byte[] buffer = new byte[16 * 1024];
+            foreach (var (relativePath, fullPath) in EnumerateConfinedAssetFiles(storageDirectory))
+            {
+                try
+                {
+                    using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    AppendUtf8(hash, $"\nasset:{relativePath}:{stream.Length}:");
+                    int read;
+                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        hash.AppendData(buffer, 0, read);
+                    }
+                }
+                catch
+                {
+                    // Skip transiently inaccessible files without failing catalog enumeration.
+                }
+            }
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    private static List<(string RelativePath, string FullPath)> EnumerateConfinedAssetFiles(string storageDirectory)
+    {
+        var results = new List<(string RelativePath, string FullPath)>();
+        var fullRoot = Path.GetFullPath(storageDirectory);
+        var rootPrefix = fullRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? fullRoot
+            : fullRoot + Path.DirectorySeparatorChar;
+
+        var options = new EnumerationOptions
+        {
+            IgnoreInaccessible = true,
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+
+        try
+        {
+            foreach (var fullPath in Directory.EnumerateFiles(fullRoot, "*", options))
+            {
+                var normalizedFull = Path.GetFullPath(fullPath);
+                if (!normalizedFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var fileName = Path.GetFileName(normalizedFull);
+                if (IsExcludedStorageFile(fileName))
+                    continue;
+
+                var relative = Path.GetRelativePath(fullRoot, normalizedFull).Replace('\\', '/');
+                results.Add((relative, normalizedFull));
+            }
+        }
+        catch
+        {
+            // Directory removed or inaccessible concurrently.
+        }
+
+        results.Sort((a, b) => StringComparer.Ordinal.Compare(a.RelativePath, b.RelativePath));
+        return results;
+    }
+
+    private static bool IsExcludedStorageFile(string fileName) =>
+        fileName.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||
+        fileName.EndsWith(".db-wal", StringComparison.OrdinalIgnoreCase) ||
+        fileName.EndsWith(".db-shm", StringComparison.OrdinalIgnoreCase) ||
+        fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+        fileName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase);
+
+    private static void AppendUtf8(IncrementalHash hash, string text) =>
+        hash.AppendData(Encoding.UTF8.GetBytes(text));
+
+    private static void EvictStaleSessionCacheEntries(string cacheDir, string safeId, string currentCachedPath)
+    {
+        if (!Directory.Exists(cacheDir))
+            return;
+
+        try
+        {
+            var normalizedCurrent = Path.GetFullPath(currentCachedPath);
+            foreach (var file in Directory.EnumerateFiles(cacheDir, "*.mbypkg", SearchOption.TopDirectoryOnly))
+            {
+                if (!TryExtractCacheSessionPrefix(Path.GetFileName(file), out var prefix))
+                    continue;
+
+                if (!string.Equals(prefix, safeId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!string.Equals(Path.GetFullPath(file), normalizedCurrent, StringComparison.OrdinalIgnoreCase))
+                    TryDeleteFile(file);
+            }
+        }
+        catch
+        {
+            // Best-effort cache eviction.
+        }
+    }
+
+    private static void PruneOrphanedPackageCacheEntries(string cacheDir, HashSet<string> activeSafeIds)
+    {
+        if (!Directory.Exists(cacheDir))
+            return;
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(cacheDir, "*.mbypkg", SearchOption.TopDirectoryOnly))
+            {
+                if (!TryExtractCacheSessionPrefix(Path.GetFileName(file), out var prefix))
+                    continue;
+
+                if (!activeSafeIds.Contains(prefix))
+                    TryDeleteFile(file);
+            }
+        }
+        catch
+        {
+            // Best-effort orphan cleanup.
+        }
+    }
+
+    private static bool TryExtractCacheSessionPrefix(string fileName, out string safeSessionPrefix)
+    {
+        safeSessionPrefix = string.Empty;
+        const string suffix = ".mbypkg";
+        const int hashHexLength = 64;
+
+        if (!fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var stem = fileName.AsSpan(0, fileName.Length - suffix.Length);
+        if (stem.Length <= hashHexLength + 1)
+            return false;
+
+        int sepIndex = stem.Length - hashHexLength - 1;
+        if (stem[sepIndex] != '_')
+            return false;
+
+        var hexPart = stem[(sepIndex + 1)..];
+        for (int i = 0; i < hexPart.Length; i++)
+        {
+            if (!Uri.IsHexDigit(hexPart[i]))
+                return false;
+        }
+
+        safeSessionPrefix = stem[..sepIndex].ToString();
+        return safeSessionPrefix.Length > 0;
     }
 
     private static string SanitizeFileNameSegment(string value)

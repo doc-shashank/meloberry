@@ -11,7 +11,7 @@ public sealed class LanSyncAppSettingsSchemaContributor : IAppSettingsSchemaCont
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS LanSyncConfig (
                 Id INTEGER PRIMARY KEY CHECK (Id = 1),
-                Enabled INTEGER NOT NULL DEFAULT 1,
+                Enabled INTEGER NOT NULL DEFAULT 0,
                 Port INTEGER NOT NULL DEFAULT 47821,
                 ServerName TEXT NOT NULL,
                 UpdatedAtUtc TEXT NOT NULL

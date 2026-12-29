@@ -7,9 +7,18 @@ using Meloberry.Application.LanSync;
 
 namespace Meloberry.Infrastructure.LanSync;
 
+[Flags]
+internal enum MdnsQueryMatch
+{
+    None = 0,
+    ServiceInstance = 1,
+    ServiceEnumeration = 2
+}
+
 public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null) : IMdnsAdvertiser, IDisposable
 {
     public const string ServiceType = "_meloberry._tcp.local";
+    public const string ServiceEnumerationName = "_services._dns-sd._udp.local";
     private const string MulticastIp = "224.0.0.251";
     private const int MdnsPort = 5353;
 
@@ -17,6 +26,8 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
     private UdpClient? _udpClient;
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
+    private IPEndPoint? _multicastEndpoint;
+    private byte[]? _goodbyePacket;
     private bool _isAdvertising;
 
     public bool IsAdvertising
@@ -54,18 +65,42 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
             udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             udp.Client.MulticastLoopback = true;
             udp.Client.Bind(new IPEndPoint(IPAddress.Any, MdnsPort));
-            udp.JoinMulticastGroup(IPAddress.Parse(MulticastIp));
 
-            var responsePacket = BuildAnnouncementPacket(safeInstance, hostLabel, port, displayServerName, fpPrefix, parsedIps);
+            var multicastAddr = IPAddress.Parse(MulticastIp);
+            bool joinedAny = false;
+            foreach (var localIp in parsedIps)
+            {
+                try
+                {
+                    udp.JoinMulticastGroup(multicastAddr, localIp);
+                    joinedAny = true;
+                }
+                catch (SocketException)
+                {
+                    // Skip interfaces that reject multicast membership and try others.
+                }
+            }
+            if (!joinedAny)
+            {
+                udp.JoinMulticastGroup(multicastAddr);
+            }
+
+            var responsePacket = BuildAnnouncementPacket(safeInstance, hostLabel, port, displayServerName, fpPrefix, parsedIps, ttl: 120);
+            var goodbyePacket = BuildAnnouncementPacket(safeInstance, hostLabel, port, displayServerName, fpPrefix, parsedIps, ttl: 0);
+            var enumerationPacket = BuildServiceEnumerationPacket(ttl: 120);
             var cts = new CancellationTokenSource();
-            var multicastEndpoint = new IPEndPoint(IPAddress.Parse(MulticastIp), MdnsPort);
+            var multicastEndpoint = new IPEndPoint(multicastAddr, MdnsPort);
 
             lock (_gate)
             {
                 _udpClient = udp;
                 _cts = cts;
+                _multicastEndpoint = multicastEndpoint;
+                _goodbyePacket = goodbyePacket;
                 _isAdvertising = true;
-                _listenTask = Task.Run(() => RunResponderLoopAsync(udp, multicastEndpoint, responsePacket, cts.Token), CancellationToken.None);
+                _listenTask = Task.Run(
+                    () => RunResponderLoopAsync(udp, multicastEndpoint, responsePacket, enumerationPacket, cts.Token),
+                    CancellationToken.None);
             }
 
             try
@@ -92,16 +127,34 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
         UdpClient? udp;
         CancellationTokenSource? cts;
         Task? task;
+        IPEndPoint? multicastEndpoint;
+        byte[]? goodbyePacket;
 
         lock (_gate)
         {
             udp = _udpClient;
             cts = _cts;
             task = _listenTask;
+            multicastEndpoint = _multicastEndpoint;
+            goodbyePacket = _goodbyePacket;
             _udpClient = null;
             _cts = null;
             _listenTask = null;
+            _multicastEndpoint = null;
+            _goodbyePacket = null;
             _isAdvertising = false;
+        }
+
+        if (udp is not null && multicastEndpoint is not null && goodbyePacket is not null)
+        {
+            try
+            {
+                _ = udp.Send(goodbyePacket, goodbyePacket.Length, multicastEndpoint);
+            }
+            catch
+            {
+                // Best-effort TTL=0 goodbye announcement before socket teardown.
+            }
         }
 
         if (cts is not null)
@@ -122,6 +175,7 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
         UdpClient udp,
         IPEndPoint multicastEndpoint,
         byte[] responsePacket,
+        byte[] enumerationPacket,
         CancellationToken cancellationToken)
     {
         try
@@ -129,7 +183,12 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
             while (!cancellationToken.IsCancellationRequested)
             {
                 var received = await udp.ReceiveAsync(cancellationToken);
-                if (IsQueryForMeloberry(received.Buffer))
+                var match = ClassifyQuery(received.Buffer);
+                if (match.HasFlag(MdnsQueryMatch.ServiceEnumeration))
+                {
+                    await udp.SendAsync(enumerationPacket, multicastEndpoint, cancellationToken);
+                }
+                if (match.HasFlag(MdnsQueryMatch.ServiceInstance))
                 {
                     await udp.SendAsync(responsePacket, multicastEndpoint, cancellationToken);
                 }
@@ -141,70 +200,111 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
         }
     }
 
-    private static bool IsQueryForMeloberry(byte[] buffer)
+    internal static bool IsQueryForMeloberry(byte[] buffer) =>
+        ClassifyQuery(buffer) != MdnsQueryMatch.None;
+
+    internal static MdnsQueryMatch ClassifyQuery(byte[] buffer)
     {
         if (buffer.Length < 12)
-            return false;
+            return MdnsQueryMatch.None;
 
         ushort flags = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2, 2));
         if ((flags & 0x8000) != 0) // Ignore DNS responses (QR=1).
-            return false;
+            return MdnsQueryMatch.None;
 
         ushort qdCount = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(4, 2));
         int offset = 12;
+        var match = MdnsQueryMatch.None;
         for (int i = 0; i < Math.Min(qdCount, (ushort)16); i++)
         {
             var qName = ReadDnsName(buffer, ref offset);
             if (qName is null || offset + 4 > buffer.Length)
-                return false;
+                return match;
 
             offset += 4; // QTYPE + QCLASS
-            if (string.Equals(qName, ServiceType, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(qName, "_services._dns-sd._udp.local", StringComparison.OrdinalIgnoreCase) ||
-                qName.EndsWith("." + ServiceType, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(qName, ServiceEnumerationName, StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                match |= MdnsQueryMatch.ServiceEnumeration;
+            }
+            else if (string.Equals(qName, ServiceType, StringComparison.OrdinalIgnoreCase) ||
+                     qName.EndsWith("." + ServiceType, StringComparison.OrdinalIgnoreCase))
+            {
+                match |= MdnsQueryMatch.ServiceInstance;
             }
         }
 
-        return false;
+        return match;
     }
 
     private static string? ReadDnsName(byte[] buffer, ref int offset)
     {
         var labels = new List<string>();
+        int current = offset;
+        bool jumped = false;
+        int jumps = 0;
         int guard = 0;
-        while (offset < buffer.Length && guard++ < 64)
-        {
-            byte len = buffer[offset++];
-            if (len == 0)
-                return string.Join('.', labels);
 
-            if ((len & 0xC0) == 0xC0)
+        while (current < buffer.Length && guard++ < 128)
+        {
+            byte len = buffer[current++];
+            if (len == 0)
             {
-                if (offset >= buffer.Length)
-                    return null;
-                offset++; // Skip pointer low byte; stop reading this question name cleanly.
+                if (!jumped)
+                    offset = current;
                 return string.Join('.', labels);
             }
 
-            if (offset + len > buffer.Length)
+            if ((len & 0xC0) == 0xC0)
+            {
+                if (current >= buffer.Length)
+                    return null;
+                int ptr = ((len & 0x3F) << 8) | buffer[current++];
+                if (ptr >= buffer.Length || ++jumps > 16)
+                    return null;
+                if (!jumped)
+                {
+                    offset = current;
+                    jumped = true;
+                }
+                current = ptr;
+                continue;
+            }
+
+            if ((len & 0xC0) != 0)
                 return null;
 
-            labels.Add(Encoding.UTF8.GetString(buffer, offset, len));
-            offset += len;
+            if (current + len > buffer.Length)
+                return null;
+
+            labels.Add(Encoding.UTF8.GetString(buffer, current, len));
+            current += len;
         }
 
         return null;
     }
 
-    private static byte[] BuildAnnouncementPacket(
+    internal static byte[] BuildServiceEnumerationPacket(uint ttl = 120)
+    {
+        using var ms = new MemoryStream(128);
+        Span<byte> header = stackalloc byte[12];
+        BinaryPrimitives.WriteUInt16BigEndian(header[2..4], 0x8400);
+        BinaryPrimitives.WriteUInt16BigEndian(header[6..8], 1);
+        ms.Write(header);
+
+        WriteRecord(ms, ServiceEnumerationName, type: 12, cacheFlush: false, ttl: ttl, rdata =>
+            WriteDnsName(rdata, ServiceType));
+
+        return ms.ToArray();
+    }
+
+    internal static byte[] BuildAnnouncementPacket(
         string instanceLabel,
         string hostLabel,
         int port,
         string serverName,
         string fpPrefix,
-        IReadOnlyList<IPAddress> ipv4Addresses)
+        IReadOnlyList<IPAddress> ipv4Addresses,
+        uint ttl = 120)
     {
         var instanceFqdn = $"{instanceLabel}.{ServiceType}";
         var hostFqdn = $"{hostLabel}.local";
@@ -218,11 +318,11 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
         ms.Write(header);
 
         // PTR record: _meloberry._tcp.local -> <instance>._meloberry._tcp.local
-        WriteRecord(ms, ServiceType, type: 12, cacheFlush: false, ttl: 120, rdata =>
+        WriteRecord(ms, ServiceType, type: 12, cacheFlush: false, ttl: ttl, rdata =>
             WriteDnsName(rdata, instanceFqdn));
 
         // SRV record: <instance>._meloberry._tcp.local -> <host>.local:port
-        WriteRecord(ms, instanceFqdn, type: 33, cacheFlush: true, ttl: 120, rdata =>
+        WriteRecord(ms, instanceFqdn, type: 33, cacheFlush: true, ttl: ttl, rdata =>
         {
             Span<byte> srvHead = stackalloc byte[6];
             BinaryPrimitives.WriteUInt16BigEndian(srvHead[4..6], (ushort)port);
@@ -231,7 +331,7 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
         });
 
         // TXT record: v=1, fp=<first16hex>, name=<serverName>
-        WriteRecord(ms, instanceFqdn, type: 16, cacheFlush: true, ttl: 120, rdata =>
+        WriteRecord(ms, instanceFqdn, type: 16, cacheFlush: true, ttl: ttl, rdata =>
         {
             WriteTxtEntry(rdata, "v=1");
             WriteTxtEntry(rdata, $"fp={fpPrefix}");
@@ -242,7 +342,7 @@ public sealed class MdnsServiceAdvertiser(IKernelDiagnostics? diagnostics = null
         foreach (var ip in ipv4Addresses)
         {
             var bytes = ip.GetAddressBytes();
-            WriteRecord(ms, hostFqdn, type: 1, cacheFlush: true, ttl: 120, rdata =>
+            WriteRecord(ms, hostFqdn, type: 1, cacheFlush: true, ttl: ttl, rdata =>
                 rdata.Write(bytes, 0, 4));
         }
 
