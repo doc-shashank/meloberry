@@ -91,4 +91,14 @@ public sealed class GuiAuthoringFlowContractTests
         var orgJs = ReadGuiWebAsset("js", "domains", "authoring", "organize-board.js");
         Assert.DoesNotContain("mby draft", orgJs, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void PresetsMenu_WarnsWithConfirmModalBeforeOverwritingAuthoredContent()
+    {
+        var presetsJs = ReadGuiWebAsset("js", "domains", "authoring", "presets-menu.js");
+        Assert.Contains("openConfirmModal", presetsJs, StringComparison.Ordinal);
+        Assert.Contains("danger: true", presetsJs, StringComparison.Ordinal);
+        Assert.Contains("Preset.OverwriteRequiresForce", presetsJs, StringComparison.Ordinal);
+        Assert.Contains("force: true", presetsJs, StringComparison.Ordinal);
+    }
 }

@@ -12,10 +12,9 @@ namespace Meloberry.Cli.Commands;
 public sealed partial class PdfCliCommand : CliCommand
 {
     private const string UsageText =
-        "pdf <runtime|unpack|outline|text|index|extract|render|ocr|latex|masks|ls|get> [args...] [options]";
+        "pdf <runtime|unpack|outline|text|extract|render> [args...] [options]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> ClearablePdfTextFields = new(StringComparer.OrdinalIgnoreCase) { "label" };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
@@ -39,12 +38,6 @@ public sealed partial class PdfCliCommand : CliCommand
                 Examples: ["mby pdf runtime install --provider directml --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "skip-model", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "provider" }),
-            ["index"] = new(
-                "pdf index <pdfPath> [--workspace dir] [--confidence 0..1] [--refresh] [--offline]",
-                "Indexes a PDF's pages and figures into the cache.",
-                OptionsHelp: ["--workspace <dir>", "--confidence <0..1>", "--refresh", "--offline"],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "refresh", "offline" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "confidence" }),
             ["extract"] = new(
                 "pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--emit-boxes-json] [--for relabel|diagram-explore] [--offline]",
                 "Crops figures/tables from a PDF into workspace assets with optional label masking and normalized JSON box emission.",
@@ -120,98 +113,26 @@ public sealed partial class PdfCliCommand : CliCommand
                     "mby pdf outline ./chapter1.pdf --source headings --pages 1-20 -o ./toc.md --json"
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "offline" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "source", "pages", "out" }),
-            ["ocr"] = new(
-                "pdf ocr <figureId> [--dpi 200]",
-                "Runs local Windows OCR on an indexed figure region and returns recognized text/word boxes (use 'mby pdf masks auto --ocr' to persist OCR masks).",
-                OptionsHelp: ["--dpi <100..360>  Render DPI for OCR (default 200)."],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dpi" }),
-            ["latex"] = new(
-                "pdf latex <figureId|docId> [--page n] [--box x,y,w,h]",
-                "Reconstructs KaTeX-ready LaTeX from an indexed formula figure or explicit page region (in PDF points).",
-                OptionsHelp: ["--page <n>", "--box <x,y,w,h>  Region in PDF points (required when passing a docId)."],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "page", "box" }),
-            ["ls"] = new(
-                "pdf ls [--dir path] [--limit 25] [--all]",
-                "Lists indexed PDF documents in the cache.",
-                OptionsHelp: ["--dir <path>", "--limit <n>", "--all"],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dir", "limit" }),
-            ["get"] = new(
-                "pdf get <docId|figureId> [--view outline|full|ids] [--page n] [--category cat] [--min-conf 0..1]",
-                "Inspects an indexed PDF document or single figure.",
-                OptionsHelp: ["--view <outline|full|ids>", "--page <n>", "--category <cat>", "--min-conf <0..1>"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "view", "page", "category", "min-conf" }),
-            ["masks"] = new(
-                "pdf masks <auto|list|add|rm|clear> <figureId> [options]",
-                "Inspects or edits rectangle/polygon label obfuscation masks (in PDF points) on a figure.",
-                Examples:
-                [
-                    "mby pdf masks auto Fig_... --ocr --dpi 240 --json",
-                    "mby pdf masks add Fig_... --box 120,140,80,18 --label \"Atrium\" --json",
-                    "mby pdf masks list Fig_... --json"
-                ],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["masks auto"] = new(
-                "pdf masks auto <figureId> [--match text] [--ocr] [--dpi 200] [--mask-style solid|blur|pixelate|whiteout] [--mask-color #RRGGBB]",
-                "Auto-detects text labels inside a figure (vector-first with OCR fallback, or forced bitmap OCR with --ocr) and persists them as masks.",
-                OptionsHelp:
-                [
-                    "--match <text>                             Comma-separated case-insensitive substring filter(s) for detected labels.",
-                    "--ocr                                      Force bitmap OCR instead of vector-first label detection.",
-                    "--dpi <100..360>                           Bitmap render DPI when OCR runs (default 200).",
-                    "--mask-style <solid|blur|pixelate|whiteout>",
-                    "--mask-color <#RRGGBB>"
-                ],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ocr" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "match", "dpi", "mask-style", "mask-color" }),
-            ["masks list"] = new(
-                "pdf masks list <figureId>",
-                "Lists saved masks and detected labels for a figure.",
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["masks add"] = new(
-                "pdf masks add <figureId> (--box <x,y,w,h> | --poly <x1,y1;x2,y2;...>) [--label text] [--mask-style mode] [--mask-color #RRGGBB]",
-                "Adds a rectangle or polygon mask (in PDF points) to a figure.",
-                OptionsHelp: ["--box <x,y,w,h> (in PDF points)", "--poly <x1,y1;...> (in PDF points)", "--label <text>", "--mask-style <mode>", "--mask-color <#RRGGBB>"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "box", "poly", "label", "mask-style", "mask-color" }),
-            ["masks rm"] = new(
-                "pdf masks rm <figureId> <index>",
-                "Removes a 1-based mask from a figure.",
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["masks clear"] = new(
-                "pdf masks clear <figureId>",
-                "Clears all saved masks from a figure.",
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet)
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "source", "pages", "out" })
         };
 
     public PdfCliCommand()
         : base(new CommandDescriptor(
             Verb: "pdf",
             Usage: UsageText,
-            Description: "Integrated PDF extraction engine for text, figures, outlines, OCR, KaTeX equations, page rendering, label masking, and runtime management.",
+            Description: "Integrated PDF extraction engine for unpacking, outlines, text, figure extraction, page rendering, and runtime management (use Meloberry Studio for interactive masks/OCR/LaTeX).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
-            AllowEmptyValueOptions: ClearablePdfTextFields,
             Prerequisites: "Built-in PDF engine is always available. Run 'mby pdf runtime install' once to install optional figure-detection models.",
             Examples:
             [
                 "mby pdf runtime status --json",
                 "mby pdf unpack ./chapter1.pdf --workspace . --pattern sections --json",
                 "mby pdf outline ./chapter1.pdf --source auto --json",
-                "mby pdf ocr <figureId> --json",
-                "mby pdf latex <figureId> --json",
+                "mby pdf text ./chapter1.pdf --pages 1-5 --json",
                 "mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --emit-boxes-json --for relabel --json",
-                "mby pdf masks auto <figureId> --ocr --dpi 240 --json",
-                "mby pdf masks add <figureId> --box 120,140,80,18 --label \"Atrium\" --json"
+                "mby pdf render ./chapter1.pdf --pages 1-2 --dpi 150 --json"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -220,21 +141,11 @@ public sealed partial class PdfCliCommand : CliCommand
     public sealed partial class Handler(
         IPdfFigureExtractionPort pdfExtraction,
         IWorkingDirectoryProvider workingDirectoryProvider,
-        IngestPdfWithCacheHandler ingestPdfHandler,
         ExtractPdfFiguresHandler extractFiguresHandler,
         UnpackPdfHandler unpackPdfHandler,
         RenderPagesHandler renderPagesHandler,
         IngestPdfHandler coreIngestPdfHandler,
-        ListDocumentsHandler listDocumentsHandler,
-        GetTargetHandler getTargetHandler,
         GetDocumentOutlineHandler getDocumentOutlineHandler,
-        RunFigureOcrHandler runFigureOcrHandler,
-        ExtractEquationLatexHandler extractEquationLatexHandler,
-        ListFigureMasksHandler listFigureMasksHandler,
-        AddFigureMaskHandler addFigureMaskHandler,
-        RemoveFigureMaskHandler removeFigureMaskHandler,
-        ClearFigureMasksHandler clearFigureMasksHandler,
-        AutoMaskFigureLabelsHandler autoMaskFigureLabelsHandler,
         GetModelInfoHandler getModelInfoHandler,
         GetCacheStatusHandler getCacheStatusHandler,
         GetPdfDefaultsHandler getPdfDefaultsHandler) : ICommandHandler
@@ -254,17 +165,11 @@ public sealed partial class PdfCliCommand : CliCommand
             return sub switch
             {
                 "runtime" => await HandleRuntimeAsync(context),
-                "index" => await HandleIndexAsync(context),
                 "extract" => await HandleExtractAsync(context),
-                "masks" => await HandleMasksAsync(context),
                 "text" => await HandleTextAsync(context),
                 "unpack" => await HandleUnpackAsync(context),
                 "render" => await HandleRenderAsync(context),
                 "outline" => await HandleOutlineAsync(context),
-                "ocr" => await HandleOcrAsync(context),
-                "latex" => await HandleLatexAsync(context),
-                "ls" => await HandleListDocsAsync(context),
-                "get" => await HandleGetTargetAsync(context),
                 _ => CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",

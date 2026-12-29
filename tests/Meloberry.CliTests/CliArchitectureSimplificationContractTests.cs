@@ -143,38 +143,48 @@ public sealed class CliArchitectureSimplificationContractTests : IDisposable
     }
 
     [Fact]
-    public void Streamlined11VerbSurface_RegistersUnifiedSessionAndReviewDescriptors()
+    public void Streamlined10VerbSurface_RegistersAgenticAuthoringReviewAndPresetDescriptors()
     {
         using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
         var commands = sp.GetServices<CliCommand>()
             .ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
 
-        Assert.Equal(11, commands.Count);
-        Assert.DoesNotContain("draft", commands.Keys);
-        Assert.DoesNotContain("taxonomy", commands.Keys);
-        Assert.DoesNotContain("layout", commands.Keys);
-        Assert.DoesNotContain("preset", commands.Keys);
-        Assert.DoesNotContain("analyze", commands.Keys);
+        Assert.Equal(10, commands.Count);
+        foreach (var removed in new[] { "draft", "taxonomy", "layout", "analyze", "media", "verify" })
+            Assert.DoesNotContain(removed, commands.Keys);
 
         var sessionSubs = commands["session"].Descriptor.Subcommands!;
-        foreach (var expected in new[] { "list", "create", "info", "update", "rm", "save", "export-ir", "checkout", "census", "taxonomy", "preset", "preset list", "preset show" })
+        foreach (var expected in new[] { "list", "create", "info", "update", "save", "export-ir", "checkout", "taxonomy" })
             Assert.Contains(expected, sessionSubs.Keys);
-        Assert.DoesNotContain("rename", sessionSubs.Keys);
-        Assert.DoesNotContain("pull", sessionSubs.Keys);
-        Assert.DoesNotContain("taxonomy list", sessionSubs.Keys);
-        Assert.DoesNotContain("taxonomy prune-orphans", sessionSubs.Keys);
+        foreach (var removedSub in new[] { "rm", "census", "preset", "preset list", "preset show", "rename", "pull", "taxonomy list", "taxonomy prune-orphans" })
+            Assert.DoesNotContain(removedSub, sessionSubs.Keys);
+        Assert.DoesNotContain("metadata-only", sessionSubs["checkout"].AllowedFlagOptions!);
+
+        var presetSubs = commands["preset"].Descriptor.Subcommands!;
+        foreach (var expected in new[] { "list", "show", "apply", "save", "export", "import", "rm" })
+            Assert.Contains(expected, presetSubs.Keys);
+        Assert.Contains("force", presetSubs["apply"].AllowedFlagOptions!);
+
+        var pdfSubs = commands["pdf"].Descriptor.Subcommands!;
+        foreach (var expected in new[] { "runtime", "runtime status", "runtime install", "unpack", "outline", "text", "extract", "render" })
+            Assert.Contains(expected, pdfSubs.Keys);
+        foreach (var removedPdf in new[] { "index", "ls", "get", "ocr", "latex", "masks", "masks auto", "masks list", "masks add", "masks rm", "masks clear" })
+            Assert.DoesNotContain(removedPdf, pdfSubs.Keys);
+
+        var pkgSubs = commands["pkg"].Descriptor.Subcommands!;
+        Assert.Equal(["export", "open-for-edit"], pkgSubs.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToArray());
 
         Assert.Contains("skip-invalid", commands["build"].Descriptor.AllowedFlagOptions!);
         Assert.DoesNotContain("sync-draft", commands["build"].Descriptor.AllowedFlagOptions!);
         Assert.DoesNotContain("preview", commands["build"].Descriptor.AllowedFlagOptions!);
         Assert.DoesNotContain("no-wait", commands["build"].Descriptor.AllowedFlagOptions!);
-        Assert.Contains("skip-invalid", commands["pkg"].Descriptor.Subcommands!["export"].AllowedFlagOptions!);
+        Assert.Contains("skip-invalid", pkgSubs["export"].AllowedFlagOptions!);
 
         var reviewSubs = commands["review"].Descriptor.Subcommands!;
-        foreach (var expected in new[] { "ingest", "report", "status", "insights", "dashboard", "exams", "reconcile", "build", "export" })
+        foreach (var expected in new[] { "ingest", "insights", "dashboard", "build", "export" })
             Assert.Contains(expected, reviewSubs.Keys);
-        Assert.DoesNotContain("config", reviewSubs.Keys);
-        Assert.DoesNotContain("exam", reviewSubs.Keys);
+        foreach (var removedReview in new[] { "report", "status", "exams", "reconcile", "config", "exam" })
+            Assert.DoesNotContain(removedReview, reviewSubs.Keys);
         Assert.DoesNotContain("preview", reviewSubs["build"].AllowedFlagOptions!);
     }
 

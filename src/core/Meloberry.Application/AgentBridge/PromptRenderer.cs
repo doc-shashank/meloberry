@@ -214,7 +214,7 @@ public static partial class PromptRenderer
         }
         else
         {
-            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{SessionContainerLabel}` before authoring. You can also inspect starter presets via `mby session preset list --json`.");
+            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{SessionContainerLabel}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
         }
         sb.AppendLine("- **Session Authoring**: Emit `./session.json` via `./mby_builder.py` (run `mby spec --schema --json` for the machine-readable JSON Schema). Use plain `./content/*.md` files via `bodyFile` for long prose or GFM pipe tables.");
         sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (e.g., `assets/...` or `.meloberry/sources/...`).");

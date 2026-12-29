@@ -59,4 +59,13 @@ public static class PresetErrors
         new("Preset.ComponentKindMismatch",
             $"Component '{componentId}' is a {expected} component and cannot accept a {actual} component preset.",
             ErrorType.Validation);
+
+    public static Error OverwriteRequiresForce(string targetDescription) =>
+        new("Preset.OverwriteRequiresForce",
+            $"Applying this preset to {targetDescription} will permanently replace existing authored content with empty PendingSpecs placeholders, which may lead to unintended outcomes.",
+            ErrorType.Conflict,
+            Hint: "Re-run with '--force' (CLI) or 'force: true' (Studio RPC) only if you intend to discard and replace existing authored content.");
+
+    public static Error ValidationFailed(string reason) =>
+        new("Preset.ValidationFailed", reason, ErrorType.Validation);
 }

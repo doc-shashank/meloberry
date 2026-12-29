@@ -74,17 +74,17 @@ public sealed class CliReviewTests : IDisposable
             questionId = sessionCtx!.Session.Components.Single(c => c.Quiz is not null).Quiz!.Questions[0].Id;
         }
 
-        // 2. Empty status before any telemetry
+        // 2. Empty dashboard before any telemetry
         var emptyC = new TestConsole();
         var emptyExit = await CliApplicationRunner.ExecuteAsync(
-            ["review", "status", "--json"], emptyC, _fx.AppDataDir);
+            ["review", "dashboard", "--json"], emptyC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, emptyExit);
         using (var doc = JsonDocument.Parse(emptyC.StandardOutput))
         {
-            Assert.Equal(0, doc.RootElement.GetProperty("data").GetProperty("dueCount").GetInt32());
+            Assert.Equal(0, doc.RootElement.GetProperty("data").GetProperty("kpis").GetProperty("dueTodayCount").GetInt32());
         }
 
-        // 3. Ingest a past telemetry run with wrong answer so the card is immediately due now
+        // 3. Ingest a past telemetry run with wrong answer so the card is immediately due now (single arg, no [webDir])
         var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
         var reportPath = Path.Combine(_fx.TempRoot, "run1.analysis.json");
         var report = new SessionAnalysisReport(
@@ -97,28 +97,23 @@ public sealed class CliReviewTests : IDisposable
 
         var ingestC = new TestConsole();
         var ingestExit = await CliApplicationRunner.ExecuteAsync(
-            ["review", "ingest", reportPath, webOut, "--json"], ingestC, _fx.AppDataDir);
+            ["review", "ingest", reportPath, "--json"], ingestC, _fx.AppDataDir);
         Assert.True(ingestExit == ExitCodes.Success, $"ingest failed: {ingestC.StandardOutput}\n{ingestC.StandardError}");
 
-        var reportC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["review", "report", webOut, "--all", "--json"], reportC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(reportC.StandardOutput))
-        {
-            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("totalRunsFound").GetInt32());
-        }
+        // Reject obsolete 2nd positional [webDir] argument on review ingest
+        var badIngestWebDirC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
+            ["review", "ingest", reportPath, webOut, "--json"], badIngestWebDirC, _fx.AppDataDir));
 
-        // 4. mby review status --workspace <id> --json
-        var statusC = new TestConsole();
-        var statusExit = await CliApplicationRunner.ExecuteAsync(
-            ["review", "status", "--workspace", workspaceId, "--json"], statusC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Success, statusExit);
-        using (var doc = JsonDocument.Parse(statusC.StandardOutput))
+        // 4. mby review dashboard --workspace <id> --json verifies tracked/due count
+        var dashCheckC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["review", "dashboard", "--workspace", workspaceId, "--json"], dashCheckC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(dashCheckC.StandardOutput))
         {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(1, data.GetProperty("totalTrackedCards").GetInt32());
-            Assert.Equal(1, data.GetProperty("dueCount").GetInt32());
-            Assert.Equal(questionId, data.GetProperty("dueCards")[0].GetProperty("questionId").GetString());
+            var kpis = doc.RootElement.GetProperty("data").GetProperty("kpis");
+            Assert.Equal(1, kpis.GetProperty("totalTrackedCards").GetInt32());
+            Assert.Equal(1, kpis.GetProperty("dueTodayCount").GetInt32());
         }
 
         // 5. mby review build --limit 10 -o <dir> --all-themes --json
@@ -141,14 +136,15 @@ public sealed class CliReviewTests : IDisposable
         Assert.True(revExportExit == ExitCodes.Success, $"review export failed: {revExportC.StandardOutput}\n{revExportC.StandardError}");
         Assert.True(File.Exists(reviewPkgPath));
 
-        // 7. mby verify <webDir> --static-only --json
-        var verifyC = new TestConsole();
+        // 7. mby build --verify --static-only replaces standalone verify verb
+        var verifyWebDir = _fx.SubDir("cli_build_verify_web");
+        var verifyBuildC = new TestConsole();
         var verifyExit = await CliApplicationRunner.ExecuteAsync(
-            ["verify", reviewWebDir, "--static-only", "--json"], verifyC, _fx.AppDataDir);
-        Assert.True(verifyExit == ExitCodes.Success, $"verify failed: {verifyC.StandardOutput}\n{verifyC.StandardError}");
-        using (var doc = JsonDocument.Parse(verifyC.StandardOutput))
+            ["build", workspaceId, "-o", verifyWebDir, "--verify", "--static-only", "--json"], verifyBuildC, _fx.AppDataDir);
+        Assert.True(verifyExit == ExitCodes.Success, $"build --verify failed: {verifyBuildC.StandardOutput}\n{verifyBuildC.StandardError}");
+        using (var doc = JsonDocument.Parse(verifyBuildC.StandardOutput))
         {
-            Assert.True(doc.RootElement.GetProperty("data").GetProperty("passed").GetBoolean());
+            Assert.True(doc.RootElement.GetProperty("data").GetProperty("verify").GetProperty("passed").GetBoolean());
         }
 
         // 8. mby review insights --workspace <id> --limit 10 --json (compact omits remediationPrompt unless --prompt)
@@ -172,14 +168,7 @@ public sealed class CliReviewTests : IDisposable
             Assert.Contains("Meloberry Post-Study Remediation Brief", doc.RootElement.GetProperty("data").GetProperty("remediationPrompt").GetString());
         }
 
-        // 8b. mby review dashboard, read-only exams, reconcile, session census, and folder ingest
-        var dashC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--workspace", workspaceId, "--days", "30", "--json"], dashC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(dashC.StandardOutput))
-        {
-            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("kpis").GetProperty("totalTrackedCards").GetInt32());
-        }
-
+        // 8b. Set exam target (Studio/Core handler) and confirm it surfaces in mby review dashboard; verify duplicate folder ingest
         using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
         using (var scope = sp.CreateScope())
         {
@@ -188,25 +177,19 @@ public sealed class CliReviewTests : IDisposable
             Assert.True(setRes.IsSuccess, setRes.Error?.Description);
         }
 
-        var examListC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "exams", "--workspace", workspaceId, "--json"], examListC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(examListC.StandardOutput))
+        var dashC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--workspace", workspaceId, "--days", "30", "--json"], dashC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(dashC.StandardOutput))
         {
-            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("count").GetInt32());
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal(1, data.GetProperty("kpis").GetProperty("totalTrackedCards").GetInt32());
+            Assert.Equal(1, data.GetProperty("examTargets").GetArrayLength());
         }
 
-        var recC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "reconcile", workspaceId, "--json"], recC, _fx.AppDataDir));
-
-        var censusC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "census", workspaceId, "--json"], censusC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(censusC.StandardOutput))
-        {
-            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("census").GetProperty("questionCount").GetInt32());
-        }
-
+        var reportsFolder = _fx.SubDir("folder_reports");
+        File.Copy(reportPath, Path.Combine(reportsFolder, "run1.analysis.json"), overwrite: true);
         var folderIngestC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "ingest", webOut, "--json"], folderIngestC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "ingest", reportsFolder, "--json"], folderIngestC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(folderIngestC.StandardOutput))
         {
             Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("scannedFiles").GetInt32());
@@ -234,6 +217,6 @@ public sealed class CliReviewTests : IDisposable
         var badSubC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["review", "unknown", "--json"], badSubC, _fx.AppDataDir));
         var badLimitC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["review", "status", "--limit", "0", "--json"], badLimitC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["review", "build", "--limit", "0", "--json"], badLimitC, _fx.AppDataDir));
     }
 }

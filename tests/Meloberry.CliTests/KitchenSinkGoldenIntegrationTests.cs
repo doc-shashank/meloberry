@@ -138,23 +138,17 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             Assert.True(expExit == ExitCodes.Success, $"pkg export failed ({expExit}): {expC.StandardOutput}\n{expC.StandardError}");
             Assert.True(File.Exists(pkgPath));
 
-            var impC = new TestConsole();
-            var impExit = await CliApplicationRunner.ExecuteAsync(
-                ["pkg", "import", pkgPath, importDest, "--copy", "--json"],
-                impC, _fx.AppDataDir);
-            Assert.True(impExit == ExitCodes.Success, $"pkg import failed ({impExit}): {impC.StandardOutput}\n{impC.StandardError}");
-
-            string importedId;
-            using (var impDoc = JsonDocument.Parse(impC.StandardOutput))
-            {
-                var data = impDoc.RootElement.GetProperty("data");
-                importedId = data.GetProperty("importedId").GetString()!;
-                Assert.True(data.GetProperty("includedLayout").GetBoolean());
-            }
-
-            // Project imported workspace to canonical JSON Session IR and verify round-trip parseability
             using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
             using var scope = sp.CreateScope();
+            var importHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Packaging.ImportPackageHandler>();
+            var impRes = await importHandler.HandleAsync(new Meloberry.Application.Packaging.ImportPackageCommand(
+                pkgPath, importDest, Meloberry.Application.Packaging.PackageConflictPolicy.Copy));
+            Assert.True(impRes.IsSuccess, $"ImportPackageHandler failed: {impRes.Error?.Description}");
+
+            string importedId = impRes.Value.ImportedId;
+            Assert.True(impRes.Value.IncludedLayout);
+
+            // Project imported workspace to canonical JSON Session IR and verify round-trip parseability
             var resolver = scope.ServiceProvider.GetRequiredService<EntityAddressResolver>();
             var irLoader = scope.ServiceProvider.GetRequiredService<ISessionIrLoader>();
 

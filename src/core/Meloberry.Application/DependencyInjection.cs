@@ -61,12 +61,10 @@ public static class DependencyInjection
                 "spec.modeGroups",
                 "spec.jsonTemplates",
                 "spec.schema",
-                "session.census",
                 "lint.check"));
         services.TryAddSingleton<IContentSpecRegistry>(ContentSpecRegistry.Default);
         services.AddScoped<LintHandler>();
         services.AddScoped<GetSchemaHandler>();
-        services.AddScoped<GetSessionCensusHandler>();
         return services;
     }
 
@@ -80,12 +78,12 @@ public static class DependencyInjection
                 "session.update",
                 "session.save",
                 "session.exportIr",
-                "session.rm",
                 "session.checkout",
                 "session.taxonomy",
                 "preset",
                 "preset.mbypreset",
                 "check.readiness"));
+        services.AddSingleton<ISchemaTopicContributor, PresetSchemaTopicContributor>();
         services.AddScoped<ManagedSessionResolver>();
         services.AddScoped<ListTaxonomyHandler>();
         services.AddScoped<PruneOrphanTaxonomyHandler>();
@@ -166,7 +164,6 @@ public static class DependencyInjection
                 "pdf.cache",
                 "pdf.runtime"));
         services.AddScoped<AddressResolver>();
-        services.AddScoped<ListDocumentsHandler>();
         services.AddScoped<GetTargetHandler>();
         services.AddScoped<GetDocumentOutlineHandler>();
         services.AddScoped<RunFigureOcrHandler>();
@@ -285,7 +282,6 @@ public static class DependencyInjection
                 "pdf.resolveCitation",
                 "review.reconcile"));
         services.AddSingleton<ISchemaTopicContributor, ReviewSchemaTopicContributor>();
-        services.AddSingleton<ISchemaTopicContributor, VerifySchemaTopicContributor>();
         services.AddScoped<IExternalSessionPreviewProvider, WorkspaceExternalSessionPreviewProvider>();
         services.AddScoped<IPackageWorkspaceStore, WorkspacePackageStoreAdapter>();
         services.AddScoped<IWebAppAnalysisIngestor, WebAppAnalysisIngestor>();

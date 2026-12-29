@@ -1,4 +1,4 @@
-﻿using System.IO.Compression;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -380,10 +380,9 @@ public sealed class BugFixRegressionTests
             Assert.Empty(Directory.GetDirectories(orphanCheckDir));
 
             // Bug 16: Listing documents in root with nested workspaces succeeds cleanly
-            var listRes = await scope.ServiceProvider.GetRequiredService<ListDocumentsHandler>()
-                .HandleAsync(new ListDocumentsQuery(tempRoot));
-            Assert.True(listRes.IsSuccess);
-            Assert.Contains(listRes.Value, d => d.DocumentId == p1.Value.Id);
+            var listItems = await scope.ServiceProvider.GetRequiredService<IDocumentWorkspaceRepository>()
+                .ListDocumentsAsync(tempRoot);
+            Assert.Contains(listItems, d => d.DocumentId == p1.Value.Id);
 
             // Bug 43: Offline fallback ignores pure prose pages with decorative thin boxes
             var prosePdf = Path.Combine(tempRoot, "prose_only.pdf");

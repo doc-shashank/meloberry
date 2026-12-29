@@ -2,6 +2,7 @@ using System.Text.Json;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Meloberry.CliTests;
@@ -57,52 +58,23 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Phase1_MediaAssetsPruneInUnrelatedCwd_FailsValidationAndPreservesAssets()
-    {
-        // VER-03: running media assets prune/list in an unrelated directory must NOT delete ./assets/*
-        var unrelatedDir = _fx.SubDir("unrelated_cwd");
-        var assetsDir = Path.Combine(unrelatedDir, "assets");
-        Directory.CreateDirectory(assetsDir);
-        var preciousFile = Path.Combine(assetsDir, "precious.png");
-        await TestAssets.WritePngAsync(preciousFile);
-
-        using var cwd = _fx.PushCwd(unrelatedDir);
-
-        var listC = new TestConsole();
-        var listExit = await CliApplicationRunner.ExecuteAsync(["media", "assets", "list", "--json"], listC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, listExit);
-        Assert.Contains("Session.TargetRequired", listC.StandardError);
-
-        var pruneC = new TestConsole();
-        var pruneExit = await CliApplicationRunner.ExecuteAsync(["media", "assets", "prune", "--json"], pruneC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, pruneExit);
-        Assert.Contains("Session.TargetRequired", pruneC.StandardError);
-        Assert.True(File.Exists(preciousFile), "Precious file in unrelated CWD must never be deleted.");
-    }
-
-    [Fact]
-    public async Task Phase1_SessionPullAndCheckout_And_PathTypeGuards_ReturnValidationError()
+    public async Task Phase1_SessionCheckout_And_PathTypeGuards_ReturnValidationError()
     {
         var createC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["session", "create", "--subject", "Security", "--topic", "Path Guards", "--title", "Phase1 CLI Test", "--json"], createC, _fx.AppDataDir));
         var sessionId = JsonDocument.Parse(createC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
 
-        // VER-04: session checkout --metadata-only into managed sessions dir -> rc=2 Session.ProtectedStorage
-        var protectedTarget = Path.Combine(_fx.AppDataDir, "sessions", "pull_inside_protected");
-        var pullProtectedC = new TestConsole();
+        // VER-04: session checkout into managed sessions dir -> rc=2 Session.ProtectedStorage
+        var protectedTarget = Path.Combine(_fx.AppDataDir, "sessions", "checkout_inside_protected");
+        var coProtectedC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["session", "checkout", sessionId, "-o", protectedTarget, "--metadata-only", "--json"], pullProtectedC, _fx.AppDataDir));
-        Assert.Contains("Session.ProtectedStorage", pullProtectedC.StandardError);
+            ["session", "checkout", sessionId, "-o", protectedTarget, "--json"], coProtectedC, _fx.AppDataDir));
+        Assert.Contains("Session.ProtectedStorage", coProtectedC.StandardError);
 
-        // VER-40: session checkout (metadata-only and full) into existing regular file -> rc=2 Session.InvalidDirectory
+        // VER-40: session checkout into existing regular file -> rc=2 Session.InvalidDirectory
         var regularFile = Path.Combine(_fx.SubDir("file_targets"), "existing.txt");
         await File.WriteAllTextAsync(regularFile, "not a directory");
-
-        var pullFileC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["session", "checkout", sessionId, "-o", regularFile, "--metadata-only", "--json"], pullFileC, _fx.AppDataDir));
-        Assert.Contains("Session.InvalidDirectory", pullFileC.StandardError);
 
         var checkoutFileC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
@@ -116,13 +88,15 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             ["session", "save", existingDir, "--json"], saveDirC, _fx.AppDataDir));
         Assert.Contains("Json.Invalid", saveDirC.StandardError);
 
-        // VER-80: pkg inspect 0-byte archive -> rc=2 Package.Invalid
+        // VER-80: InspectPackageHandler (Studio) rejects 0-byte archive -> Validation Package.Invalid
         var emptyPkg = Path.Combine(_fx.SubDir("bad_pkgs"), "empty.mbypkg");
         await File.WriteAllBytesAsync(emptyPkg, []);
-        var inspectBadC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "inspect", emptyPkg, "--json"], inspectBadC, _fx.AppDataDir));
-        Assert.Contains("Package.Invalid", inspectBadC.StandardError);
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        using var scope = sp.CreateScope();
+        var inspectHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Packaging.InspectPackageHandler>();
+        var inspectBadRes = await inspectHandler.HandleAsync(new Meloberry.Application.Packaging.InspectPackageQuery(emptyPkg));
+        Assert.False(inspectBadRes.IsSuccess);
+        Assert.Contains("Package.Invalid", inspectBadRes.Error!.Code);
     }
 
     [Fact]
@@ -172,9 +146,9 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["session", "unknown", "--help", "--json"], unknownSubHelpC, _fx.AppDataDir));
         Assert.Contains("Cli.UnknownCommand", unknownSubHelpC.StandardError);
 
-        var nestedUnknownHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "bogus", "--help", "--json"], nestedUnknownHelpC, _fx.AppDataDir));
-        Assert.Contains("Cli.UnknownCommand", nestedUnknownHelpC.StandardError);
+        var presetUnknownHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["preset", "bogus", "--help", "--json"], presetUnknownHelpC, _fx.AppDataDir));
+        Assert.Contains("Cli.UnknownCommand", presetUnknownHelpC.StandardError);
     }
 
     [Fact]
@@ -186,14 +160,20 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             new[] { "session", "delete", "Session_000", "--json" },
             new[] { "session", "rename", "Session_000", "--title", "X", "--json" },
             new[] { "session", "pull", "Session_000", "-o", _fx.SubDir("p"), "--json" },
+            new[] { "session", "rm", "Session_000", "--json" },
+            new[] { "session", "census", "Session_000", "--json" },
+            new[] { "session", "preset", "list", "--json" },
             new[] { "review", "exam", "ls", "--json" },
             new[] { "review", "exam", "delete", "Session_000", "--json" },
+            new[] { "review", "exams", "--json" },
+            new[] { "review", "status", "--json" },
             new[] { "pdf", "list", "--json" },
             new[] { "pdf", "delete", "Doc_000", "--json" },
             new[] { "pdf", "lint", "Doc_000", "--json" },
-            new[] { "pdf", "masks", "ls", "Fig_000", "--json" },
-            new[] { "pdf", "masks", "remove", "Fig_000", "1", "--json" },
-            new[] { "pdf", "masks", "delete", "Fig_000", "1", "--json" },
+            new[] { "pdf", "masks", "list", "Fig_000", "--json" },
+            new[] { "pdf", "index", "sample.pdf", "--json" },
+            new[] { "pdf", "ocr", "Fig_000", "--json" },
+            new[] { "pdf", "latex", "Fig_000", "--json" },
             new[] { "pdf", "config", "get", "--json" },
             new[] { "pdf", "model", "info", "--json" },
             new[] { "pdf", "cache", "status", "--json" }
@@ -206,8 +186,9 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
         // VER-76, VER-86: per-action SubcommandDocs reject cross-subcommand options with Cli.UnsupportedOption
         foreach (var argv in new[]
         {
-            new[] { "session", "rm", "Session_000", "--title", "ignored", "--json" },
+            new[] { "session", "list", "--title", "ignored", "--json" },
             new[] { "session", "update", "Session_000", "--all", "--json" },
+            new[] { "preset", "list", "--force", "--json" },
             new[] { "pdf", "runtime", "status", "--provider", "cpu", "--json" }
         })
         {
@@ -216,29 +197,12 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             Assert.Contains("Cli.UnsupportedOption", c.StandardError);
         }
 
-        // Deleted aliases/options fail cleanly with ValidationError
-        foreach (var argv in new[]
-        {
-            new[] { "pdf", "masks", "rm", "Fig_000", "1", "--index", "1", "--json" },
-            new[] { "pdf", "masks", "add", "Fig_000", "--rect", "10,10,50,50", "--json" },
-            new[] { "pdf", "ocr", "Fig_000", "--save-masks", "--json" },
-            new[] { "review", "exams", "--limit", "5", "--json" }
-        })
-        {
-            var c = new TestConsole();
-            Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir));
-        }
-
         // VER-47, VER-75, VER-82, VER-86: strict positional arity checks
         foreach (var argv in new[]
         {
             new[] { "prime", "extra_arg", "--json" },
             new[] { "session", "taxonomy", "extra_arg", "--json" },
-            new[] { "session", "preset", "list", "extra_arg", "--json" },
-            new[] { "review", "exams", "extra_arg", "--json" },
-            new[] { "pdf", "ls", "extra_arg", "--json" },
-            new[] { "pdf", "masks", "list", "Fig_000", "extra_arg", "--json" },
-            new[] { "pdf", "masks", "clear", "Fig_000", "extra_arg", "--json" },
+            new[] { "preset", "list", "extra_arg", "--json" },
             new[] { "pdf", "render", "Doc_000", "extra_arg", "--json" }
         })
         {
@@ -247,12 +211,11 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             Assert.Contains("Cli.InvalidArgs", c.StandardError);
         }
 
-        // Empty-string numeric options (VER-69 foundation in CliCommandHelpers) fail validation
+        // Empty-string numeric options fail validation
         foreach (var argv in new[]
         {
             new[] { "session", "list", "--limit", "", "--json" },
-            new[] { "media", "library", "--limit", "", "--json" },
-            new[] { "pdf", "ls", "--limit", "", "--json" }
+            new[] { "review", "dashboard", "--days", "", "--json" }
         })
         {
             var c = new TestConsole();

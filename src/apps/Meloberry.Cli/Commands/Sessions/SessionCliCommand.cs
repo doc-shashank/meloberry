@@ -3,18 +3,16 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
-using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Kernel;
-using Meloberry.Domain.Workspaces.Presets;
 
 namespace Meloberry.Cli.Commands;
 
 public sealed class SessionCliCommand : CliCommand
 {
     private const string UsageText =
-        "session <list|create|info|update|rm|save|export-ir|checkout|census|taxonomy|preset> [args...]";
+        "session <list|create|info|update|save|export-ir|checkout|taxonomy> [args...]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> ClearableDesc = new(StringComparer.OrdinalIgnoreCase) { "desc" };
@@ -43,7 +41,7 @@ public sealed class SessionCliCommand : CliCommand
                     "--topic <name>    Required Subject-scoped Topic name.",
                     "--title <text>    Session display title.",
                     "--desc <text>     Session description.",
-                    "--preset <id>     Optional starter workflow preset ID (inspect via 'mby session preset list')."
+                    "--preset <id>     Optional starter workflow preset ID (manage via 'mby preset list')."
                 ],
                 Examples: ["mby session create --subject \"Cardiology\" --topic \"Cardiac Cycle\" --title \"Systole & Diastole\" --json"],
                 AllowedFlagOptions: EmptySet,
@@ -67,12 +65,6 @@ public sealed class SessionCliCommand : CliCommand
                 Examples: ["mby session update Session_2026... --title \"Renal Physiology\" --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "subject", "topic" }),
-            ["rm"] = new(
-                Usage: "session rm <sessionId>",
-                Description: "Deletes a managed session and unlinks its attached media.",
-                Examples: ["mby session rm Session_2026... --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
             ["save"] = new(
                 Usage: "session save <session.json|-> [--session id] [--attach-source <file>...]",
                 Description: "Validates and saves session.json into the managed session library (updates in place when --session or a linked workbench is present, or creates a new session).",
@@ -101,33 +93,21 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" }),
             ["checkout"] = new(
-                Usage: "session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--metadata-only] [--force]",
-                Description: "Creates an authoring workbench folder linked to a managed session (or exports metadata + session.json only with --metadata-only).",
+                Usage: "session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--force]",
+                Description: "Creates an authoring workbench folder linked to a managed session with AGENTS.md, mby_builder.py, docs, and session.json.",
                 OptionsHelp:
                 [
-                    "-o, --out <folder>  Destination workbench or export directory (required).",
+                    "-o, --out <folder>  Destination workbench directory (required).",
                     "--no-uploads        Skip copying attached source files.",
-                    "--no-session-json   Skip writing ./session.json during full workbench checkout.",
-                    "--metadata-only     Export session-metadata.json + session.json (and uploads unless --no-uploads) without AGENTS.md/docs.",
+                    "--no-session-json   Skip writing ./session.json during workbench checkout.",
                     "--force             Overwrite existing session.json or AGENTS.md files."
                 ],
                 Examples:
                 [
-                    "mby session checkout Session_2026... -o ./agent-work --json",
-                    "mby session checkout Session_2026... -o ./exported_meta --metadata-only --json"
+                    "mby session checkout Session_2026... -o ./agent-work --json"
                 ],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-uploads", "no-session-json", "metadata-only", "force" },
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-uploads", "no-session-json", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" }),
-            ["census"] = new(
-                Usage: "session census [sessionId|addr]",
-                Description: "Computes structural and content-spec census counts for a persisted study session or sub-entity (#c1, #c1.b1, #c1.q1, #<refKey>).",
-                Examples:
-                [
-                    "mby session census Session_2026... --json",
-                    "mby session census Session_2026...#c1 --json"
-                ],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
             ["taxonomy"] = new(
                 Usage: "session taxonomy [--subject name] [--status active|orphaned]",
                 Description: "Lists canonical Subjects and Subject-scoped Topics with active session counts.",
@@ -139,39 +119,14 @@ public sealed class SessionCliCommand : CliCommand
                 Examples: ["mby session taxonomy --json", "mby session taxonomy --subject \"Cardiology\" --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subject", "status" },
-                MaxArgs: 0),
-            ["preset"] = new(
-                Usage: "session preset <list|show> [presetId]",
-                Description: "Inspects built-in and custom starter workflow presets (pass --preset <id> to 'mby session create').",
-                Examples:
-                [
-                    "mby session preset list --json",
-                    "mby session preset show session-standard-study --json"
-                ],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["preset list"] = new(
-                Usage: "session preset list",
-                Description: "Lists built-in and custom workflow presets (compact metadata unless --verbose).",
-                Examples: ["mby session preset list --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet,
-                MaxArgs: 0),
-            ["preset show"] = new(
-                Usage: "session preset show <presetId>",
-                Description: "Prints the full component/spec blueprint for a single preset.",
-                Examples: ["mby session preset show session-standard-study --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet,
-                MinArgs: 1,
-                MaxArgs: 1)
+                MaxArgs: 0)
         };
 
     public SessionCliCommand()
         : base(new CommandDescriptor(
             Verb: "session",
             Usage: UsageText,
-            Description: "Manages study sessions, session.json save/export, agent workbenches, content census, Subject/Topic taxonomy, and starter presets.",
+            Description: "Manages study sessions, session.json save/export, agent workbenches, and Subject/Topic taxonomy (manage presets via 'mby preset'; delete sessions in Meloberry Studio).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
@@ -185,13 +140,13 @@ public sealed class SessionCliCommand : CliCommand
                 "--topic <name>         Subject-scoped Topic name for 'create' or 'update'.",
                 "--title <text>         Session title for 'create' or 'update'.",
                 "--desc <text>          Session description for 'create' or 'update'.",
-                "--preset <id>          Starter preset ID for 'create' (inspect via 'session preset list').",
+                "--preset <id>          Starter preset ID for 'create' (manage via 'mby preset list').",
                 "--session <id>         Target managed session ID for 'save'.",
                 "--attach-source <file> Attach source file(s) to the session during 'save' (repeatable).",
                 "-o, --out <path>       Destination folder ('checkout') or file ('export-ir').",
                 "--no-uploads           Skip copying attached source files during 'checkout'.",
                 "--no-session-json      Skip writing ./session.json during 'checkout'.",
-                "--metadata-only        Export metadata + session.json only (no AGENTS.md/docs) during 'checkout'.",
+                "--force                Overwrite existing output files.",
                 "--status <state>       Filter 'taxonomy' by 'active' or 'orphaned'."
             ],
             Examples:
@@ -201,8 +156,7 @@ public sealed class SessionCliCommand : CliCommand
                 "mby session save ./session.json --json",
                 "mby session export-ir Session_2026... -o ./session.json --json",
                 "mby session checkout Session_2026... -o ./agent-work --json",
-                "mby session taxonomy --json",
-                "mby session preset list --json"
+                "mby session taxonomy --json"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -214,12 +168,8 @@ public sealed class SessionCliCommand : CliCommand
         IUploadVaultStore uploadVaultStore,
         CreateManagedSessionHandler createHandler,
         CheckoutAgentWorkbenchHandler checkoutHandler,
-        PullSessionMetadataHandler pullHandler,
         ApplySpecHandler applySpecHandler,
-        GetSessionCensusHandler censusHandler,
-        ListPresetsHandler listPresetsHandler,
-        ITaxonomyRegistryStore? taxonomyRegistryStore = null,
-        DeleteManagedSessionHandler? deleteManagedSessionHandler = null) : ICommandHandler
+        ITaxonomyRegistryStore? taxonomyRegistryStore = null) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -233,17 +183,14 @@ public sealed class SessionCliCommand : CliCommand
                 "create" => await HandleCreateAsync(context),
                 "info" => await HandleInfoAsync(context),
                 "update" => await HandleUpdateAsync(context),
-                "rm" => await HandleRemoveAsync(context),
                 "save" => await HandleSaveAsync(context),
                 "export-ir" => await HandleExportIrAsync(context),
                 "checkout" => await HandleCheckoutAsync(context),
-                "census" => await HandleCensusAsync(context),
                 "taxonomy" => await HandleTaxonomyAsync(context),
-                "preset" => await HandlePresetAsync(context),
                 _ => CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unknown session subcommand '{sub}'. Use 'list', 'create', 'info', 'update', 'rm', 'save', 'export-ir', 'checkout', 'census', 'taxonomy', or 'preset'.",
+                    $"Unknown session subcommand '{sub}'. Use 'list', 'create', 'info', 'update', 'save', 'export-ir', 'checkout', or 'taxonomy'.",
                     context.GlobalOptions.Json)
             };
         }
@@ -479,39 +426,6 @@ public sealed class SessionCliCommand : CliCommand
             return ExitCodes.Success;
         }
 
-        private async Task<int> HandleRemoveAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session rm <sessionId>", context.GlobalOptions.Json);
-
-            var rawSessionId = context.PositionalArgs[1];
-            if (string.IsNullOrWhiteSpace(rawSessionId))
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify the exact <sessionId> to remove: 'mby session rm <sessionId>'.", context.GlobalOptions.Json);
-
-            var idCheck = SessionIdValidator.Validate(rawSessionId);
-            if (!idCheck.IsSuccess)
-                return Result.Failure(idCheck.Error!).ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            var sessionId = idCheck.Value;
-            if (deleteManagedSessionHandler is not null)
-            {
-                var delRes = await deleteManagedSessionHandler.HandleAsync(sessionId, context.CancellationToken);
-                if (!delRes.IsSuccess)
-                    return delRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-            }
-            else
-            {
-                var existing = await workspaceRepository.GetCatalogEntryAsync(sessionId, context.CancellationToken);
-                if (existing is null)
-                    return Result.Failure(SessionErrors.NotFound(sessionId)).ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                await workspaceRepository.DeleteSessionAsync(sessionId, context.CancellationToken);
-            }
-            var payload = new { deleted = true, sessionId };
-            CliCommandHelpers.WriteOutput(context, payload, $"Removed session {sessionId} and unlinked Vault uploads.");
-            return ExitCodes.Success;
-        }
-
         private async Task<int> HandleSaveAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 2)
@@ -674,7 +588,7 @@ public sealed class SessionCliCommand : CliCommand
                 return Task.FromResult(CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Usage: session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--metadata-only]",
+                    "Usage: session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--force]",
                     context.GlobalOptions.Json));
 
             var targetDir = context.GetOptionValue("out");
@@ -689,21 +603,6 @@ public sealed class SessionCliCommand : CliCommand
             bool copyUploads = !context.HasFlag("no-uploads");
             bool force = context.HasFlag("force");
 
-            if (context.HasFlag("metadata-only"))
-            {
-                return CliCommandHelpers.FinishAsync(
-                    context,
-                    pullHandler.HandleAsync(
-                        new PullSessionMetadataCommand(
-                            SessionId: explicitId,
-                            OutputDirectory: targetDir,
-                            IncludeUploads: copyUploads,
-                            Force: force,
-                            CopySessionJson: !context.HasFlag("no-session-json")),
-                        context.CancellationToken),
-                    r => $"Exported {r.SessionId} metadata to {r.OutputDirectory} ({r.CopiedUploadCount} upload(s)).");
-            }
-
             return CliCommandHelpers.FinishAsync(
                 context,
                 checkoutHandler.HandleAsync(
@@ -715,44 +614,6 @@ public sealed class SessionCliCommand : CliCommand
                         Force: force),
                     context.CancellationToken),
                 r => $"Checked out {r.SessionId} workbench to {r.TargetDirectory} ({r.ExportedFiles.Count} doc file(s), {r.CopiedUploadCount} upload(s)).");
-        }
-
-        private async Task<int> HandleCensusAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count > 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session census [sessionId|addr]", context.GlobalOptions.Json);
-
-            var targetAddr = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1].Trim() : null;
-            if (string.IsNullOrWhiteSpace(targetAddr))
-            {
-                var resolvedRes = await sessionResolver.ResolveTargetSessionAsync(null, workingDirectory: null, context.CancellationToken);
-                if (!resolvedRes.IsSuccess)
-                    return resolvedRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-                targetAddr = resolvedRes.Value.SessionId;
-            }
-
-            var res = await censusHandler.HandleAsync(new GetSessionCensusQuery(targetAddr), context.CancellationToken);
-            if (!res.IsSuccess)
-                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            var r = res.Value;
-            object payload = context.GlobalOptions.Quiet
-                ? new
-                {
-                    r.SessionId,
-                    r.Title,
-                    r.Census.ArticleCount,
-                    r.Census.QuizCount,
-                    r.Census.BlockCount,
-                    r.Census.QuestionCount,
-                    r.Census.UniqueAssetCount
-                }
-                : r;
-            CliCommandHelpers.WriteOutput(
-                context,
-                payload,
-                $"Census {r.SessionId} ({r.Title}): {r.Census.ArticleCount} article(s) ({r.Census.BlockCount} block(s)), {r.Census.QuizCount} quiz(zes) ({r.Census.QuestionCount} question(s)), {r.Census.UniqueAssetCount} asset(s).");
-            return ExitCodes.Success;
         }
 
         private async Task<int> HandleTaxonomyAsync(CliInvocationContext context)
@@ -823,103 +684,6 @@ public sealed class SessionCliCommand : CliCommand
 
             CliCommandHelpers.WriteOutput(context, payload, sb.ToString().TrimEnd());
             return ExitCodes.Success;
-        }
-
-        private async Task<int> HandlePresetAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count < 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session preset <list|show> [presetId]", context.GlobalOptions.Json);
-
-            var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
-            switch (action)
-            {
-                case "list":
-                {
-                    if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby session preset list", context.GlobalOptions.Json);
-
-                    var listRes = await listPresetsHandler.HandleAsync(context.CancellationToken);
-                    if (!listRes.IsSuccess)
-                        return listRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    object payload = context.GlobalOptions.Verbose
-                        ? listRes.Value
-                        : context.GlobalOptions.Quiet
-                            ? new
-                            {
-                                count = listRes.Value.Presets.Count,
-                                presetIds = listRes.Value.Presets.Select(p => p.Id).ToList()
-                            }
-                            : new
-                            {
-                                presets = listRes.Value.Presets.Select(p =>
-                                {
-                                    var comps = p.Components ?? [];
-                                    var topics = comps
-                                        .SelectMany(c => c.OrderedItems ?? [])
-                                        .Select(i => i.Topic)
-                                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                                        .ToList();
-                                    return new
-                                    {
-                                        p.Id,
-                                        p.Name,
-                                        p.Description,
-                                        p.IsBuiltIn,
-                                        componentCount = comps.Count,
-                                        specCount = comps.Sum(c => c.OrderedItems?.Count ?? 0),
-                                        topics
-                                    };
-                                }).ToList()
-                            };
-                    CliCommandHelpers.WriteOutput(context, payload, FormatPresetList(listRes.Value));
-                    return ExitCodes.Success;
-                }
-
-                case "show":
-                {
-                    if (context.PositionalArgs.Count != 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby session preset show <presetId>", context.GlobalOptions.Json);
-
-                    var listRes = await listPresetsHandler.HandleAsync(context.CancellationToken);
-                    if (!listRes.IsSuccess)
-                        return listRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    var targetId = context.PositionalArgs[2].Trim();
-                    var preset = listRes.Value.Presets.FirstOrDefault(p => string.Equals(p.Id, targetId, StringComparison.OrdinalIgnoreCase));
-                    if (preset is null)
-                        return CliResultExtensions.WriteNotFoundError(context.Console, "Preset.NotFound", $"Preset '{targetId}' was not found.", context.GlobalOptions.Json);
-
-                    CliCommandHelpers.WriteOutput(context, preset, FormatPresetShow(preset));
-                    return ExitCodes.Success;
-                }
-
-                default:
-                    return CliResultExtensions.WriteValidationError(
-                        context.Console,
-                        "Cli.InvalidArgs",
-                        $"Unknown preset subcommand '{action}'. Use 'list' or 'show'.",
-                        context.GlobalOptions.Json);
-            }
-        }
-
-        private static string FormatPresetList(ListPresetsResponse res)
-        {
-            var sb = new StringBuilder();
-            foreach (var p in res.Presets)
-                sb.AppendLine($"{p.Id} | {(p.IsBuiltIn ? "built-in" : "custom")} | {p.Name}");
-            return sb.ToString().TrimEnd();
-        }
-
-        private static string FormatPresetShow(WorkflowPreset p)
-        {
-            var sb = new StringBuilder();
-            sb.AppendLine($"{p.Name} ({p.Id}) [{(p.IsBuiltIn ? "built-in" : "custom")}]");
-            if (!string.IsNullOrWhiteSpace(p.Description))
-                sb.AppendLine($"  {p.Description}");
-            foreach (var comp in p.Components ?? [])
-                sb.AppendLine($"  - {comp.Id} [{comp.Kind}] \"{comp.Title}\" ({comp.OrderedItems?.Count ?? 0} spec(s))");
-            return sb.ToString().TrimEnd();
         }
 
         private static string FormatSessionList(IReadOnlyList<WorkspaceListItem> sessions)

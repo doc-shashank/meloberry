@@ -140,7 +140,8 @@ public sealed class AuthoringRpcController(
                     FilePath: filePath,
                     SessionId: RpcParams.GetString(parameters, "sessionId"),
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"));
+                    TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"),
+                    Force: RpcParams.GetBool(parameters, "force", defaultValue: false));
                 return RpcParams.Box(await applyPresetHandler.HandleAsync(command, cancellationToken));
             }
 

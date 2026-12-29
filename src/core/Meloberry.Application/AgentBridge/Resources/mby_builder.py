@@ -1252,8 +1252,132 @@ class Session:
                 cmd.extend(["--attach-source", str(src)])
         return self._run_mby(cmd, "mby session save")
 
-    def _run_mby(self, cmd: list[str], label: str) -> dict[str, Any]:
-        proc = subprocess.run(cmd, cwd=str(self.workspace), capture_output=True, text=True, encoding="utf-8")
+    def to_preset_dict(
+        self,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        preset_id: str = "",
+    ) -> dict[str, Any]:
+        """Export this session's structural blueprint as an '.mbypreset' v0 dict (strips all authored content)."""
+        preset_name = (name if name is not None else self.title).strip()
+        if not preset_name:
+            raise ValueError("Preset name cannot be empty or whitespace.")
+        preset_desc = (description if description is not None else (self.description or "")).strip()
+        if not self.components:
+            raise ValueError("Preset must contain at least one component.")
+
+        comp_dicts: list[dict[str, Any]] = []
+        for comp in self.components:
+            per_topic: dict[str, int] = {}
+            ordered_items: list[dict[str, Any]] = []
+            for sp in comp.specs:
+                topic_key = sp.topic.lower()
+                inst_num = per_topic.get(topic_key, 0) + 1
+                per_topic[topic_key] = inst_num
+                item_obj: dict[str, Any] = {
+                    "id": sp.spec_id,
+                    "topic": sp.topic,
+                    "instanceNumber": inst_num,
+                }
+                if sp.subtype:
+                    item_obj["subtype"] = sp.subtype
+                if sp.notes:
+                    item_obj["notes"] = sp.notes
+                ordered_items.append(item_obj)
+
+            comp_dicts.append({
+                "id": comp.id,
+                "kind": comp.kind,
+                "title": comp.title,
+                "orderedItems": ordered_items,
+            })
+
+        wf_preset: dict[str, Any] = {
+            "id": preset_id.strip(),
+            "name": preset_name,
+            "description": preset_desc,
+            "components": comp_dicts,
+        }
+        payload: dict[str, Any] = {
+            "formatVersion": 0,
+            "scope": "workflow",
+            "name": preset_name,
+            "workflowPreset": wf_preset,
+        }
+        if preset_desc:
+            payload["description"] = preset_desc
+        return payload
+
+    def save_preset(
+        self,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        preset_id: str = "",
+        mby: str = "mby",
+    ) -> dict[str, Any]:
+        """Validate and save this session's structural blueprint into the local preset library via stdin."""
+        preset_dict = self.to_preset_dict(name=name, description=description, preset_id=preset_id)
+        serialized = json.dumps(preset_dict, indent=2, ensure_ascii=False, allow_nan=False)
+        return self._run_mby([mby, "preset", "save", "-", "--json"], "mby preset save", input_text=serialized)
+
+    @classmethod
+    def apply_preset(
+        cls,
+        preset_id_or_file: str,
+        *,
+        session_id: str | None = None,
+        comp: str | None = None,
+        is_file: bool = False,
+        force: bool = False,
+        mby: str = "mby",
+        cwd: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Apply a workflow or component preset via `mby preset apply`.
+
+        WARNING (DESTRUCTIVE): Applying a preset replaces all existing components,
+        blocks, questions, and link cards in scope with empty PendingSpecs placeholders.
+        Overwriting authored content requires ``force=True`` and may lead to unintended outcomes.
+        """
+        target = preset_id_or_file.strip()
+        if not target:
+            raise ValueError("preset_id_or_file cannot be empty.")
+        cmd = [mby, "preset", "apply"]
+        if is_file:
+            cmd.extend(["--file", target])
+        else:
+            cmd.append(target)
+        if session_id and session_id.strip():
+            cmd.append(session_id.strip())
+        if comp and comp.strip():
+            cmd.extend(["--comp", comp.strip()])
+        if force:
+            cmd.append("--force")
+        cmd.append("--json")
+        return cls._invoke_mby(cmd, "mby preset apply", cwd=str(Path(cwd).resolve()) if cwd else None)
+
+    def _run_mby(self, cmd: list[str], label: str, *, input_text: str | None = None) -> dict[str, Any]:
+        return self._invoke_mby(cmd, label, cwd=str(self.workspace), input_text=input_text)
+
+    @staticmethod
+    def _invoke_mby(
+        cmd: list[str],
+        label: str,
+        *,
+        cwd: str | None = None,
+        input_text: str | None = None,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+        }
+        if cwd is not None:
+            kwargs["cwd"] = cwd
+        if input_text is not None:
+            kwargs["input"] = input_text
+        proc = subprocess.run(cmd, **kwargs)
         raw = (proc.stdout or proc.stderr or "").strip()
         try:
             payload = json.loads(raw) if raw else {}

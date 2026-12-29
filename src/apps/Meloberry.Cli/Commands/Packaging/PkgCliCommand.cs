@@ -32,23 +32,6 @@ public sealed class PkgCliCommand : CliCommand
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-layout", "skip-invalid" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "title", "desc" }),
-            ["inspect"] = new(
-                "pkg inspect <file.mbypkg>",
-                "Validates integrity and prints package metadata read-only.",
-                Examples: ["mby pkg inspect ./chapter2.mbypkg --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet),
-            ["import"] = new(
-                "pkg import <file.mbypkg> [destDir] [--copy|--overwrite]",
-                "Imports a .mbypkg archive into the managed session library (or destDir) with explicit conflict handling.",
-                OptionsHelp:
-                [
-                    "--copy       Allocate fresh session ID(s) on conflict and rewrite cross-session links.",
-                    "--overwrite  Replace existing session(s) in place."
-                ],
-                Examples: ["mby pkg import ./chapter2.mbypkg --copy --json"],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "copy", "overwrite" },
-                AllowedValueOptions: EmptySet),
             ["open-for-edit"] = new(
                 "pkg open-for-edit <file.mbypkg> [-o, --out dir] [--activate-bridge] [--force]",
                 "Unpacks a .mbypkg archive into a managed session (when -o omitted) or an editable folder with canonical session.json + assets/.",
@@ -66,19 +49,17 @@ public sealed class PkgCliCommand : CliCommand
     public PkgCliCommand()
         : base(new CommandDescriptor(
             Verb: "pkg",
-            Usage: "pkg <export|inspect|import|open-for-edit> [args...]",
-            Description: "Exports single-session or multi-session Course Pack .mbypkg archives, inspects or imports packages, or unpacks a package for editing.",
+            Usage: "pkg <export|open-for-edit> [args...]",
+            Description: "Exports single-session or multi-session Course Pack .mbypkg archives, or unpacks a package for editing (inspect/import packages in Meloberry Studio).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearableDesc,
-            Prerequisites: "Runs mandatory lint before export (strict by default; pass --skip-invalid to omit incomplete items). Import targets the managed session library by default and fails safely on conflict unless --copy or --overwrite is passed.",
+            Prerequisites: "Runs mandatory lint before export (strict by default; pass --skip-invalid to omit incomplete items).",
             Examples:
             [
                 "mby pkg export Session_2026... --platform android -o ./chapter2.mbypkg --json",
                 "mby pkg export Session_A Session_B --title \"Cardiology\" -o ./cardiology.mbypkg --json",
-                "mby pkg inspect ./chapter2.mbypkg --json",
-                "mby pkg import ./chapter2.mbypkg --copy --json",
                 "mby pkg open-for-edit ./chapter2.mbypkg -o ./edit_ws --activate-bridge --json"
             ],
             Subcommands: SubcommandDocs))
@@ -88,14 +69,12 @@ public sealed class PkgCliCommand : CliCommand
     public sealed class Handler(
         ExportPackageHandler exportHandler,
         ExportCoursePackHandler exportCourseHandler,
-        InspectPackageHandler inspectHandler,
-        ImportPackageHandler importHandler,
         OpenPackageForEditingHandler openForEditHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg <export|inspect|import|open-for-edit> ...", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg <export|open-for-edit> ...", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             if (sub == "export")
@@ -156,76 +135,6 @@ public sealed class PkgCliCommand : CliCommand
                 }
             }
 
-            if (sub == "inspect")
-            {
-                if (context.PositionalArgs.Count != 2)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg inspect <mbypkgPath>", context.GlobalOptions.Json);
-
-                var pkgPath = context.PositionalArgs[1];
-                var res = await inspectHandler.HandleAsync(new InspectPackageQuery(pkgPath, IncludeCoverThumbnail: false, CheckConflicts: true), context.CancellationToken);
-                if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                var v = res.Value;
-                object payload = context.GlobalOptions.Quiet
-                    ? new
-                    {
-                        v.Kind,
-                        v.Preview.Title,
-                        v.Preview.SessionCount,
-                        v.Preview.ArticleCount,
-                        v.Preview.QuestionCount,
-                        v.Preview.AssetCount,
-                        v.IntegrityStatus,
-                        v.IntegrityVerified
-                    }
-                    : v;
-                if (!v.IntegrityVerified)
-                {
-                    return Meloberry.Domain.Kernel.Result.Failure(new Meloberry.Domain.Kernel.Error(
-                        "Package.IntegrityFailed",
-                        v.IntegrityError ?? "Package SHA-256 integrity verification failed.",
-                        Meloberry.Domain.Kernel.ErrorType.Validation,
-                        Data: payload)).ToExitCode(context.Console, context.GlobalOptions.Json);
-                }
-                CliCommandHelpers.WriteOutput(
-                    context,
-                    payload,
-                    $"{v.Preview.Title} [{v.Kind}] | sessions={v.Preview.SessionCount}, articles={v.Preview.ArticleCount}, questions={v.Preview.QuestionCount}, assets={v.Preview.AssetCount} | integrity={v.IntegrityStatus}");
-                return ExitCodes.Success;
-            }
-
-            if (sub == "import")
-            {
-                if (context.PositionalArgs.Count is < 2 or > 3)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg import <mbypkgPath> [destDir] [--copy | --overwrite]", context.GlobalOptions.Json);
-
-                bool useCopy = context.HasFlag("copy");
-                bool useOverwrite = context.HasFlag("overwrite");
-                if (useCopy && useOverwrite)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Options '--copy' and '--overwrite' are mutually exclusive.", context.GlobalOptions.Json);
-
-                var policy = useCopy
-                    ? PackageConflictPolicy.Copy
-                    : useOverwrite
-                        ? PackageConflictPolicy.Overwrite
-                        : PackageConflictPolicy.Fail;
-
-                var pkgPath = context.PositionalArgs[1];
-                var destDir = context.PositionalArgs.Count == 3 ? context.PositionalArgs[2] : null;
-                var res = await importHandler.HandleAsync(new ImportPackageCommand(pkgPath, destDir, policy), context.CancellationToken);
-                if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                var v = res.Value;
-                object payload = context.GlobalOptions.Quiet
-                    ? new { v.ImportedId, v.Kind, v.StorageDirectory, sessionCount = v.Sessions?.Count ?? 1 }
-                    : v;
-                var text = v.Kind == "course" && v.Sessions is { Count: > 1 }
-                    ? $"Imported course pack {v.PackageId} ({v.Sessions.Count} sessions) into '{Path.GetDirectoryName(v.StorageDirectory)}'"
-                    : $"Imported {v.Kind} {v.ImportedId} into '{v.StorageDirectory}'";
-                CliCommandHelpers.WriteOutput(context, payload, text);
-                return ExitCodes.Success;
-            }
-
             if (sub == "open-for-edit")
             {
                 if (context.PositionalArgs.Count != 2)
@@ -263,7 +172,7 @@ public sealed class PkgCliCommand : CliCommand
                 return ExitCodes.Success;
             }
 
-            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown pkg subcommand '{sub}'. Use 'export', 'inspect', 'import', or 'open-for-edit'.", context.GlobalOptions.Json);
+            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown pkg subcommand '{sub}'. Use 'export' or 'open-for-edit'.", context.GlobalOptions.Json);
         }
     }
 }

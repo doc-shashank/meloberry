@@ -1200,7 +1200,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var actRes = await CallRpcAsync(routerNoRuntime, "workflow.activate", new { workspacePath = wsNoRuntime, container = "session", agenticMode = true });
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
             var agentsText = await File.ReadAllTextAsync(Path.Combine(wsNoRuntime, "AGENTS.md"));
-            Assert.Contains("Native PDF Unpack, Text, Figure & Mask Engine (`mby pdf`)", agentsText);
+            Assert.Contains("Native PDF Unpack, Text, Figure & Render Engine (`mby pdf`)", agentsText);
             Assert.Contains("mby pdf runtime install", agentsText);
         }
     }
@@ -2085,6 +2085,94 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Contains("SkiaSharp", noticeText!, StringComparison.Ordinal);
             Assert.Contains("MiniSearch", noticeText!, StringComparison.Ordinal);
             Assert.Contains("MIT License", noticeText!, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task PresetApply_RequiresForceWhenAuthoredContentExists_AndPresetSaveRejectsInvalidSpecScope()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_preset_guard");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+        await using (provider)
+        {
+            var created = await CallRpcAsync(router, "session.create", new
+            {
+                title = "Preset Guard Session",
+                subject = "Cardiology",
+                topic = "ECG"
+            });
+            Assert.True(created.GetProperty("ok").GetBoolean(), created.GetRawText());
+            var sessionId = created.GetProperty("data").GetProperty("sessionId").GetString()!;
+
+            // 1. Applying preset to an empty session succeeds without force
+            var applyEmpty = await CallRpcAsync(router, "preset.apply", new
+            {
+                presetId = "session-standard-study",
+                sessionId
+            });
+            Assert.True(applyEmpty.GetProperty("ok").GetBoolean(), applyEmpty.GetRawText());
+            var compId = applyEmpty.GetProperty("data").GetProperty("session").GetProperty("components")[0].GetProperty("id").GetString()!;
+
+            // 2. Author real content in the session
+            var addText = await CallRpcAsync(router, "session.mutate", new
+            {
+                sessionId,
+                op = "add-spec",
+                componentId = compId,
+                topic = "text",
+                contentMode = "data",
+                data = new { text = "Authored ECG interpretation notes." }
+            });
+            Assert.True(addText.GetProperty("ok").GetBoolean(), addText.GetRawText());
+
+            // 3. preset.apply without force MUST return Preset.OverwriteRequiresForce
+            var blocked = await CallRpcAsync(router, "preset.apply", new
+            {
+                presetId = "session-rapid-revision",
+                sessionId
+            });
+            Assert.False(blocked.GetProperty("ok").GetBoolean(), blocked.GetRawText());
+            Assert.Equal("Preset.OverwriteRequiresForce", blocked.GetProperty("error").GetProperty("code").GetString());
+
+            // 4. preset.apply with force:true succeeds
+            var forced = await CallRpcAsync(router, "preset.apply", new
+            {
+                presetId = "session-rapid-revision",
+                sessionId,
+                force = true
+            });
+            Assert.True(forced.GetProperty("ok").GetBoolean(), forced.GetRawText());
+
+            // 5. preset.save rejects invalid scope (mcq inside article)
+            var badSave = await CallRpcAsync(router, "preset.save", new
+            {
+                preset = new
+                {
+                    formatVersion = 0,
+                    scope = "workflow",
+                    name = "Invalid GUI Preset",
+                    workflowPreset = new
+                    {
+                        id = "custom-gui-bad",
+                        name = "Invalid GUI Preset",
+                        description = "Invalid scope",
+                        components = new[]
+                        {
+                            new
+                            {
+                                id = "art_1",
+                                kind = "article",
+                                title = "Article",
+                                orderedItems = new[]
+                                {
+                                    new { id = "bad_1", topic = "mcq", instanceNumber = 1, subtype = "single" }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            Assert.False(badSave.GetProperty("ok").GetBoolean(), badSave.GetRawText());
         }
     }
 

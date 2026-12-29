@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Workspaces;
@@ -26,7 +27,8 @@ public sealed record ExportPresetResponse(
 public sealed class ExportPresetHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     GetSessionEditorHandler getSessionEditorHandler,
-    IPresetRepository presetRepository)
+    IPresetRepository presetRepository,
+    IContentSpecRegistry contentSpecRegistry)
 {
     public async Task<Result<ExportPresetResponse>> HandleAsync(ExportPresetCommand command, CancellationToken cancellationToken = default)
     {
@@ -108,11 +110,12 @@ public sealed class ExportPresetHandler(
             }
         }
 
+        var validator = new PresetValidator(contentSpecRegistry);
+        var validationRes = validator.ValidatePresetFile(presetFile, requireCustomIdProtection: command.SaveToLibrary);
+        if (!validationRes.IsSuccess) return validationRes.Error!;
+
         if (command.SaveToLibrary && presetFile.Scope == PresetFileScope.Workflow && presetFile.WorkflowPreset is not null)
         {
-            if (BuiltInPresetsCatalog.IsBuiltInId(presetFile.WorkflowPreset.Id))
-                return PresetErrors.BuiltInProtected(presetFile.WorkflowPreset.Id);
-
             var normalizedWf = PresetNormalizationHelpers.NormalizeWorkflowPreset(presetFile.WorkflowPreset, isBuiltIn: false);
             presetFile = presetFile with { WorkflowPreset = normalizedWf, Name = normalizedWf.Name };
 
@@ -136,7 +139,7 @@ public sealed class ExportPresetHandler(
         return new ExportPresetResponse(outPath, presetFile.Scope, presetFile.Name, savedWorkflowPreset);
     }
 
-    private static PresetComponent ToPresetComponent(SessionEditorComponent comp) =>
+    internal static PresetComponent ToPresetComponent(SessionEditorComponent comp) =>
         new(
             comp.Id,
             comp.Kind,
