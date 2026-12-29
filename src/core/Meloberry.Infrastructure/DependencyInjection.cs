@@ -2,6 +2,7 @@ using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LanSync;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Media;
 using Meloberry.Application.Packaging;
@@ -19,6 +20,7 @@ using Meloberry.Infrastructure.AgentBridge;
 using Meloberry.Infrastructure.Analytics;
 using Meloberry.Infrastructure.ContentSpecs;
 using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.LanSync;
 using Meloberry.Infrastructure.Layouts;
 using Meloberry.Infrastructure.Media;
 using Meloberry.Infrastructure.Orchestration;
@@ -56,7 +58,8 @@ public static class DependencyInjection
             .AddInfrastructureMediaDomain()
             .AddInfrastructureAnalyticsDomain()
             .AddInfrastructureVerificationDomain()
-            .AddInfrastructureAgentBridgeDomain(configureAgentBridge);
+            .AddInfrastructureAgentBridgeDomain(configureAgentBridge)
+            .AddInfrastructureLanSyncDomain();
 
     public static IServiceCollection AddInfrastructureKernel(
         this IServiceCollection services,
@@ -219,6 +222,16 @@ public static class DependencyInjection
         services.AddSingleton(agentBridgeOptions);
         services.AddSingleton<ICliExecutableResolver, CliExecutableResolver>();
         services.AddSingleton<IAgentBridgeFileStore, FileSystemAgentBridgeFileStore>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureLanSyncDomain(this IServiceCollection services)
+    {
+        services.AddSingleton<IAppSettingsSchemaContributor, LanSyncAppSettingsSchemaContributor>();
+        services.AddSingleton<ILanSyncCertificateProvider, SelfSignedTlsCertificateStore>();
+        services.AddSingleton<IMdnsAdvertiser, MdnsServiceAdvertiser>();
+        services.AddSingleton<ILanSyncHostService, LanSyncTlsServer>();
+        services.AddScoped<ILanSyncDeviceStore, SqliteLanSyncDeviceStore>();
         return services;
     }
 

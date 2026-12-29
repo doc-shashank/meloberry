@@ -9,14 +9,24 @@ import {
   getEffectiveExportDirectory
 } from "../../core/state.js";
 import { formatWorkspaceLabel } from "./chrome.js";
+import { renderQrSvg } from "./qr-svg.js";
 
 const $ = (id) => document.getElementById(id);
 
 let settingsReqId = 0;
 let settingsUnsub = null;
+let pairCountdownTimer = null;
+
+function clearPairCountdown() {
+  if (pairCountdownTimer) {
+    clearInterval(pairCountdownTimer);
+    pairCountdownTimer = null;
+  }
+}
 
 export function closeSettingsModal() {
   settingsReqId++;
+  clearPairCountdown();
   if (settingsUnsub) {
     settingsUnsub();
     settingsUnsub = null;
@@ -185,6 +195,41 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
           <div class="settings-path-text" title="${esc(getEffectiveExportDirectory() || "Downloads\\Meloberry")}">${esc(getEffectiveExportDirectory() || "Downloads\\Meloberry")}</div>
           <div class="muted" style="font-size:11.5px;margin-top:4px;">Used as the default save location for WebApp, .mbypkg, Course Pack, and Review Pack exports.</div>
         </div>
+      </div>
+    </section>
+
+    <section class="card settings-block" id="settingsLanSyncSection">
+      <div class="row-between gap-8 wrap" style="margin-bottom:10px;">
+        <div class="row gap-8 wrap">
+          <h3 style="margin:0;">Android Companion (LAN Sync)</h3>
+          <span id="lanSyncStatusPill" class="pill">Checking...</span>
+        </div>
+        <label class="check-label" style="font-size:12px;">
+          <input type="checkbox" id="lanSyncEnabledToggle" checked />
+          Enable LAN Sync
+        </label>
+      </div>
+      <div id="lanSyncStatusDetails" class="muted" style="font-size:12px;margin-bottom:10px;">
+        Sync sessions, review decks, telemetry, and exam targets directly over your local Wi-Fi with pinned self-signed TLS.
+      </div>
+      <div class="row gap-8 wrap" style="margin-bottom:10px;">
+        <button id="btnLanSyncPairStart" class="btn btn-xs btn-primary" type="button">Pair Android Device</button>
+        <button id="btnLanSyncRefresh" class="btn btn-xs btn-ghost" type="button">Refresh</button>
+      </div>
+      <div id="lanSyncPairingBox" class="hidden" style="border:1px solid var(--border, #d8dee4);border-radius:10px;padding:12px;margin-bottom:10px;">
+        <div class="row gap-12 wrap" style="align-items:center;">
+          <div id="lanSyncQrHost" style="background:#fff;padding:6px;border-radius:8px;line-height:0;"></div>
+          <div style="flex:1 1 180px;">
+            <div class="muted" style="font-size:11.5px;">Scan in Meloberry Android or enter PIN:</div>
+            <div id="lanSyncPinDisplay" style="font-size:24px;font-weight:700;letter-spacing:4px;font-variant-numeric:tabular-nums;margin:4px 0;">------</div>
+            <div id="lanSyncPairMeta" class="muted" style="font-size:11.5px;"></div>
+            <div id="lanSyncPairCountdown" class="muted" style="font-size:11.5px;margin-top:4px;font-variant-numeric:tabular-nums;"></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:6px;font-weight:600;">Paired Devices</div>
+        <div id="lanSyncDevicesList" class="muted" style="font-size:12px;">Loading paired devices...</div>
       </div>
     </section>
 
@@ -628,6 +673,143 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
       const host = body.querySelector("#settingsOssNoticeHost");
       if (host) host.textContent = "Open-source notice unavailable.";
     });
+
+  const loadLanSyncState = async () => {
+    const pill = body.querySelector("#lanSyncStatusPill");
+    const toggle = body.querySelector("#lanSyncEnabledToggle");
+    const details = body.querySelector("#lanSyncStatusDetails");
+    const listEl = body.querySelector("#lanSyncDevicesList");
+    if (!pill || !details || !listEl) return;
+
+    try {
+      const [status, devResp] = await Promise.all([
+        rpc.call("lansync.status"),
+        rpc.call("lansync.devices.list")
+      ]);
+      if (isStale()) return;
+
+      const isRunning = Boolean(status?.isRunning);
+      const isEnabled = Boolean(status?.enabled);
+      if (toggle) toggle.checked = isEnabled;
+
+      pill.className = `pill ${isRunning ? "pill-ok" : isEnabled ? "pill-warn" : ""}`;
+      pill.textContent = isRunning ? `Listening :${status.port}` : isEnabled ? "Starting / Stopped" : "Disabled";
+
+      const ips = Array.isArray(status?.lanAddresses) ? status.lanAddresses.join(", ") : "";
+      const fpShort = status?.certFingerprintSha256 ? `${String(status.certFingerprintSha256).slice(0, 16)}…` : "—";
+      details.innerHTML = isRunning
+        ? `Host: <strong>${esc(status.serverName || "Meloberry Studio")}</strong> · LAN: <code>${esc(ips || "127.0.0.1")}:${esc(status.port)}</code> · Cert FP: <code>${esc(fpShort)}</code>`
+        : esc(status?.lastError || (isEnabled ? "LAN Sync server is not currently listening." : "LAN Sync is disabled. Turn it on to pair Android devices."));
+
+      const devices = Array.isArray(devResp?.devices) ? devResp.devices : [];
+      if (devices.length === 0) {
+        listEl.textContent = "No Android devices paired yet.";
+      } else {
+        listEl.innerHTML = devices
+          .map(
+            (d) => `
+          <div class="settings-status-row" style="margin-bottom:6px;">
+            <div class="settings-status-row-head">
+              <div>
+                <strong style="font-size:12.5px;">${esc(d.deviceName || "Android Device")}</strong>
+                <span class="muted" style="font-size:11px;margin-left:6px;">${esc(d.platform || "android")}</span>
+              </div>
+              <button class="btn btn-xs btn-danger-ghost" type="button" data-revoke-device="${esc(d.deviceId)}">Revoke</button>
+            </div>
+          </div>`
+          )
+          .join("");
+
+        for (const btn of listEl.querySelectorAll("[data-revoke-device]")) {
+          btn.addEventListener("click", async () => {
+            const devId = btn.dataset.revokeDevice;
+            if (!devId) return;
+            btn.disabled = true;
+            try {
+              await rpc.call("lansync.devices.revoke", { deviceId: devId });
+              toast("Revoked companion device.", "ok");
+              if (!isStale()) void loadLanSyncState();
+            } catch (err) {
+              toast(err.message, "error");
+              btn.disabled = false;
+            }
+          });
+        }
+      }
+    } catch {
+      if (isStale()) return;
+      pill.className = "pill";
+      pill.textContent = "Unavailable";
+      listEl.textContent = "LAN Sync status unavailable.";
+    }
+  };
+
+  body.querySelector("#lanSyncEnabledToggle")?.addEventListener("change", async (e) => {
+    const enabled = Boolean(e.currentTarget.checked);
+    e.currentTarget.disabled = true;
+    try {
+      await rpc.call("lansync.toggle", { enabled });
+      toast(enabled ? "LAN Sync enabled." : "LAN Sync disabled.", "ok");
+      if (!enabled) {
+        clearPairCountdown();
+        body.querySelector("#lanSyncPairingBox")?.classList.add("hidden");
+      }
+      if (!isStale()) await loadLanSyncState();
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      if (!isStale() && e.currentTarget) e.currentTarget.disabled = false;
+    }
+  });
+
+  body.querySelector("#btnLanSyncRefresh")?.addEventListener("click", () => void loadLanSyncState());
+
+  body.querySelector("#btnLanSyncPairStart")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const ticket = await rpc.call("lansync.pair.start", {});
+      if (isStale()) return;
+      const box = body.querySelector("#lanSyncPairingBox");
+      const qrHost = body.querySelector("#lanSyncQrHost");
+      const pinEl = body.querySelector("#lanSyncPinDisplay");
+      const metaEl = body.querySelector("#lanSyncPairMeta");
+      const countEl = body.querySelector("#lanSyncPairCountdown");
+      if (box && qrHost && pinEl && metaEl && countEl) {
+        const svg = renderQrSvg(ticket?.qrUri || "", { pixelSize: 164, quietZone: 3 });
+        qrHost.innerHTML = svg || `<div class="muted" style="font-size:11px;padding:12px;">QR unavailable</div>`;
+        pinEl.textContent = String(ticket?.pin || "------");
+        metaEl.textContent = `${ticket?.host || ""}:${ticket?.port || ""}`;
+        box.classList.remove("hidden");
+
+        clearPairCountdown();
+        let remaining = Number(ticket?.expiresInSeconds || 120);
+        const renderTick = () => {
+          if (isStale()) {
+            clearPairCountdown();
+            return;
+          }
+          if (remaining <= 0) {
+            countEl.textContent = "Ticket expired. Click Pair Android Device to generate a new code.";
+            clearPairCountdown();
+            return;
+          }
+          countEl.textContent = `Expires in ${remaining}s`;
+          remaining--;
+        };
+        renderTick();
+        pairCountdownTimer = setInterval(renderTick, 1000);
+      }
+      toast("Pairing QR code generated.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      if (!isStale()) btn.disabled = false;
+    }
+  });
+
+  clearPairCountdown();
+  void loadLanSyncState();
 
   modal.classList.remove("hidden");
   if (wasOpen && prevScrollTop > 0) {

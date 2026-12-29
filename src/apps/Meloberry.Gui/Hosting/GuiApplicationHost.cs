@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LanSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.WebApp;
 using Meloberry.Gui.Bridge;
@@ -52,17 +53,44 @@ public static class GuiApplicationHost
         var provider = services.BuildServiceProvider();
         WebViewHost? webViewHost = null;
         IViewerSessionManager? viewerSessions = null;
+        ILanSyncHostService? lanSyncHost = null;
         try
         {
             webViewHost = provider.GetRequiredService<WebViewHost>();
             webViewHost.PrewarmEnvironment();
             using var router = provider.GetRequiredService<RpcRouter>();
             viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
+            lanSyncHost = provider.GetService<ILanSyncHostService>();
             var workingDirectoryProvider = provider.GetRequiredService<IMutableWorkingDirectoryProvider>();
 
             var bootDir = parsed.WorkspaceDirectory ?? workingDirectoryProvider.GetCurrentDirectory();
             if (!string.IsNullOrWhiteSpace(bootDir) && Directory.Exists(bootDir))
                 workingDirectoryProvider.SetActiveDirectory(bootDir);
+
+            if (lanSyncHost is not null)
+            {
+                var hostToStart = lanSyncHost;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        using var scope = provider.CreateScope();
+                        var deviceStore = scope.ServiceProvider.GetRequiredService<ILanSyncDeviceStore>();
+                        var config = await deviceStore.GetConfigurationAsync();
+                        if (config.Enabled)
+                        {
+                            await hostToStart.StartAsync(new LanSyncStartOptions(
+                                Port: config.Port,
+                                EnableMdns: true,
+                                ServerName: config.ServerName));
+                        }
+                    }
+                    catch
+                    {
+                        // Non-fatal: LAN Sync failure must never block Desktop Studio launch.
+                    }
+                });
+            }
 
             window.Resized += (width, height) => webViewHost.Resize(width, height, window.GetWebViewInset());
             window.MaximizedStateChanged += maximized => webViewHost.PostEvent("shell.window.stateChanged", new { maximized });
@@ -143,6 +171,8 @@ public static class GuiApplicationHost
         {
             window.SyncContext.MarkClosed();
             SynchronizationContext.SetSynchronizationContext(null);
+            if (lanSyncHost is not null)
+                WaitWithShutdownTimeout(lanSyncHost.StopAsync(), TimeSpan.FromSeconds(5));
             if (viewerSessions is not null)
                 WaitWithShutdownTimeout(viewerSessions.CloseAsync(), TimeSpan.FromSeconds(5));
             webViewHost?.Dispose();

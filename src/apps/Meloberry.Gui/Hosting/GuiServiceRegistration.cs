@@ -62,6 +62,7 @@ public static class GuiServiceRegistration
         RegisterController<ReviewRpcController>(services, ReviewRpcController.SupportedMethods);
         RegisterController<AnalyticsRpcController>(services, AnalyticsRpcController.SupportedMethods);
         RegisterController<ShellRpcController>(services, ShellRpcController.SupportedMethods);
+        RegisterController<LanSyncRpcController>(services, LanSyncRpcController.SupportedMethods);
 
         return services;
     }

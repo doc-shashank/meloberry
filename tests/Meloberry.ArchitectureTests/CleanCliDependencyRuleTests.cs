@@ -5,6 +5,7 @@ using Meloberry.Application;
 using Meloberry.Cli.Commands;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.LanSync;
 using Meloberry.Domain.Pdf.Configuration;
 using Meloberry.Domain.Pdf.Documents;
 using Meloberry.Domain.Pdf.Models;
@@ -367,6 +368,9 @@ public sealed class CleanCliDependencyRuleTests
             .Append(typeof(DocumentFigure))
             .Append(typeof(OnnxModelProfile))
             .Append(typeof(PdfExtractionDefaultsProfile))
+            .Append(typeof(PairedCompanionDevice))
+            .Append(typeof(LanSyncConfiguration))
+            .Append(typeof(PairingTicket))
             .Distinct()
             .ToList();
 
@@ -400,7 +404,8 @@ public sealed class CleanCliDependencyRuleTests
         "Media",
         "Analytics",
         "Verification",
-        "AgentBridge"
+        "AgentBridge",
+        "LanSync"
     };
 
     private static readonly Dictionary<string, HashSet<string>> AllowedDomainDependencies = new(StringComparer.Ordinal)
@@ -415,7 +420,8 @@ public sealed class CleanCliDependencyRuleTests
         ["Media"] = ["Kernel", "Media"],
         ["Analytics"] = ["Kernel", "Analytics"],
         ["Verification"] = ["Kernel", "Verification"],
-        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Workspaces", "Media", "AgentBridge"]
+        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Workspaces", "Media", "AgentBridge"],
+        ["LanSync"] = ["Kernel", "LanSync"]
     };
 
     [Fact]

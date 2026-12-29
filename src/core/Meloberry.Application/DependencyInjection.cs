@@ -2,6 +2,7 @@ using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LanSync;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
@@ -39,6 +40,7 @@ public static class DependencyInjection
             .AddAnalyticsDomain()
             .AddVerificationDomain()
             .AddAgentBridgeDomain()
+            .AddLanSyncDomain()
             .AddOrchestration();
 
     public static IServiceCollection AddKernel(this IServiceCollection services)
@@ -267,6 +269,18 @@ public static class DependencyInjection
         return services;
     }
 
+    public static IServiceCollection AddLanSyncDomain(this IServiceCollection services)
+    {
+        services.TryAddSingleton<ILanSyncPairingTicketStore, InMemoryLanSyncPairingTicketStore>();
+        services.AddScoped<GetLanSyncStatusHandler>();
+        services.AddScoped<SetLanSyncEnabledHandler>();
+        services.AddScoped<StartPairingTicketHandler>();
+        services.AddScoped<ExchangePairingPinHandler>();
+        services.AddScoped<ListPairedDevicesHandler>();
+        services.AddScoped<RevokePairedDeviceHandler>();
+        return services;
+    }
+
     public static IServiceCollection AddOrchestration(this IServiceCollection services)
     {
         services.AddScoped<ApplyPdfToSpecHandler>();
@@ -306,6 +320,8 @@ public static class DependencyInjection
         services.AddScoped<CleanupUploadVaultHandler>();
         services.AddScoped<ScanUnusedSessionAssetsHandler>();
         services.AddScoped<PruneUnusedSessionAssetsHandler>();
+        services.AddScoped<LanSyncOrchestrator>();
+        services.AddScoped<ILanSyncOrchestrator>(sp => sp.GetRequiredService<LanSyncOrchestrator>());
         return services;
     }
 }
