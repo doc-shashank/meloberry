@@ -17,15 +17,14 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("prime")]
     [InlineData("spec")]
     [InlineData("session")]
-    [InlineData("media")]
+    [InlineData("preset")]
     [InlineData("pdf")]
     [InlineData("check")]
     [InlineData("build")]
     [InlineData("pkg")]
-    [InlineData("verify")]
     [InlineData("review")]
     [InlineData("version")]
-    public async Task Retained11Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
+    public async Task Retained10Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
     {
         var textC = new TestConsole();
         var textExit = await CliApplicationRunner.ExecuteAsync([verb, "--help"], textC, _fx.AppDataDir);
@@ -52,7 +51,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Equal("Cli.UnknownCommand", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
 
         // Deleted verbs must return Cli.UnknownCommand
-        foreach (var removedVerb in new[] { "draft", "taxonomy", "layout", "preset", "analyze" })
+        foreach (var removedVerb in new[] { "draft", "taxonomy", "layout", "analyze", "media", "verify" })
         {
             var remC = new TestConsole();
             var remExit = await CliApplicationRunner.ExecuteAsync([removedVerb, "--json"], remC, _fx.AppDataDir);
@@ -66,12 +65,27 @@ public sealed class CliContractAndHelpTests : IDisposable
             new[] { "prime", "docs", "--json" },
             new[] { "prime", "prompt", "--json" },
             new[] { "spec", "--icons", "--json" },
+            new[] { "session", "rm", "Session_20261201_120000_001", "--json" },
+            new[] { "session", "census", "Session_20261201_120000_001", "--json" },
+            new[] { "session", "preset", "list", "--json" },
+            new[] { "session", "checkout", "Session_20261201_120000_001", "-o", "./out", "--metadata-only", "--json" },
             new[] { "session", "taxonomy", "list", "--json" },
             new[] { "session", "taxonomy", "prune-orphans", "--json" },
-            new[] { "media", "cleanup", "--json" },
+            new[] { "pdf", "index", "sample.pdf", "--json" },
+            new[] { "pdf", "ls", "--json" },
+            new[] { "pdf", "get", "Doc_1", "--json" },
+            new[] { "pdf", "ocr", "Fig_1", "--json" },
+            new[] { "pdf", "latex", "Fig_1", "--json" },
+            new[] { "pdf", "masks", "list", "Fig_1", "--json" },
             new[] { "pdf", "cache", "clear", "--json" },
             new[] { "pdf", "runtime", "uninstall", "--json" },
+            new[] { "pkg", "inspect", "sample.mbypkg", "--json" },
+            new[] { "pkg", "import", "sample.mbypkg", "--json" },
             new[] { "build", "Session_20261201_120000_001", "--preview", "--json" },
+            new[] { "review", "report", "./study_web", "--json" },
+            new[] { "review", "status", "--json" },
+            new[] { "review", "exams", "--json" },
+            new[] { "review", "reconcile", "Session_20261201_120000_001", "--json" },
             new[] { "review", "config", "--leech-threshold", "5", "--json" },
             new[] { "review", "exam", "list", "--json" },
             new[] { "review", "build", "--preview", "--json" }
@@ -82,12 +96,17 @@ public sealed class CliContractAndHelpTests : IDisposable
         }
 
         // Deleted spec topics return NotFound (Schema.TopicNotFound)
-        foreach (var removedTopic in new[] { "layouts", "analyze" })
+        foreach (var removedTopic in new[] { "layouts", "analyze", "verify" })
         {
             var topicC = new TestConsole();
             Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(["spec", removedTopic, "--json"], topicC, _fx.AppDataDir));
             Assert.Contains("Schema.TopicNotFound", topicC.StandardError);
         }
+
+        // New spec preset topic succeeds
+        var presetSpecC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "preset", "--json"], presetSpecC, _fx.AppDataDir));
+        Assert.Contains("preset", presetSpecC.StandardOutput, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -102,7 +121,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(11, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(10, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -121,7 +140,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     }
 
     [Fact]
-    public async Task Version_And_PdfEmitBoxesJsonHelp_Work()
+    public async Task Version_And_PdfExtractAndRenderHelp_AndPresetApplyHelp_Work()
     {
         var verC = new TestConsole();
         var verExit = await CliApplicationRunner.ExecuteAsync(["version", "--json"], verC, _fx.AppDataDir);
@@ -136,25 +155,29 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.DoesNotContain("--emit-boxes-yaml", pdfC.StandardOutput);
         Assert.Contains("--for", pdfC.StandardOutput);
 
-        // Subcommand-scoped --help --json returns compact trimmed subcommand list on top-level and scoped options on subcommand
+        // Subcommand-scoped --help --json returns compact trimmed 7-leaf pdf surface (retaining render)
         var pdfJsonC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "--help", "--json"], pdfJsonC, _fx.AppDataDir));
         using (var pdfDoc = JsonDocument.Parse(pdfJsonC.StandardOutput))
         {
             var data = pdfDoc.RootElement.GetProperty("data");
-            Assert.True(data.GetProperty("subcommands").GetArrayLength() >= 12);
+            Assert.Equal(6, data.GetProperty("subcommands").GetArrayLength()); // runtime, unpack, outline, text, extract, render
             Assert.False(data.TryGetProperty("options", out _), "Compact top-level --help --json should omit flat options unless --verbose.");
         }
 
-        var masksHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "add", "--help", "--json"], masksHelpC, _fx.AppDataDir));
-        using (var maskDoc = JsonDocument.Parse(masksHelpC.StandardOutput))
+        var renderHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "render", "--help", "--json"], renderHelpC, _fx.AppDataDir));
+        using (var renderDoc = JsonDocument.Parse(renderHelpC.StandardOutput))
         {
-            var data = maskDoc.RootElement.GetProperty("data");
+            var data = renderDoc.RootElement.GetProperty("data");
             Assert.Equal("pdf", data.GetProperty("verb").GetString());
-            Assert.Equal("masks add", data.GetProperty("subcommand").GetString());
-            Assert.True(data.GetProperty("options").GetArrayLength() >= 4);
+            Assert.Equal("render", data.GetProperty("subcommand").GetString());
         }
+
+        var presetApplyHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "apply", "--help", "--json"], presetApplyHelpC, _fx.AppDataDir));
+        Assert.Contains("--force", presetApplyHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("unintended", presetApplyHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -170,7 +193,7 @@ public sealed class CliContractAndHelpTests : IDisposable
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (11):", c.StandardOutput);
+                Assert.Contains("Cmds (10):", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));
@@ -183,7 +206,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     }
 
     [Fact]
-    public async Task SessionVerb_CreatesListsUploadsChecksOutPullsAndRemovesManagedSessions()
+    public async Task SessionVerb_CreatesListsInspectsAndChecksOutManagedSessions()
     {
         var createC = new TestConsole();
         var createExit = await CliApplicationRunner.ExecuteAsync(
@@ -203,12 +226,10 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Equal(ExitCodes.Success, listExit);
         Assert.Contains(sessionId, listC.StandardOutput);
 
-        var imgPath = Path.Combine(_fx.SubDir("cli_uploads"), "sample.png");
-        await TestAssets.WritePngAsync(imgPath);
-        var upC = new TestConsole();
-        var upExit = await CliApplicationRunner.ExecuteAsync(
-            ["media", "upload", imgPath, "--session", sessionId, "--json"], upC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Success, upExit);
+        var infoC = new TestConsole();
+        var infoExit = await CliApplicationRunner.ExecuteAsync(["session", "info", sessionId, "--json"], infoC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, infoExit);
+        Assert.Contains(sessionId, infoC.StandardOutput);
 
         var workbenchDir = _fx.SubDir("cli_workbench");
         var coC = new TestConsole();
@@ -217,17 +238,5 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Equal(ExitCodes.Success, coExit);
         Assert.True(File.Exists(Path.Combine(workbenchDir, ".meloberry-session")));
         Assert.True(File.Exists(Path.Combine(workbenchDir, "AGENTS.md")));
-
-        var pullDir = _fx.SubDir("cli_pull");
-        var pullC = new TestConsole();
-        var pullExit = await CliApplicationRunner.ExecuteAsync(
-            ["session", "checkout", sessionId, "--out", pullDir, "--metadata-only", "--json"], pullC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Success, pullExit);
-        Assert.True(File.Exists(Path.Combine(pullDir, "session-metadata.json")));
-        Assert.True(File.Exists(Path.Combine(pullDir, "session.json")));
-
-        var rmC = new TestConsole();
-        var rmExit = await CliApplicationRunner.ExecuteAsync(["session", "rm", sessionId, "--json"], rmC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Success, rmExit);
     }
 }

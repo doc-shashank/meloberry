@@ -1,4 +1,4 @@
-﻿using Meloberry.Application;
+using Meloberry.Application;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Application.Kernel;
@@ -92,11 +92,10 @@ public sealed class WorkspaceAndLintTests
                 await using var spB = BuildProvider(appDataB);
                 using var scope = spB.CreateScope();
 
-                var list = scope.ServiceProvider.GetRequiredService<ListDocumentsHandler>();
-                var listRes = await list.HandleAsync(new ListDocumentsQuery(workDir));
-                Assert.True(listRes.IsSuccess);
-                Assert.Single(listRes.Value);
-                Assert.Equal(docId, listRes.Value[0].DocumentId);
+                var docRepoB = scope.ServiceProvider.GetRequiredService<IDocumentWorkspaceRepository>();
+                var listItems = await docRepoB.ListDocumentsAsync(workDir);
+                Assert.Single(listItems);
+                Assert.Equal(docId, listItems[0].DocumentId);
 
                 // Refresh with strict high threshold (0.99) drops lower-confidence items
                 var ingestB = scope.ServiceProvider.GetRequiredService<IngestPdfHandler>();
@@ -200,18 +199,15 @@ public sealed class WorkspaceAndLintTests
             Assert.True(reopenRes.Value.ReopenedExisting);
             Assert.Equal(openRes.Value.Id, reopenRes.Value.Id);
 
-            // ls discovers the project workspace in CWD
-            var listRes = await scope.ServiceProvider.GetRequiredService<ListDocumentsHandler>()
-                .HandleAsync(new ListDocumentsQuery(cwdDir));
-            Assert.True(listRes.IsSuccess);
-            Assert.Contains(listRes.Value, d => d.DocumentId == openRes.Value.Id && d.WorkspaceMode == "project");
+            // Repository discovers the project workspace in CWD
+            var docRepo = scope.ServiceProvider.GetRequiredService<IDocumentWorkspaceRepository>();
+            var listItems = await docRepo.ListDocumentsAsync(cwdDir);
+            Assert.Contains(listItems, d => d.DocumentId == openRes.Value.Id && d.WorkspaceMode == "project");
 
-            // Deleting underlying DB causes ls to prune the missing registry entry cleanly
+            // Deleting underlying DB causes listing to prune the missing registry entry cleanly
             File.Delete(openRes.Value.DatabasePath!);
-            var prunedList = await scope.ServiceProvider.GetRequiredService<ListDocumentsHandler>()
-                .HandleAsync(new ListDocumentsQuery(cwdDir));
-            Assert.True(prunedList.IsSuccess);
-            Assert.DoesNotContain(prunedList.Value, d => d.DocumentId == openRes.Value.Id);
+            var prunedList = await docRepo.ListDocumentsAsync(cwdDir);
+            Assert.DoesNotContain(prunedList, d => d.DocumentId == openRes.Value.Id);
 
             // SEC-01: QA overlay cleanup never deletes non-image spoofed _overlay.png or unrelated files
             var secPdf = Path.Combine(tempRoot, "sec.pdf");

@@ -368,7 +368,6 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
         using var scope = sp.CreateScope();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
         var lint = scope.ServiceProvider.GetRequiredService<LintHandler>();
-        var censusHandler = scope.ServiceProvider.GetRequiredService<GetSessionCensusHandler>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
         var srcDir = _fx.SubDir("smart_lint_src");
@@ -457,11 +456,9 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
         Assert.Contains(report.Issues, i => i.Code == "Lint.DuplicateDiagramHotspot" && i.Severity == "Warning");
         Assert.Contains(report.Issues, i => i.Code == "Lint.DuplicateRelabelBox" && i.Severity == "Warning");
 
-        // Census is attached to session lint reports and available via GetSessionCensusHandler
+        // Census is attached directly to session lint reports
         Assert.NotNull(report.Census);
-        var censusRes = await censusHandler.HandleAsync(new GetSessionCensusQuery(applied.Value.TargetId));
-        Assert.True(censusRes.IsSuccess, censusRes.Error?.Description);
-        var census = censusRes.Value.Census;
+        var census = report.Census!;
         Assert.Equal(2, census.ComponentCount);
         Assert.Equal(1, census.ArticleCount);
         Assert.Equal(1, census.QuizCount);
