@@ -22,12 +22,20 @@ tools/frontend/node_modules/
 # Published release binaries & debug symbols
 app/
 
-# Release notes (direct & drafts)
-release-notes/
-RELEASE_NOTES_*.md
-
 # OS / logs
 .DS_Store
 Thumbs.db
 Desktop.ini
 *.log
+
+# Secrets, certificates & local environment
+*.pfx
+*.p12
+*.snk
+*.key
+*.pem
+.env
+.env.*
+
+# Local test bench
+test-bench-gitignored/

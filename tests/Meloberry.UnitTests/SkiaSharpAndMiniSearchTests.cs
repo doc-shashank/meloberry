@@ -188,7 +188,7 @@ public sealed class SkiaSharpAndMiniSearchTests : IDisposable
         Assert.Contains("Microsoft.Web.WebView2", noticeText, StringComparison.Ordinal);
         Assert.Contains("MIT License", noticeText, StringComparison.OrdinalIgnoreCase);
 
-        var issText = File.ReadAllText(Path.Combine(repoRoot, "scripts", "meloberry.iss"));
+        var issText = File.ReadAllText(Path.Combine(repoRoot, "installer", "meloberry.iss"));
         Assert.Contains("NOTICE.txt", issText, StringComparison.Ordinal);
 
         var settingsJs = File.ReadAllText(Path.Combine(repoRoot, "src", "apps", "Meloberry.Gui", "WebAssets", "js", "domains", "shell", "settings-modal.js"));

@@ -1,0 +1,108 @@
+name: Auto-Tag
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-tag-master
+  cancel-in-progress: false
+
+jobs:
+  tag-on-version-increase:
+    name: Tag on SemVer Increase
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Check for SemVer increase
+        id: check
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          tree = ET.parse("src/Directory.Build.props")
+          root = tree.getroot()
+          version = None
+          version_prefix = None
+          for pg in root.findall("PropertyGroup"):
+              if version is None:
+                  el = pg.find("Version")
+                  if el is not None and el.text and el.text.strip():
+                      version = el.text.strip()
+              if version_prefix is None:
+                  el = pg.find("VersionPrefix")
+                  if el is not None and el.text and el.text.strip():
+                      version_prefix = el.text.strip()
+
+          semver_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+          match = semver_re.match(version or "")
+          if not match or version != version_prefix:
+              print(
+                  f"Invalid or mismatched version in src/Directory.Build.props: Version={version!r}, VersionPrefix={version_prefix!r}",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          current_tuple = tuple(int(g) for g in match.groups())
+          target_tag = f"v{version}"
+
+          existing_tags = subprocess.check_output(
+              ["git", "tag", "-l", "v*"], text=True
+          ).splitlines()
+
+          tag_re = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+          release_tuples = []
+          for t in existing_tags:
+              m = tag_re.match(t.strip())
+              if m:
+                  release_tuples.append(tuple(int(g) for g in m.groups()))
+
+          highest = max(release_tuples) if release_tuples else None
+          should_tag = False
+
+          if target_tag in existing_tags:
+              print(f"Tag {target_tag} already exists; skipping.")
+          elif highest is not None and current_tuple <= highest:
+              highest_str = ".".join(str(x) for x in highest)
+              print(f"Current version v{version} <= highest tag v{highest_str}; skipping.")
+          else:
+              highest_str = ".".join(str(x) for x in highest) if highest else "none"
+              print(f"Version increased ({highest_str} -> v{version}); will create tag {target_tag}.")
+              should_tag = True
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"should_tag={'true' if should_tag else 'false'}\n")
+              fh.write(f"tag={target_tag}\n")
+          PY
+
+      - name: Create and push annotated tag
+        if: steps.check.outputs.should_tag == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"

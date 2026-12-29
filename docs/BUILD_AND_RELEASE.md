@@ -2,44 +2,44 @@
 
 ---
 
-## Scripts Reference (`scripts/`)
+## External Workspace Scripts (`../scripts/`)
 
-| Script | Purpose |
+Developer build, test, verification, packaging, versioning, and cleanup scripts live in the sibling `../scripts/` folder alongside `Project/` (Desktop) and `Project-Andorid/` (Android).
+
+Launch the interactive REPL or run any command one-shot via `../scripts/master_script.ps1` (or `../scripts/master_script.bat`):
+
+| Script / Command | Purpose |
 | :--- | :--- |
-| `scripts/run.bat` | Interactive cmd REPL (and one-shot runner) for scripts in `scripts/` using short names (e.g. `verify`, `test`, `build debug`, `publish`, `installers`). |
-| `scripts/build.ps1` | Builds `Meloberry.sln` sequentially (`-m:1`) in `Debug` (default) or `Release` (`-NoRestore`, `-MinifyWebAssets`). |
-| `scripts/test-builds.ps1` | Builds via `build.ps1` (unless `-NoBuild`) and runs `dotnet test --no-build` across `Meloberry.sln` test suites (`-Target all\|unit\|cli\|gui\|arch`, `-Filter`, `-MinifyWebAssets`, `-SmokeTest`; aliases `test`, `tb`). |
-| `scripts/verify-all.ps1` | Full verification gate: runs `test-version.ps1` and delegates all test suites (plus optional `-SmokeTest`) to `test-builds.ps1`. |
-| `scripts/publish-all.ps1` | Publishes framework-dependent `.NET 10` (`win-x64`) payloads into `artifacts/publish/{cli,gui}`, verifies SHA-256 byte identity across every shared DLL (including `pdfium.dll`, `PDFiumCore.dll`, and `Microsoft.ML.OnnxRuntime.dll`), and stages the unified GUI + CLI bundle into `app/meloberry/` (`Meloberry.exe` + `mby.exe`). Automatically enables `-p:MinifyWebAssets=true` in `Release`. |
-| `scripts/change-version.ps1` | Bumps unified Meloberry SemVer in `src/Directory.Build.props` (`change-version <X.Y.Z> [--force]`; alias `chgver`). Halts on SemVer downgrade unless `--force` is passed. |
-| `scripts/test-version.ps1` | Prints Meloberry version and validates `src/Directory.Build.props` SemVer sync. Supports `--json` (alias `chkver`). |
-| `scripts/release-notes.ps1` | Generates GitHub Release `.md` notes in `release-notes/meloberry/v<ver>/` from `release-notes/templates/UNRELEASED.md`, version metadata, system requirements, and installer SHA-256 checksum (`-ReleaseVersion <X.Y.Z>`; alias `relnotes`). |
-| `scripts/generate-wizard-images.ps1` | Generates 24-bit BMP wizard sidebar/header graphics for the Meloberry Inno Setup 6 installer (`icons/wizard-*-meloberry.bmp`). |
-| `scripts/probe-codebase-var.ps1` | Scans C# files in `src/` (or targeted layer/path) and lists types, methods, properties, constants, and fields with line numbers (`--json` supported; aliases `probe-var`, `pvar`). |
-| `scripts/probe-codebase-relationship.ps1` | Extracts C# class/interface dependencies and outputs a Mermaid `flowchart LR` or `classDiagram` (`-Focus <Type>` supported; aliases `probe-rel`, `prel`). |
-| `scripts/build-installers.ps1` | Verifies version sync (`test-version.ps1`), runs `publish-all.ps1`, and compiles `Meloberry-<ver>-Setup.exe` into `app/installers/` with SHA-256 output. Supports `-SkipPublish`, `-SkipVersionCheck`. |
-| `scripts/closing.ps1` | End-of-day cleanup: deletes `artifacts/` and `bin/` / `obj/` caches while preserving `app/`. |
+| `../scripts/master_script.ps1` (`master_script.bat`) | Unified interactive REPL & one-shot dispatcher across Desktop (`d ...`), Android (`a ...`), and shared commands. |
+| `../scripts/desktop/verify.ps1` (`d build\|test\|verify\|smoke`) | Builds `Meloberry.sln` (`-m:1`, `Debug`/`Release`, `-NoRestore`, `-MinifyWebAssets`), runs `dotnet test --no-build` (`-Target all\|unit\|cli\|gui\|arch`, `-Filter`), checks version sync, and optionally runs the GUI headless smoke test (`-SmokeTest`). |
+| `../scripts/desktop/publish.ps1` (`d publish`) | Publishes framework-dependent `.NET 10` (`win-x64`) payloads into `artifacts/publish/{cli,gui}`, verifies SHA-256 byte identity across every shared DLL (including `pdfium.dll`, `PDFiumCore.dll`, and `Microsoft.ML.OnnxRuntime.dll`), and stages the unified GUI + CLI bundle into `app/meloberry/` (`Meloberry.exe` + `mby.exe`). Automatically enables `-p:MinifyWebAssets=true` in `Release`. |
+| `../scripts/desktop/installer.ps1` (`d installer`) | Verifies version sync, runs `desktop/publish.ps1`, and compiles `installer/meloberry.iss` into `app/installers/Meloberry-<ver>-Setup.exe` with SHA-256 output. Supports `-SkipPublish`, `-SkipVersionCheck`, `-IsccPath`. |
+| `../scripts/common/version.ps1` (`version`) | Checks (`--json`) or bumps SemVer for Desktop (`src/Directory.Build.props`) and Android (`app/build.gradle.kts` `versionName` + auto-incrementing `versionCode`). Halts on SemVer downgrade unless `--force` is passed. |
+| `../scripts/common/closing.ps1` (`closing`) | End-of-day cleanup: deletes `artifacts/` and `bin/` / `obj/` caches (and Android `build/` caches) while preserving `Project/app/` and `Project-Andorid/dist/`. |
 
 ### Common Commands
 
 ```powershell
-# Build & run all test suites
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-builds.ps1
+# Launch the interactive REPL
+..\scripts\master_script.bat
 
-# Full verification gate (version sync + all 4 test suites + optional GUI smoke test)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1 -SmokeTest
+# Build & run all Desktop test suites
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d test
+
+# Full Desktop verification gate (version sync + all 4 test suites + optional GUI smoke test)
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d verify -SmokeTest
 
 # Publish unified Meloberry (GUI + CLI + Native PDF Engine) -> app/meloberry/
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d publish
 
 # Build the unified Inno Setup 6 installer into app/installers/
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d installer
 
-# GUI headless smoke test (against unified staged output or source)
+# GUI headless smoke test (against source)
 dotnet run --project src/apps/Meloberry.Gui/Meloberry.Gui.csproj -- --smoke-report artifacts/smoke-report.json --app-data artifacts/smoke-appdata
 
 # Full gate + Release esbuild web asset minification (requires `npm ci` in tools/frontend/)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1 -Configuration Release -MinifyWebAssets
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d verify Release -MinifyWebAssets
 
 # Lint embedded WebApp/LayoutEditor JS & CSS assets with Biome
 npm --prefix tools/frontend run lint
@@ -49,22 +49,22 @@ npm --prefix tools/frontend run lint
 
 ## Platform Support
 
-Meloberry currently targets **Windows 10/11 (`win-x64`)** exclusively. Linux and macOS targets are not built or packaged.
+Meloberry Desktop targets **Windows 10/11 (`win-x64`)** exclusively. Linux and macOS Desktop targets are not built or packaged.
 
 ---
 
-## Inno Setup 6 Unified Installer (`scripts/meloberry.iss`)
+## Inno Setup 6 Unified Installer (`installer/meloberry.iss`)
 
 Requires Inno Setup 6 (`iscc.exe`).
 
 | Installer | Command | Output | Default Install Dir | Bundled Docs |
 | :--- | :--- | :--- | :--- | :--- |
-| **Meloberry** (GUI Studio + `mby` CLI + Native PDF Engine) | `iscc /DAppVersion=<ver> scripts\meloberry.iss` | `app/installers/Meloberry-<ver>-Setup.exe` | `{autopf}\Meloberry` | `{app}\docs\GUI.md`, `{app}\docs\cli\*.md` |
+| **Meloberry** (GUI Studio + `mby` CLI + Native PDF Engine) | `iscc /DAppVersion=<ver> installer\meloberry.iss` | `app/installers/Meloberry-<ver>-Setup.exe` | `{autopf}\Meloberry` | `{app}\docs\GUI.md`, `{app}\docs\cli\*.md` |
 
 Key installer guarantees:
-- **Unified GUI + CLI + Native PDF Engine sharing one directory:** `Meloberry.exe` (`WinExe`) and `mby.exe` (`Exe`) share identical core/NuGet DLLs (pinned via `src/Directory.Packages.props` and SHA-256 verified during `publish-all.ps1`, including `pdfium.dll`, `PDFiumCore.dll`, and `Microsoft.ML.OnnxRuntime.dll`) inside `{autopf}\Meloberry`. Both executables can run simultaneously without file lock conflicts.
+- **Unified GUI + CLI + Native PDF Engine sharing one directory:** `Meloberry.exe` (`WinExe`) and `mby.exe` (`Exe`) share identical core/NuGet DLLs (pinned via `src/Directory.Packages.props` and SHA-256 verified during `desktop/publish.ps1`, including `pdfium.dll`, `PDFiumCore.dll`, and `Microsoft.ML.OnnxRuntime.dll`) inside `{autopf}\Meloberry`. Both executables can run simultaneously without file lock conflicts.
 - **Unified AppData folder with ONNX preservation prompt:** All Studio/CLI settings, Upload Vault, PDF cache, and downloaded ONNX runtime/models live under `%LOCALAPPDATA%\Meloberry\studio`. On uninstall, if the user chooses to remove user data, the uninstaller separately offers to preserve `%LOCALAPPDATA%\Meloberry\studio\onnx` so downloaded DirectML runtime and DocLayout-YOLO weights don't have to be re-downloaded on reinstall.
-- **Prerequisites, scope & Finished-page links:** Shared helpers live in `scripts/common/installer-common.inc.iss`. The installer enforces scope consistency (Current User vs All Users), blocks accidental downgrades unless `/ALLOWDOWNGRADE` is passed, skips license and directory pages on update/repair, detects required runtimes (`.NET 10` x64 and `WebView2`) with manual download links and a Re-check button, and displays clickable GitHub repository links on the Finished page. Silent installs fail fast on missing runtimes unless `/SKIPPREREQS` is passed.
+- **Prerequisites, scope & Finished-page links:** Shared helpers live in `installer/common/installer-common.inc.iss`. The installer enforces scope consistency (Current User vs All Users), blocks accidental downgrades unless `/ALLOWDOWNGRADE` is passed, skips license and directory pages on update/repair, detects required runtimes (`.NET 10` x64 and `WebView2`) with manual download links and a Re-check button, and displays clickable GitHub repository links on the Finished page. Silent installs fail fast on missing runtimes unless `/SKIPPREREQS` is passed.
 
 ---
 
@@ -78,12 +78,12 @@ Key installer guarantees:
 
 ---
 
-## Release Version-Bump & GitHub Release Checklist
+## Release Version-Bump & Checklist
 
-Meloberry ships on a single unified SemVer track (`vX.Y.Z` → `Meloberry-<ver>-Setup.exe`):
+Meloberry Desktop ships on a single unified SemVer track (`vX.Y.Z` → `Meloberry-<ver>-Setup.exe`):
 
-1. Run `change-version <X.Y.Z>` (via `scripts/run.bat` or `scripts/change-version.ps1`).
-2. Run `test-version` (`chkver`) to confirm `src/Directory.Build.props` is synchronized.
-3. Run `scripts/verify-all.ps1 -SmokeTest` and confirm 0 warnings and 0 failures.
-4. Run `scripts/build-installers.ps1` and smoke-test `Meloberry-<ver>-Setup.exe` plus `app/meloberry/Meloberry.exe --smoke-report` and `app/meloberry/mby.exe --version`.
-5. Update `release-notes/templates/UNRELEASED.md` and run `release-notes` (`relnotes`) to generate `release-notes/meloberry/v<ver>/RELEASE_NOTES_v<ver>.md`.
+1. Run `..\scripts\master_script.ps1 version set desktop <X.Y.Z>` (or `version set desktop <X.Y.Z>` in the REPL).
+2. Run `..\scripts\master_script.ps1 version` to confirm `src/Directory.Build.props` is synchronized.
+3. Run `..\scripts\master_script.ps1 d verify -SmokeTest` and confirm 0 warnings and 0 failures.
+4. Run `..\scripts\master_script.ps1 d installer` and smoke-test `Meloberry-<ver>-Setup.exe` plus `app/meloberry/Meloberry.exe --smoke-report` and `app/meloberry/mby.exe --version`.
+5. Merge to `master`: GitHub Actions `CI` (`.github/workflows/ci.yml`) validates allowed files, Biome lint, and `.NET 10` Release build/tests, and upon success `Auto-Tag` (`.github/workflows/auto-tag.yml`) automatically creates and pushes the annotated `vX.Y.Z` tag whenever `<Version>` increases above the highest existing `v*.*.*` tag.

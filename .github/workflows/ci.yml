@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Allowed Files & Version Sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check .github allowlist, forbidden files, and version sync
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          tracked = subprocess.check_output(
+              ["git", "ls-files"], text=True
+          ).splitlines()
+
+          allowed_github = {
+              ".github/workflows/ci.yml",
+              ".github/workflows/auto-tag.yml",
+          }
+          github_files = {p for p in tracked if p.startswith(".github/")}
+          disallowed_github = sorted(github_files - allowed_github)
+
+          forbidden_patterns = [
+              r"^artifacts/",
+              r"(^|/)bin/",
+              r"(^|/)obj/",
+              r"^app/",
+              r"(^|/)TestResults/",
+              r"(^|/)node_modules/",
+              r"^\.vs/",
+              r"^\.vscode/",
+              r"^\.meloberry/",
+              r"(^|/)\.mby_id_clock$",
+              r"^test-bench-gitignored/",
+              r"\.user$",
+              r"\.suo$",
+              r"\.log$",
+              r"\.nupkg$",
+              r"\.snupkg$",
+              r"\.pfx$",
+              r"\.p12$",
+              r"\.snk$",
+              r"\.key$",
+              r"\.pem$",
+              r"(^|/)\.env(\..+)?$",
+          ]
+          compiled = [re.compile(pat) for pat in forbidden_patterns]
+          forbidden_hits = sorted(
+              p for p in tracked if any(rx.search(p) for rx in compiled)
+          )
+
+          errors = []
+          if disallowed_github:
+              errors.append(
+                  "Disallowed files under .github/:\n  - "
+                  + "\n  - ".join(disallowed_github)
+              )
+          if forbidden_hits:
+              errors.append(
+                  "Forbidden tracked files detected:\n  - "
+                  + "\n  - ".join(forbidden_hits[:50])
+                  + (
+                      f"\n  ... and {len(forbidden_hits) - 50} more"
+                      if len(forbidden_hits) > 50
+                      else ""
+                  )
+              )
+
+          tree = ET.parse("src/Directory.Build.props")
+          root = tree.getroot()
+          version = None
+          version_prefix = None
+          for pg in root.findall("PropertyGroup"):
+              if version is None:
+                  el = pg.find("Version")
+                  if el is not None and el.text and el.text.strip():
+                      version = el.text.strip()
+              if version_prefix is None:
+                  el = pg.find("VersionPrefix")
+                  if el is not None and el.text and el.text.strip():
+                      version_prefix = el.text.strip()
+
+          semver_re = re.compile(r"^\d+\.\d+\.\d+$")
+          if not version or not semver_re.match(version):
+              errors.append(
+                  f"Invalid <Version> in src/Directory.Build.props: {version!r} (expected MAJOR.MINOR.PATCH)"
+              )
+          if version_prefix != version:
+              errors.append(
+                  f"<VersionPrefix> ({version_prefix!r}) does not match <Version> ({version!r}) in src/Directory.Build.props"
+              )
+
+          if errors:
+              print("HYGIENE CHECK FAILED:\n" + "\n\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Hygiene OK: {len(tracked)} tracked files, version v{version}.")
+          PY
+
+  frontend-lint:
+    name: Frontend Assets Lint (Biome)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: "tools/frontend/package-lock.json"
+
+      - name: Install frontend tooling
+        run: npm --prefix tools/frontend ci --no-audit --no-fund
+
+      - name: Run Biome lint
+        run: npm --prefix tools/frontend run lint
+
+  build-and-test:
+    name: Build & Test (.NET 10 Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build solution (Release, TreatWarningsAsErrors)
+        run: dotnet build Meloberry.sln -c Release -m:1 --nologo
+
+      - name: Run all test suites
+        run: dotnet test Meloberry.sln -c Release -m:1 --no-build --nologo --verbosity normal

@@ -17,7 +17,7 @@
    - **Frozen tests & warnings**: Keep `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` on all `src/` projects, never add `#pragma warning disable` / `<NoWarn>`, and never weaken existing test or `Meloberry.ArchitectureTests` assertions.
    - **Security invariants**: Preserve `PathConfinement`, UTF-8 BOM stripping, magic-byte image verification, SVG sanitization, ZIP byte limits, CSRF checks, pinned SHA-256 verification for ONNX runtime/model downloads, and `AtomicFileWriter`.
    - **Zero Node in Debug & `<LogicalName>` stability**: `tools/frontend/` (`Biome` / `esbuild`) remains strictly opt-in / Release-only (`-p:MinifyWebAssets=true`) so Debug and default Release builds never require Node; embedded `<LogicalName>` values in `Meloberry.Infrastructure.csproj` remain stable.
-   - **Scoped changes & verification**: Separate structural moves from behavioral rewrites, keep `docs/ARCHITECTURE.md` synchronized when architecture changes, and run `scripts/verify-all.ps1` (or `dotnet test Meloberry.sln`) with 0 warnings before finishing.
+   - **Scoped changes & verification**: Separate structural moves from behavioral rewrites, keep `docs/ARCHITECTURE.md` synchronized when architecture changes, and run `../scripts/master_script.ps1 d verify` (or `dotnet test Meloberry.sln`) with 0 warnings before finishing.
 
 ---
 
@@ -27,6 +27,8 @@
 Meloberry/
 ├── .agents/
 │   └── environment.json                     # Repo-scoped cloud environment setup (NuGet restore, frontend tooling)
+├── .github/
+│   └── workflows/                           # GitHub Actions CI (hygiene, Biome lint, .NET 10 build/test) & CI-gated vX.Y.Z auto-tagger
 ├── .gitignore
 ├── AGENTS.md                                # Monorepo architecture, permanent invariants & agent directives (this file)
 ├── ANALYSIS_EXTENSION.md                    # Post-Phase 11 spaced-repetition & AI-agent telemetry extension roadmap
@@ -37,23 +39,10 @@ Meloberry/
 ├── Meloberry.sln                            # Master solution (5 Core/App src + 4 Meloberry test projects)
 ├── artifacts/                               # (gitignored) Centralized MSBuild bin/obj output
 ├── app/                                     # (gitignored) Published unified payload (app/meloberry/{Meloberry,mby}.exe) + installers/
-├── release-notes/                           # (gitignored) Templates (templates/) & finalized notes (meloberry/v<ver>/)
 ├── icons/                                   # Installer & app icon/wizard assets (gui, cli, wizard-*-meloberry.bmp)
-├── scripts/
-│   ├── run.bat                              # Interactive cmd REPL (and one-shot runner) for scripts in this folder using simple names (e.g. verify, build debug, change-version)
-│   ├── build.ps1                            # Builds Meloberry.sln sequentially (-m:1) in Debug or Release
-│   ├── test-builds.ps1                      # Builds via build.ps1 and runs dotnet test --no-build across Meloberry test suites (aliases: test, tb)
-│   ├── verify-all.ps1                       # Full gate: test-version.ps1 + test-builds.ps1 (optional -SmokeTest)
-│   ├── publish-all.ps1                      # Publishes via artifacts/publish/, verifies shared DLL SHA-256 identity, stages unified app/meloberry/
-│   ├── change-version.ps1                   # Single SemVer version-bump script: change-version <X.Y.Z> [--force] (alias: chgver)
-│   ├── test-version.ps1                     # Prints Meloberry version & validates src/Directory.Build.props sync ([--json], alias: chkver)
-│   ├── release-notes.ps1                    # Generates GitHub Release .md notes from release-notes/templates/ -> release-notes/meloberry/v<ver>/ (alias: relnotes)
-│   ├── probe-codebase-var.ps1               # Lists C# types, methods, properties, constants & fields across src/ (or target layer/path) with --json (alias: pvar)
-│   ├── probe-codebase-relationship.ps1      # Outputs C# class/interface dependency graph as Mermaid flowchart or classDiagram (alias: prel)
+├── installer/
 │   ├── common/installer-common.inc.iss      # Shared Inno Setup 6 helpers
-│   ├── meloberry.iss                        # Inno Setup 6 unified installer script bundling GUI Studio + mby CLI + Native PDF Engine into {autopf}\Meloberry
-│   ├── build-installers.ps1                 # Publishes payload and compiles Meloberry-<ver>-Setup.exe into app/installers/
-│   └── closing.ps1                          # End-of-day cleanup: removes build/test artifacts while preserving published exes and installer in app/
+│   └── meloberry.iss                        # Inno Setup 6 unified installer script bundling GUI Studio + mby CLI + Native PDF Engine into {autopf}\Meloberry
 ├── docs/
 │   ├── README.md                            # Documentation hub linking all guides
 │   ├── ARCHITECTURE.md                      # 2D Matrix Modular Monolith (12 vertical domains), DI, unified <SessionId>.db + review_schedule.db v2 & WebApp tree-shaking
@@ -72,12 +61,12 @@ Meloberry/
 │       └── Meloberry.Gui/                   # net10.0-windows | Win32 HWND + WebView2 JSON-RPC desktop studio + Contextual PDF Workbench
 ├── tools/
 │   ├── README.md                            # Index of developer tools & opt-in frontend harness
-│   ├── frontend/                            # Node.js | Opt-in Biome linter & Release-only esbuild minifier for embedded WebApp/LayoutEditor assets
-│   └── Meloberry.CodeProbe/                 # net10.0 | Standalone Roslyn syntax-probe CLI backing probe-codebase-var & probe-codebase-relationship (excluded from Meloberry.sln & installer)
+│   └── frontend/                            # Node.js | Opt-in Biome linter & Release-only esbuild minifier for embedded WebApp/LayoutEditor assets
 └── tests/
     ├── Directory.Build.props                # Imports root Directory.Build.props
     ├── Directory.Build.targets              # Strips unused WebView2 WPF/WinForms wrappers
     ├── TestSupport/                         # Shared test fixtures and sample assets
+    ├── raw-regression-tests/                # Standalone regression verification scripts
     ├── Meloberry.UnitTests/                 # net10.0 | Domain, Application & Infrastructure unit tests (incl. Pdf/, LanSync/)
     ├── Meloberry.CliTests/                  # net10.0-windows | End-to-end CLI contract, help, Pdf/, wrapper & layout editor tests
     ├── Meloberry.GuiTests/                  # net10.0-windows | Headless RpcRouter & controller tests (incl. PdfRpcController, LanSyncGuiContractTests)
@@ -104,10 +93,10 @@ Meloberry/
 
 ### Full Verification Gate
 
+Developer build, test, publish, installer, version, and cleanup scripts live in the sibling `../scripts/` folder and are driven via `../scripts/master_script.ps1` (or `../scripts/master_script.bat` for REPL / one-shot mode):
+
 ```powershell
-pwsh -NoProfile -File scripts/verify-all.ps1
-# or on Windows PowerShell 5.1:
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d verify
 ```
 
 ### Individual Commands
@@ -117,13 +106,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 dotnet test Meloberry.sln --nologo
 
 # Publish unified Meloberry (app/meloberry/{Meloberry,mby}.exe)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d publish
 
 # Publish payload and build the unified Inno Setup installer into app/installers/
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d installer
 
-# End-of-day cleanup: delete build caches (artifacts/, obj/) while preserving app/
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/closing.ps1
+# End-of-day cleanup: delete build caches (artifacts/, bin/, obj/) while preserving app/
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 closing desktop
 ```
 
 ### GUI Headless Smoke Check
@@ -134,11 +123,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/closing.ps1
 
 ## Versioning Policy (Single SemVer Track: `MAJOR.MINOR.PATCH`)
 
-Meloberry (**Core + Native PDF Engine + GUI Studio + CLI**) ships on a single unified SemVer track managed via `scripts/change-version.ps1 <X.Y.Z> [--force]` (or `change-version` / `chgver` in `scripts/run.bat`). The script rejects downgrades unless `--force` is supplied.
+Meloberry (**Core + Native PDF Engine + GUI Studio + CLI**) ships on a single unified SemVer track managed via `../scripts/master_script.ps1 version set desktop <X.Y.Z> [--force]`. The script rejects downgrades unless `--force` is supplied.
 
 | Source of Truth | **MAJOR (`X.0.0`)** — Breaking | **MINOR (`0.Y.0`)** — Feature | **PATCH (`0.0.Z`)** — Fix / Polish |
 | :--- | :--- | :--- | :--- |
 | `src/Directory.Build.props` | Breaking `.mbypkg` format change, incompatible SQLite schema change, breaking CLI/JSON-RPC contract change, or major studio redesign | New content spec, layout profile/token, WebApp generator capability, native PDF/ONNX feature, CLI verb/flag, or GUI workflow/mode | Bug fix in parser/linter/renderer/PDF extractor, CLI help/fix, or GUI UI/CSS/accessibility polish |
 
 **GitHub Release Strategy:**
-- **Meloberry Releases (`vX.Y.Z`):** Ship the unified `Meloberry-<ver>-Setup.exe` (bundling GUI Studio, `mby` CLI, and the integrated PDF intelligence engine) with release notes generated by `scripts/release-notes.ps1`.
+- **Meloberry Releases (`vX.Y.Z`):** Ship the unified `Meloberry-<ver>-Setup.exe` (bundling GUI Studio, `mby` CLI, and the integrated PDF intelligence engine).

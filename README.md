@@ -32,7 +32,9 @@
 
 ```powershell
 # Run full verification gate (version sync + Meloberry.sln build + all 4 test suites)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
+dotnet test Meloberry.sln --nologo
+# Or via the workspace toolchain beside the repo:
+powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/master_script.ps1 d verify
 ```
 
 ### Using the CLI (`mby`)
@@ -59,7 +61,7 @@ dotnet run --project src/apps/Meloberry.Gui/Meloberry.Gui.csproj -- --workspace 
 
 ### Windows Installer
 
-A unified Inno Setup 6 installer is built via `scripts/build-installers.ps1` into `app/installers/`:
+A unified Inno Setup 6 installer (`installer/meloberry.iss`) is built via `../scripts/master_script.ps1 d installer` into `app/installers/`:
 - **Meloberry** (`Meloberry-<ver>-Setup.exe`): Unified installer bundling **Meloberry GUI Studio (`Meloberry.exe`)**, **Meloberry CLI (`mby.exe`)**, and the integrated **Native PDF Engine** with shared core libraries, optional `PATH` registration, Explorer context menu, and docs (`docs/GUI.md` + `docs/cli/*.md`) into `{autopf}\Meloberry`.
 
 ---
@@ -76,7 +78,7 @@ A unified Inno Setup 6 installer is built via `scripts/build-installers.ps1` int
 | [docs/cli/AI_AGENT_PLAYBOOK.md](docs/cli/AI_AGENT_PLAYBOOK.md) | AI Agents | Minimal-token 3-step workflows (`check` → `session save` → `build`/`pkg export`), `mby preset`, `mby pdf` |
 | [docs/GUI.md](docs/GUI.md) | Studio Users & Contributors | Win32 + WebView2 Studio guide, CLI flags, Auto-save Studio, Partial Study Reader, Contextual PDF Workbench, Layout Editor, JSON-RPC & live sync |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributors | Clean Architecture rules, 11 vertical domains, DI roots, ports/adapters, unified `<SessionId>.db` + `PendingSpecs`, rollback, test suites |
-| [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md) | Maintainers | `scripts/` reference, Inno Setup 6 unified installer, and release version-bump checklist |
+| [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md) | Maintainers | External workspace `../scripts/` toolchain, Inno Setup 6 unified installer (`installer/meloberry.iss`), and release checklist |
 | [AGENTS.md](AGENTS.md) | Coding Agents | Monorepo directives, architecture invariants, and verification commands |
 | [ANALYSIS_EXTENSION.md](ANALYSIS_EXTENSION.md) | Contributors | Post-Phase 11 spaced-repetition & AI-agent telemetry extension roadmap |
 
