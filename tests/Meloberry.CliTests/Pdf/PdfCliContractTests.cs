@@ -5,6 +5,7 @@ using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
+using Meloberry.Domain.Pdf.Documents;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -89,6 +90,19 @@ public sealed class PdfCliContractTests : IDisposable
             Assert.True(addRes.IsSuccess, addRes.Error?.Description);
             figId = addRes.Value.FigureId;
             Assert.StartsWith("Fig_", figId, StringComparison.Ordinal);
+
+            // Seed 2 masks via Application handler (Studio owns pdf masks; CLI extract --emit-boxes-json consumes them)
+            var addMask = scope.ServiceProvider.GetRequiredService<AddFigureMaskHandler>();
+            var rectMaskRes = await addMask.HandleAsync(new AddFigureMaskCommand(
+                figId, 105, 570, 95, 20, LabelText: "Encoder Block", Style: "solid", ColorHex: "#1E293B"));
+            Assert.True(rectMaskRes.IsSuccess, rectMaskRes.Error?.Description);
+            Assert.Equal(1, rectMaskRes.Value.TotalMasks);
+
+            var polyMaskRes = await addMask.HandleAsync(new AddFigureMaskCommand(
+                figId, 0, 0, 0, 0, LabelText: "Polygon Region", Style: "blur",
+                Polygon: [new PdfPoint(100, 520), new PdfPoint(180, 520), new PdfPoint(180, 550), new PdfPoint(100, 550)]));
+            Assert.True(polyMaskRes.IsSuccess, polyMaskRes.Error?.Description);
+            Assert.Equal(2, polyMaskRes.Value.TotalMasks);
         }
 
         // 2. mby pdf render <docId> & relative path with --workspace

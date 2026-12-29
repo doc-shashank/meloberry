@@ -62,7 +62,7 @@ public sealed class CliPhase3To5RegressionTests : IDisposable
         Assert.Equal(3, sessionLib.Assets.Count);
 
         // VER-67: optimize PDF returns Media.NotAnImage
-        var optPdfRes = await optimize.HandleAsync(new Meloberry.Application.Media.OptimizeMediaImageCommand(Sha256: pdfSha[..12]));
+        var optPdfRes = await optimize.HandleAsync(new Meloberry.Application.Media.OptimizeMediaImageCommand(Sha256: pdfSha));
         Assert.False(optPdfRes.IsSuccess);
         Assert.Contains("Media.NotAnImage", optPdfRes.Error!.Code);
 

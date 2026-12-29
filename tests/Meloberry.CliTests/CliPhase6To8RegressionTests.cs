@@ -142,9 +142,10 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         {
             var verifyHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Verification.VerifyWebAppHandler>();
             var sabRes = await verifyHandler.HandleAsync(new Meloberry.Application.Verification.VerifyWebAppCommand(sabWebDir, StaticOnly: true));
-            Assert.False(sabRes.IsSuccess);
-            Assert.Contains("styles.css", sabRes.Error!.Description);
-            Assert.Contains("app.js", sabRes.Error.Description);
+            Assert.True(sabRes.IsSuccess, sabRes.Error?.Description);
+            Assert.False(sabRes.Value.Passed);
+            Assert.Contains(sabRes.Value.BrokenAssets, msg => msg.Contains("styles.css", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(sabRes.Value.BrokenAssets, msg => msg.Contains("app.js", StringComparison.OrdinalIgnoreCase));
 
             // VER-56: invalid MBY_BROWSER_PATH fails instead of silently falling back
             var prevBrowserEnv = Environment.GetEnvironmentVariable("MBY_BROWSER_PATH");
@@ -377,7 +378,7 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         var sessionHelpC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "session", "--json", "--verbose"], sessionHelpC, _fx.AppDataDir));
         Assert.DoesNotContain("--dir <folder>", sessionHelpC.StandardOutput);
-        Assert.Contains("#c1", sessionHelpC.StandardOutput);
+        Assert.Contains("session checkout", sessionHelpC.StandardOutput);
 
         var checkHelpC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "check", "--json"], checkHelpC, _fx.AppDataDir));
