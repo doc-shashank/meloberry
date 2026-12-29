@@ -7,7 +7,6 @@ using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Kernel;
-using Meloberry.Domain.Pdf.Documents;
 
 namespace Meloberry.Cli.Commands;
 
@@ -109,88 +108,6 @@ public sealed partial class PdfCliCommand
             }
 
             errorExit = null;
-            return true;
-        }
-
-        private static bool TryParseBox(string? raw, out BoundingBox box, out string? error)
-        {
-            box = new BoundingBox(0, 0, 1, 1);
-            error = null;
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                error = "Missing bounding box coordinates (expected x,y,w,h in PDF points).";
-                return false;
-            }
-
-            var parts = raw.Split(',', StringSplitOptions.TrimEntries);
-            if (parts.Length != 4 ||
-                !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
-                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) ||
-                !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double w) ||
-                !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h) ||
-                !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(w) || !double.IsFinite(h))
-            {
-                error = $"Invalid bounding box '{raw}'. Expected four finite comma-separated numbers: x,y,w,h.";
-                return false;
-            }
-
-            if ((x <= 1.0 && y <= 1.0 && w <= 1.0 && h <= 1.0) || w < 2.0 || h < 2.0)
-            {
-                error = $"Bounding box '{raw}' looks like normalized coordinates or is too small. '--box' requires PDF points with width and height >= 2pt (e.g. on a 612x792 page: 72,100,400,250).";
-                return false;
-            }
-
-            var res = BoundingBox.Create(x, y, w, h);
-            if (!res.IsSuccess)
-            {
-                error = res.Error!.Description;
-                return false;
-            }
-            box = res.Value;
-            return true;
-        }
-
-        private static bool TryParsePolygon(string raw, out IReadOnlyList<PdfPoint>? points, out string? error)
-        {
-            points = null;
-            error = null;
-            var list = new List<PdfPoint>();
-            foreach (var pair in raw.Split(';', StringSplitOptions.TrimEntries))
-            {
-                if (string.IsNullOrWhiteSpace(pair))
-                {
-                    error = $"Invalid polygon '{raw}': contains an empty vertex segment.";
-                    return false;
-                }
-                var xy = pair.Split(',', StringSplitOptions.TrimEntries);
-                if (xy.Length != 2 ||
-                    !double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
-                    !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) ||
-                    !double.IsFinite(x) || !double.IsFinite(y))
-                {
-                    error = $"Invalid polygon vertex '{pair}'. Expected format: x1,y1;x2,y2;x3,y3...";
-                    return false;
-                }
-                list.Add(new PdfPoint(x, y));
-            }
-            if (list.Count < 3)
-            {
-                error = "Polygon mask requires at least 3 vertices (x1,y1;x2,y2;x3,y3).";
-                return false;
-            }
-            if (list.All(p => p.X >= 0 && p.X <= 1.0 && p.Y >= 0 && p.Y <= 1.0))
-            {
-                error = $"Polygon '{raw}' looks like normalized 0..1 fractions. '--poly' requires PDF points (e.g. 100,120;200,120;150,220).";
-                return false;
-            }
-            double minX = list.Min(p => p.X), maxX = list.Max(p => p.X);
-            double minY = list.Min(p => p.Y), maxY = list.Max(p => p.Y);
-            if (maxX - minX < 2.0 || maxY - minY < 2.0)
-            {
-                error = $"Polygon '{raw}' has bounding dimensions smaller than 2pt. '--poly' requires PDF points.";
-                return false;
-            }
-            points = list;
             return true;
         }
 

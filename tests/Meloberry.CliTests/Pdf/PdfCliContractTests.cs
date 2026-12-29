@@ -31,9 +31,16 @@ public sealed class PdfCliContractTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace(data.GetProperty("activeInferenceEngine").GetString()));
         }
 
-        // 2. GUI-only PDF subcommands were removed from CLI surface (handlers stay registered for PdfRpcController)
+        // 2. Removed/GUI-only PDF subcommands are rejected from CLI surface (handlers stay registered for PdfRpcController)
         foreach (var removed in new[]
         {
+            new[] { "pdf", "index", "sample.pdf", "--json" },
+            new[] { "pdf", "ls", "--json" },
+            new[] { "pdf", "get", "Doc_000", "--json" },
+            new[] { "pdf", "ocr", "Fig_000", "--json" },
+            new[] { "pdf", "latex", "Fig_000", "--json" },
+            new[] { "pdf", "masks", "list", "Fig_000", "--json" },
+            new[] { "pdf", "masks", "add", "Fig_000", "--box", "10,10,50,50", "--json" },
             new[] { "pdf", "cache", "clear", "--json" },
             new[] { "pdf", "runtime", "uninstall", "--keep-model", "--json" },
             new[] { "pdf", "config", "get", "--json" },
@@ -54,7 +61,7 @@ public sealed class PdfCliContractTests : IDisposable
     }
 
     [Fact]
-    public async Task MbyPdf_IndexRenderLsGetMasksExtractOutlineTextAndUnpack_FullWorkflow()
+    public async Task MbyPdf_RenderExtractOutlineTextAndUnpack_FullWorkflow()
     {
         var prevOffline = Environment.GetEnvironmentVariable("MBY_OFFLINE");
         Environment.SetEnvironmentVariable("MBY_OFFLINE", "1");
@@ -64,37 +71,27 @@ public sealed class PdfCliContractTests : IDisposable
         var pdfPath = Path.Combine(ws, "sample_chapter.pdf");
         await File.WriteAllBytesAsync(pdfPath, BuildSamplePdfBytes());
 
-        // 1. mby pdf index
-        var cIndex = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "index", pdfPath, "--workspace", ws, "--json"], cIndex, _fx.AppDataDir));
+        // 1. Index PDF via Application handler (Studio owns pdf index/ls/get/masks)
         string docId;
-        using (var doc = JsonDocument.Parse(cIndex.StandardOutput))
+        string figId;
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
         {
-            Assert.True(doc.RootElement.GetProperty("success").GetBoolean(), cIndex.StandardOutput);
-            var data = doc.RootElement.GetProperty("data");
-            docId = data.GetProperty("documentId").GetString()!;
+            var ingest = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Media.IngestPdfWithCacheHandler>();
+            var idxRes = await ingest.HandleAsync(new Meloberry.Application.Media.IngestPdfWithCacheCommand(pdfPath, ws, Offline: true));
+            Assert.True(idxRes.IsSuccess, idxRes.Error?.Description);
+            docId = idxRes.Value.Summary.DocumentId;
             Assert.StartsWith("Doc_", docId, StringComparison.Ordinal);
-            Assert.Equal(1, data.GetProperty("pageCount").GetInt32());
+
+            var addFig = scope.ServiceProvider.GetRequiredService<AddManualFigureHandler>();
+            var addRes = await addFig.HandleAsync(new AddManualFigureCommand(
+                docId, 1, 75, 495, 235, 175, Category: "diagram", Caption: "Updated Diagram", FigureNumber: "2.9"));
+            Assert.True(addRes.IsSuccess, addRes.Error?.Description);
+            figId = addRes.Value.FigureId;
+            Assert.StartsWith("Fig_", figId, StringComparison.Ordinal);
         }
 
-        // 2. mby pdf ls
-        var cLs = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "ls", "--json"], cLs, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cLs.StandardOutput))
-        {
-            Assert.True(doc.RootElement.GetProperty("data").GetProperty("count").GetInt32() >= 1);
-        }
-
-        // 3. mby pdf get <docId> --view full
-        var cGet = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "get", docId, "--view", "full", "--json"], cGet, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cGet.StandardOutput))
-        {
-            Assert.Equal(docId, doc.RootElement.GetProperty("data").GetProperty("documentId").GetString());
-        }
-
-        // 4. mby pdf render <docId> & relative path with --workspace
+        // 2. mby pdf render <docId> & relative path with --workspace
         var renderOut = _fx.SubDir("rendered_pages");
         var cRender = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
@@ -113,37 +110,7 @@ public sealed class PdfCliContractTests : IDisposable
             ["pdf", "render", "sample_chapter.pdf", "--workspace", ws, "--pages", "1", "--dpi", "96", "-o", renderRelOut, "--json"], cRenderRel, _fx.AppDataDir));
         Assert.Equal(1, JsonDocument.Parse(cRenderRel.StandardOutput).RootElement.GetProperty("data").GetProperty("renderedCount").GetInt32());
 
-        // 5. Seed a manual figure via Application handler for masks & extract testing
-        string figId;
-        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
-        using (var scope = sp.CreateScope())
-        {
-            var addFig = scope.ServiceProvider.GetRequiredService<AddManualFigureHandler>();
-            var addRes = await addFig.HandleAsync(new AddManualFigureCommand(
-                docId, 1, 75, 495, 235, 175, Category: "diagram", Caption: "Updated Diagram", FigureNumber: "2.9"));
-            Assert.True(addRes.IsSuccess, addRes.Error?.Description);
-            figId = addRes.Value.FigureId;
-            Assert.StartsWith("Fig_", figId, StringComparison.Ordinal);
-        }
-
-        // 6. mby pdf masks add|list|rm|clear <figId> using standardized --box / --mask-style / --mask-color
-        var cMaskRect = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "masks", "add", figId, "--box", "105,570,95,20", "--label", "Encoder Block", "--mask-style", "solid", "--mask-color", "#1E293B", "--json"],
-            cMaskRect, _fx.AppDataDir));
-        Assert.Equal(1, JsonDocument.Parse(cMaskRect.StandardOutput).RootElement.GetProperty("data").GetProperty("totalMasks").GetInt32());
-
-        var cMaskPoly = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "masks", "add", figId, "--poly", "100,520;180,520;180,550;100,550", "--label", "Polygon Region", "--mask-style", "blur", "--json"],
-            cMaskPoly, _fx.AppDataDir));
-        Assert.Equal(2, JsonDocument.Parse(cMaskPoly.StandardOutput).RootElement.GetProperty("data").GetProperty("totalMasks").GetInt32());
-
-        var cMaskList = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "list", figId, "--json"], cMaskList, _fx.AppDataDir));
-        Assert.Equal(2, JsonDocument.Parse(cMaskList.StandardOutput).RootElement.GetProperty("data").GetProperty("savedMasks").GetArrayLength());
-
-        // 7. mby pdf extract <docId> <figId> --workspace <ws> --padding 4 --emit-boxes-json --for relabel (unmasked + boxes)
+        // 3. mby pdf extract <docId> <figId> --workspace <ws> --padding 4 --emit-boxes-json --for relabel (unmasked + boxes)
         var cExtractBad = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["pdf", "extract", docId, figId, "--workspace", ws, "--obfuscate-labels", "--emit-boxes-json", "--for", "relabel", "--json"],
@@ -163,16 +130,7 @@ public sealed class PdfCliContractTests : IDisposable
             Assert.True(art.GetProperty("boxes").GetArrayLength() >= 2);
         }
 
-        // Remove mask #2, then clear
-        var cMaskRm = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "rm", figId, "2", "--json"], cMaskRm, _fx.AppDataDir));
-        Assert.Equal(1, JsonDocument.Parse(cMaskRm.StandardOutput).RootElement.GetProperty("data").GetProperty("remainingMasks").GetInt32());
-
-        var cMaskClear = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "clear", figId, "--json"], cMaskClear, _fx.AppDataDir));
-        Assert.Equal(1, JsonDocument.Parse(cMaskClear.StandardOutput).RootElement.GetProperty("data").GetProperty("clearedCount").GetInt32());
-
-        // 8. mby pdf outline, text, and unpack
+        // 4. mby pdf outline, text, and unpack
         var cOutline = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["pdf", "outline", docId, "--source", "headings", "--json"], cOutline, _fx.AppDataDir));

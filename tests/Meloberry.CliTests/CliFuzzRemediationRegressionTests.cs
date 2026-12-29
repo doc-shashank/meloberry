@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Meloberry.Application.Orchestration;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.TestSupport;
@@ -92,6 +93,11 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
             new string('A', 300)
         ];
 
+        using var sp = CliApplicationRunner.BuildServiceProvider(nestedAppData);
+        using var scope = sp.CreateScope();
+        var deleteHandler = scope.ServiceProvider.GetRequiredService<DeleteManagedSessionHandler>();
+        var pruneHandler = scope.ServiceProvider.GetRequiredService<PruneUnusedSessionAssetsHandler>();
+
         foreach (var badId in invalidSessionIds)
         {
             var saveC = new TestConsole();
@@ -112,23 +118,15 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
             Assert.Contains("Session.InvalidId", buildC.StandardError);
             Assert.DoesNotContain("Cli.UnexpectedError", buildC.StandardError);
 
-            var rmC = new TestConsole();
-            var rmExit = await CliApplicationRunner.ExecuteAsync(
-                ["session", "rm", badId, "--json"],
-                rmC,
-                nestedAppData);
-            Assert.Equal(ExitCodes.ValidationError, rmExit);
-            Assert.Contains("Session.InvalidId", rmC.StandardError);
+            var rmRes = await deleteHandler.HandleAsync(badId);
+            Assert.False(rmRes.IsSuccess);
+            Assert.Equal("Session.InvalidId", rmRes.Error?.Code);
         }
 
-        // R2-3: media assets prune "..\media_victim" must fail with Session.InvalidId and preserve victim file
-        var pruneC = new TestConsole();
-        var pruneExit = await CliApplicationRunner.ExecuteAsync(
-            ["media", "assets", "prune", @"..\media_victim", "--json"],
-            pruneC,
-            nestedAppData);
-        Assert.Equal(ExitCodes.ValidationError, pruneExit);
-        Assert.Contains("Session.InvalidId", pruneC.StandardError);
+        // R2-3: PruneUnusedSessionAssetsHandler for "..\media_victim" must fail with Session.InvalidId and preserve victim file
+        var pruneRes = await pruneHandler.HandleAsync(new PruneUnusedSessionAssetsCommand(SessionId: @"..\media_victim"));
+        Assert.False(pruneRes.IsSuccess);
+        Assert.Equal("Session.InvalidId", pruneRes.Error?.Code);
 
         Assert.True(File.Exists(keepSessionFile), "sessions/Session_KeepMe/precious.txt must survive.");
         Assert.True(File.Exists(keepOtherFile), "appdata/other_data/precious.txt must survive.");
@@ -303,12 +301,12 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
     public async Task R1_11_R1_12_R1_14_R2_12_Cli_NegativePositionalsPdfHelpAndAppDataValidation()
     {
         // R1-11: negative numeric positional arguments parse as numbers, not unknown options
-        var maskRmC = new TestConsole();
-        var maskRmExit = await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "masks", "rm", "Fig_fake", "-1", "--json"], maskRmC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, maskRmExit);
-        Assert.DoesNotContain("Unknown option", maskRmC.StandardError);
-        Assert.Contains("Invalid 1-based mask index", maskRmC.StandardError);
+        var presetRmC = new TestConsole();
+        var presetRmExit = await CliApplicationRunner.ExecuteAsync(
+            ["preset", "rm", "-1", "--json"], presetRmC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.NotFound, presetRmExit);
+        Assert.DoesNotContain("Unknown option", presetRmC.StandardError);
+        Assert.Contains("Preset.NotFound", presetRmC.StandardError);
 
         // R1-12: mby pdf --help does not advertise [--workspace dir] globally
         var helpC = new TestConsole();
@@ -354,15 +352,15 @@ public sealed class CliFuzzRemediationRegressionTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(badReviewDir, "review_schedule.db"), "GARBAGE BYTES");
 
         var revC = new TestConsole();
-        var revExit = await CliApplicationRunner.ExecuteAsync(["review", "status", "--json"], revC, badReviewDir);
+        var revExit = await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--json"], revC, badReviewDir);
         Assert.NotEqual(ExitCodes.Success, revExit);
         Assert.Contains("Storage.DatabaseCorrupted", revC.StandardError);
         Assert.DoesNotContain("Cli.UnexpectedError", revC.StandardError);
 
         // 3. Corrupted NextDueAtUtc string in ReviewCards -> review dashboard returns Storage.DatabaseCorrupted (not FormatException)
         var badDateDir = _fx.SubDir("corrupt_review_date");
-        var initStatusC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "status", "--json"], initStatusC, badDateDir));
+        var initDashC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--json"], initDashC, badDateDir));
 
         await using (var conn = new SqliteConnection($"Data Source={Path.Combine(badDateDir, "review_schedule.db")};Pooling=False"))
         {

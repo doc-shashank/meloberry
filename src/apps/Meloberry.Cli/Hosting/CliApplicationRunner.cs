@@ -16,12 +16,11 @@ public static class CliServiceRegistration
         new PrimeCliCommand(),
         new SpecCliCommand(),
         new SessionCliCommand(),
-        new MediaCliCommand(),
+        new PresetCliCommand(),
         new PdfCliCommand(),
         new CheckCliCommand(),
         new BuildCliCommand(),
         new PkgCliCommand(),
-        new VerifyCliCommand(),
         new ReviewCliCommand(),
         new VersionCliCommand()
     ];

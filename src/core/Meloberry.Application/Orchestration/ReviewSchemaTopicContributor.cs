@@ -14,13 +14,12 @@ public sealed class ReviewSchemaTopicContributor : ISchemaTopicContributor
         new(
             Topic: Topic,
             CompactSignature: """
-                // Learning telemetry ingestion, attempt reports, SRS diagnostics, and review/cram decks
-                // mby review ingest <file|dir|-> [webDir] [--update-schedule-on-cram] [--json]
-                // mby review report <webDir|report.json> [--all] [--json]
-                // mby review <status|insights|dashboard|exams|reconcile|build|export> [options] [--json]
+                // Learning telemetry ingestion, SRS insights/dashboard, and review/cram decks
+                // mby review ingest <file|dir|-> [--update-schedule-on-cram] [--json]
+                // mby review <insights|dashboard|build|export> [options] [--json]
                 """,
-            Command: "mby review <ingest|report|status|insights|dashboard|exams|reconcile|build|export> ...",
-            Summary: "Ingests attempted WebApp telemetry reports (SessionAnalysisReport schemaVersion '1.0'), summarizes captured *.analysis.json runs, inspects SRS queues/insights/dashboard/exams, reconciles refKeys, and compiles or exports review/cram decks.",
+            Command: "mby review <ingest|insights|dashboard|build|export> ...",
+            Summary: "Ingests attempted WebApp telemetry reports (SessionAnalysisReport schemaVersion '1.0'), inspects hydrated remediation insights and SRS dashboard metrics, and compiles or exports review/cram decks.",
             DisallowUnmappedProperties: false,
             Fields:
             [

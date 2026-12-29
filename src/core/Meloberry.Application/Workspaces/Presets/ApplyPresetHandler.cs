@@ -13,7 +13,8 @@ public sealed record ApplyPresetCommand(
     string? FilePath = null,
     string? SessionId = null,
     string? WorkspacePath = null,
-    string? TargetComponentId = null);
+    string? TargetComponentId = null,
+    bool Force = false);
 
 public sealed record ApplyPresetResponse(
     string SessionId,
@@ -26,7 +27,8 @@ public sealed class ApplyPresetHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceRepository workspaceRepository,
     ManagedSessionResolver sessionResolver,
-    IPresetRepository presetRepository)
+    IPresetRepository presetRepository,
+    IContentSpecRegistry contentSpecRegistry)
 {
     public async Task<Result<ApplyPresetResponse>> HandleAsync(ApplyPresetCommand command, CancellationToken cancellationToken = default)
     {
@@ -59,6 +61,10 @@ public sealed class ApplyPresetHandler(
             resolvedFile = new MbyPresetFile(0, PresetFileScope.Workflow, wf.Name, wf.Description, wf, null);
         }
 
+        var validator = new PresetValidator(contentSpecRegistry);
+        var validationRes = validator.ValidatePresetFile(resolvedFile, requireCustomIdProtection: false);
+        if (!validationRes.IsSuccess) return validationRes.Error!;
+
         var session = doc.Session;
         var pendingList = doc.PendingSpecs.ToList();
 
@@ -75,6 +81,9 @@ public sealed class ApplyPresetHandler(
             if (comp.Kind != resolvedFile.ComponentPreset.Kind)
                 return PresetErrors.ComponentKindMismatch(comp.Id, comp.Kind, resolvedFile.ComponentPreset.Kind);
 
+            if (!command.Force && HasAuthoredContent(comp))
+                return PresetErrors.OverwriteRequiresForce($"component '{comp.Id}'");
+
             // Replace items in target component with preset pending specs
             foreach (var b in comp.ArticleBlocks.ToList()) comp.DeleteBlock(b.Id);
             if (comp.Quiz is not null)
@@ -82,11 +91,13 @@ public sealed class ApplyPresetHandler(
             if (comp.SupportsArticleBlocks) comp.SetLinkCards([]);
             pendingList.RemoveAll(p => string.Equals(p.ComponentId, comp.Id, StringComparison.OrdinalIgnoreCase));
 
+            var usedSpecIds = new HashSet<string>(pendingList.Select(p => p.Id), StringComparer.OrdinalIgnoreCase);
             int idx = 1;
             foreach (var item in resolvedFile.ComponentPreset.OrderedItems ?? [])
             {
+                var specId = EnsureUniqueSpecId(item.Id, item.Topic, idx, usedSpecIds);
                 pendingList.Add(PendingSpecItem.Create(
-                    id: item.Id,
+                    id: specId,
                     componentId: comp.Id,
                     sortIndex: idx++,
                     topic: item.Topic,
@@ -102,6 +113,9 @@ public sealed class ApplyPresetHandler(
                 return PresetErrors.ScopeMismatch("Workflow presets apply to the entire session and cannot be used with '--comp'.");
             if (resolvedFile.WorkflowPreset is null)
                 return PresetErrors.InvalidFile("Workflow preset is missing 'workflowPreset'.");
+
+            if (!command.Force && session.Components.Any(HasAuthoredContent))
+                return PresetErrors.OverwriteRequiresForce($"session '{session.Id}'");
 
             var wf = PresetNormalizationHelpers.NormalizeWorkflowPreset(resolvedFile.WorkflowPreset, resolvedFile.WorkflowPreset.IsBuiltIn);
             bool hasDefaultTitle = string.IsNullOrWhiteSpace(session.Name) ||
@@ -144,6 +158,7 @@ public sealed class ApplyPresetHandler(
         List<PendingSpecItem> outPending)
     {
         var usedCompIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedSpecIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int cIdx = 0; cIdx < presetComponents.Count; cIdx++)
         {
             var pc = presetComponents[cIdx];
@@ -165,14 +180,11 @@ public sealed class ApplyPresetHandler(
                 layoutOverrides: null,
                 title: pc.Title));
 
-            var usedSpecIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var items = pc.OrderedItems ?? [];
             for (int i = 0; i < items.Count; i++)
             {
                 var item = items[i];
-                var specId = string.IsNullOrWhiteSpace(item.Id) ? $"{item.Topic}_{i + 1}" : item.Id.Trim();
-                while (!usedSpecIds.Add(specId))
-                    specId = $"{specId}_{i + 1}";
+                var specId = EnsureUniqueSpecId(item.Id, item.Topic, i + 1, usedSpecIds);
 
                 outPending.Add(PendingSpecItem.Create(
                     id: specId,
@@ -186,4 +198,24 @@ public sealed class ApplyPresetHandler(
             }
         }
     }
+
+    private static string EnsureUniqueSpecId(string? rawId, string topic, int index, HashSet<string> usedSpecIds)
+    {
+        var baseId = string.IsNullOrWhiteSpace(rawId) ? $"{topic}_{index}" : rawId.Trim();
+        var candidate = baseId;
+        int suffix = 2;
+        while (!usedSpecIds.Add(candidate))
+        {
+            var tail = $"_{suffix++}";
+            var maxBase = Math.Max(1, RefKeyValidator.MaxLength - tail.Length);
+            var trimmedBase = baseId.Length > maxBase ? baseId[..maxBase].TrimEnd('-', '_') : baseId;
+            candidate = $"{trimmedBase}{tail}";
+        }
+        return candidate;
+    }
+
+    private static bool HasAuthoredContent(SessionComponent comp) =>
+        comp.ArticleBlocks.Count > 0 ||
+        (comp.Quiz is not null && comp.Quiz.Questions.Count > 0) ||
+        comp.LinkCards.Count > 0;
 }

@@ -63,42 +63,40 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             ["pkg", "export", sid1, sid1, "-o", Path.Combine(_fx.TempRoot, "dup.mbypkg"), "--json"], dupExportC, _fx.AppDataDir));
         Assert.Contains("Package.DuplicateSessionId", dupExportC.StandardError);
 
-        // Export single session package + verify inspect passes
+        // Export single session package + verify InspectPackageHandler (Studio) passes and detects tampering
         var singlePkg = Path.Combine(_fx.TempRoot, "single.mbypkg");
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["pkg", "export", sid1, "-o", singlePkg, "--json"], new TestConsole(), _fx.AppDataDir));
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "inspect", singlePkg, "--json"], new TestConsole(), _fx.AppDataDir));
 
-        // VER-17: tampered workspace.json causes pkg inspect to exit 2 (Package.IntegrityFailed) with payload in error.data
-        var tamperedWsPkg = Path.Combine(_fx.TempRoot, "tampered_ws.mbypkg");
-        await WorkspaceTestFixture.MutateZipAsync(singlePkg, tamperedWsPkg, async zip =>
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
         {
-            var raw = await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "workspace.json");
-            await WorkspaceTestFixture.ReplaceZipEntryTextAsync(zip, "workspace.json", raw.Replace("Session One", "Hacked One"));
-        });
-        var inspTamperedWsC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "inspect", tamperedWsPkg, "--json"], inspTamperedWsC, _fx.AppDataDir));
-        Assert.Equal(string.Empty, inspTamperedWsC.StandardOutput.Trim());
-        using (var errDoc = JsonDocument.Parse(inspTamperedWsC.StandardError))
-        {
-            Assert.False(errDoc.RootElement.GetProperty("success").GetBoolean());
-            Assert.Equal("Package.IntegrityFailed", errDoc.RootElement.GetProperty("error").GetProperty("code").GetString());
-            Assert.False(errDoc.RootElement.GetProperty("data").GetProperty("integrityVerified").GetBoolean());
+            var inspectHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Packaging.InspectPackageHandler>();
+            var okRes = await inspectHandler.HandleAsync(new Meloberry.Application.Packaging.InspectPackageQuery(singlePkg, CheckConflicts: true));
+            Assert.True(okRes.IsSuccess && okRes.Value.IntegrityVerified);
+
+            // VER-17: tampered workspace.json fails integrity verification
+            var tamperedWsPkg = Path.Combine(_fx.TempRoot, "tampered_ws.mbypkg");
+            await WorkspaceTestFixture.MutateZipAsync(singlePkg, tamperedWsPkg, async zip =>
+            {
+                var raw = await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "workspace.json");
+                await WorkspaceTestFixture.ReplaceZipEntryTextAsync(zip, "workspace.json", raw.Replace("Session One", "Hacked One"));
+            });
+            var tampWsRes = await inspectHandler.HandleAsync(new Meloberry.Application.Packaging.InspectPackageQuery(tamperedWsPkg, CheckConflicts: true));
+            Assert.True(tampWsRes.IsSuccess);
+            Assert.False(tampWsRes.Value.IntegrityVerified);
+
+            // VER-85: tampered manifest.json metadata also fails integrity verification
+            var tamperedManifestPkg = Path.Combine(_fx.TempRoot, "tampered_manifest.mbypkg");
+            await WorkspaceTestFixture.MutateZipAsync(singlePkg, tamperedManifestPkg, async zip =>
+            {
+                var raw = await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "manifest.json");
+                await WorkspaceTestFixture.ReplaceZipEntryTextAsync(zip, "manifest.json", raw.Replace("Session One", "Spoofed Title"));
+            });
+            var tampManRes = await inspectHandler.HandleAsync(new Meloberry.Application.Packaging.InspectPackageQuery(tamperedManifestPkg, CheckConflicts: true));
+            Assert.True(tampManRes.IsSuccess);
+            Assert.False(tampManRes.Value.IntegrityVerified);
         }
-
-        // VER-85: tampered manifest.json metadata (preview.title) also fails pkg inspect with exit 2
-        var tamperedManifestPkg = Path.Combine(_fx.TempRoot, "tampered_manifest.mbypkg");
-        await WorkspaceTestFixture.MutateZipAsync(singlePkg, tamperedManifestPkg, async zip =>
-        {
-            var raw = await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "manifest.json");
-            await WorkspaceTestFixture.ReplaceZipEntryTextAsync(zip, "manifest.json", raw.Replace("Session One", "Spoofed Title"));
-        });
-        var inspTamperedManifestC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "inspect", tamperedManifestPkg, "--json"], inspTamperedManifestC, _fx.AppDataDir));
-        Assert.Contains("Package.IntegrityFailed", inspTamperedManifestC.StandardError);
 
         // VER-16: Course Pack rejected cleanly by pkg open-for-edit without leaking workspace
         var coursePkg = Path.Combine(_fx.TempRoot, "course.mbypkg");
@@ -134,31 +132,34 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             ["build", sid1, "-o", _fx.SubDir("web1_sync"), "--sync-draft", "--json"], syncBuildC, _fx.AppDataDir));
         Assert.Contains("Cli.ParseError", syncBuildC.StandardError);
 
-        // VER-52: verify --static-only fails on sabotaged index.html stripped of <script>/<link> tags
+        // VER-52: VerifyWebAppHandler --static-only fails on sabotaged index.html (standalone verify verb removed; build --verify is CLI owner)
         var sabWebDir = _fx.SubDir("sabotaged_web");
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["build", ir1, "-o", sabWebDir, "--json"], new TestConsole(), _fx.AppDataDir));
+            ["build", ir1, "-o", sabWebDir, "--verify", "--static-only", "--json"], new TestConsole(), _fx.AppDataDir));
         await File.WriteAllTextAsync(Path.Combine(sabWebDir, "index.html"), "<!doctype html><html><body><h1>Empty</h1></body></html>");
-        var sabVerifyC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["verify", sabWebDir, "--static-only", "--json"], sabVerifyC, _fx.AppDataDir));
-        Assert.Contains("styles.css", sabVerifyC.StandardError);
-        Assert.Contains("app.js", sabVerifyC.StandardError);
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
+        {
+            var verifyHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Verification.VerifyWebAppHandler>();
+            var sabRes = await verifyHandler.HandleAsync(new Meloberry.Application.Verification.VerifyWebAppCommand(sabWebDir, StaticOnly: true));
+            Assert.False(sabRes.IsSuccess);
+            Assert.Contains("styles.css", sabRes.Error!.Description);
+            Assert.Contains("app.js", sabRes.Error.Description);
 
-        // VER-56: invalid MBY_BROWSER_PATH fails instead of silently falling back
-        var prevBrowserEnv = Environment.GetEnvironmentVariable("MBY_BROWSER_PATH");
-        try
-        {
-            Environment.SetEnvironmentVariable("MBY_BROWSER_PATH", Path.Combine(_fx.TempRoot, "nonexistent_browser.exe"));
-            var badBrowserC = new TestConsole();
-            Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-                ["verify", _fx.SubDir("web1"), "--json"], badBrowserC, _fx.AppDataDir));
-            Assert.Contains("Verify.BrowserNotFound", badBrowserC.StandardError);
-            Assert.Contains("MBY_BROWSER_PATH", badBrowserC.StandardError);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MBY_BROWSER_PATH", prevBrowserEnv);
+            // VER-56: invalid MBY_BROWSER_PATH fails instead of silently falling back
+            var prevBrowserEnv = Environment.GetEnvironmentVariable("MBY_BROWSER_PATH");
+            try
+            {
+                Environment.SetEnvironmentVariable("MBY_BROWSER_PATH", Path.Combine(_fx.TempRoot, "nonexistent_browser.exe"));
+                var badBrowserRes = await verifyHandler.HandleAsync(new Meloberry.Application.Verification.VerifyWebAppCommand(_fx.SubDir("web1"), StaticOnly: false));
+                Assert.False(badBrowserRes.IsSuccess);
+                Assert.Equal("Verify.BrowserNotFound", badBrowserRes.Error!.Code);
+                Assert.Contains("MBY_BROWSER_PATH", badBrowserRes.Error.Description);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MBY_BROWSER_PATH", prevBrowserEnv);
+            }
         }
 
         // VER-66 & VER-88: session create validates preset & title before creating directories
@@ -179,10 +180,6 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["session", "create", "--subject", "Test", "--topic", "EmptySess", "--title", "Empty Session", "--json"], newSessC, _fx.AppDataDir));
         var emptySid = JsonDocument.Parse(newSessC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
-
-        var censusEmptyC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "census", emptySid, "--json"], censusEmptyC, _fx.AppDataDir));
 
         var checkEmptyC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
@@ -359,17 +356,13 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             ["review", "ingest", batchAnalysisDir, "--json"], batchIngestC, _fx.AppDataDir));
         Assert.Contains("Analytics.PartialIngestFailure", batchIngestC.StandardError);
 
-        // VER-50, VER-54, VER-83: review option conflicts, empty -o, missing session on reconcile
+        // VER-50, VER-54: review option conflicts and empty -o
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["review", "build", "--cram", "--kind", "mcq", "--json"], new TestConsole(), _fx.AppDataDir));
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["review", "build", "--leeches-only", "--json"], new TestConsole(), _fx.AppDataDir));
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["review", "export", "-o", "", "--json"], new TestConsole(), _fx.AppDataDir));
-
-        var missingRecC = new TestConsole();
-        Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["review", "reconcile", "Session_NOPE", "--json"], missingRecC, _fx.AppDataDir));
 
         // VER-88: review insights --quiet --prompt preserves remediationPrompt
         var qPromptC = new TestConsole();
@@ -390,13 +383,14 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "check", "--json"], checkHelpC, _fx.AppDataDir));
         Assert.Contains("#c1", checkHelpC.StandardOutput);
 
-        var mediaHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "media", "--json", "--verbose"], mediaHelpC, _fx.AppDataDir));
-        Assert.DoesNotContain("--prune", mediaHelpC.StandardOutput);
-        Assert.Contains("media assets prune", mediaHelpC.StandardOutput);
+        var presetHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "preset", "--json", "--verbose"], presetHelpC, _fx.AppDataDir));
+        Assert.Contains("preset apply", presetHelpC.StandardOutput);
+        Assert.Contains("--force", presetHelpC.StandardOutput);
+        Assert.Contains("destructive", presetHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
 
         var presetBadSubC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["session", "preset", "bogus", "--json"], presetBadSubC, _fx.AppDataDir));
-        Assert.DoesNotContain("'save'", presetBadSubC.StandardError);
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["preset", "bogus", "--json"], presetBadSubC, _fx.AppDataDir));
+        Assert.Contains("Unknown preset subcommand", presetBadSubC.StandardError);
     }
 }

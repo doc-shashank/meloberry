@@ -17,7 +17,7 @@ public sealed class SpecCliCommand : CliCommand
             AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "nested", "templates", "schema" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype" },
             MutuallyExclusiveOptions: [new OptionExclusion("subtype", "schema", "Cannot specify both '--subtype' and '--schema' together.")],
-            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, pkg, build, review, verify) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit for a compact index.",
+            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, preset, pkg, build, review) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit for a compact index.",
             OptionsHelp:
             [
                 "--nested             Include machine-readable schemas for nested item types (e.g., mcqOption, relabelBox, linkCard).",

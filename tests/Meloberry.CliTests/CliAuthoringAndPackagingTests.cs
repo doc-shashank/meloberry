@@ -4,6 +4,7 @@ using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Meloberry.CliTests;
@@ -285,37 +286,33 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         Assert.True(expExit == ExitCodes.Success, $"pkg export course failed: {expC.StandardOutput}\n{expC.StandardError}");
         Assert.True(File.Exists(coursePkg));
 
-        var inspC = new TestConsole();
-        var inspExit = await CliApplicationRunner.ExecuteAsync(["pkg", "inspect", coursePkg, "--json"], inspC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Success, inspExit);
-        using (var doc = JsonDocument.Parse(inspC.StandardOutput))
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
         {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("course", data.GetProperty("kind").GetString());
-            Assert.True(data.GetProperty("integrityVerified").GetBoolean());
-            Assert.Equal(2, data.GetProperty("preview").GetProperty("sessionCount").GetInt32());
+            var inspectHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Packaging.InspectPackageHandler>();
+            var importHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Packaging.ImportPackageHandler>();
+
+            var inspRes = await inspectHandler.HandleAsync(new Meloberry.Application.Packaging.InspectPackageQuery(coursePkg, IncludeCoverThumbnail: false, CheckConflicts: true));
+            Assert.True(inspRes.IsSuccess, inspRes.Error?.Description);
+            Assert.Equal("course", inspRes.Value.Kind);
+            Assert.True(inspRes.Value.IntegrityVerified);
+            Assert.Equal(2, inspRes.Value.Preview.SessionCount);
+
+            // Default import fails on conflict
+            var failRes = await importHandler.HandleAsync(new Meloberry.Application.Packaging.ImportPackageCommand(coursePkg, _fx.SubDir("imp_cli_fail"), Meloberry.Application.Packaging.PackageConflictPolicy.Fail));
+            Assert.False(failRes.IsSuccess);
+            Assert.Equal(Meloberry.Domain.Kernel.ErrorType.Conflict, failRes.Error!.Type);
+
+            // Copy succeeds with remapped IDs
+            var copyRes = await importHandler.HandleAsync(new Meloberry.Application.Packaging.ImportPackageCommand(coursePkg, _fx.SubDir("imp_cli_copy"), Meloberry.Application.Packaging.PackageConflictPolicy.Copy));
+            Assert.True(copyRes.IsSuccess, copyRes.Error?.Description);
+            Assert.Equal(2, copyRes.Value.Sessions!.Count);
+            Assert.NotEqual(s1Id, copyRes.Value.ImportedId);
+
+            // Overwrite succeeds in place
+            var owRes = await importHandler.HandleAsync(new Meloberry.Application.Packaging.ImportPackageCommand(coursePkg, _fx.SubDir("imp_cli_ow"), Meloberry.Application.Packaging.PackageConflictPolicy.Overwrite));
+            Assert.True(owRes.IsSuccess, owRes.Error?.Description);
         }
-
-        // Default import fails on conflict
-        var failC = new TestConsole();
-        var failExit = await CliApplicationRunner.ExecuteAsync(["pkg", "import", coursePkg, _fx.SubDir("imp_cli_fail"), "--json"], failC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Conflict, failExit);
-
-        // --copy succeeds with remapped IDs
-        var copyC = new TestConsole();
-        var copyExit = await CliApplicationRunner.ExecuteAsync(["pkg", "import", coursePkg, _fx.SubDir("imp_cli_copy"), "--copy", "--json"], copyC, _fx.AppDataDir);
-        Assert.True(copyExit == ExitCodes.Success, $"--copy failed: {copyC.StandardOutput}\n{copyC.StandardError}");
-        using (var doc = JsonDocument.Parse(copyC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(2, data.GetProperty("sessions").GetArrayLength());
-            Assert.NotEqual(s1Id, data.GetProperty("importedId").GetString());
-        }
-
-        // --overwrite succeeds in place
-        var owC = new TestConsole();
-        var owExit = await CliApplicationRunner.ExecuteAsync(["pkg", "import", coursePkg, _fx.SubDir("imp_cli_ow"), "--overwrite", "--json"], owC, _fx.AppDataDir);
-        Assert.True(owExit == ExitCodes.Success, $"--overwrite failed: {owC.StandardOutput}\n{owC.StandardError}");
 
         // Single-file portable HTML export via CLI build --single-file --static-only (ephemeral by default)
         var singleHtmlOut = Path.Combine(ws, "handout.html");

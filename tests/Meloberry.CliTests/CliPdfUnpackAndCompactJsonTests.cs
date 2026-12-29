@@ -227,9 +227,9 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             Assert.Equal(2, doc.RootElement.GetProperty("data").GetProperty("components").GetArrayLength());
         }
 
-        // 5. session preset list returns compact summary; session preset show returns full components
+        // 5. preset list returns compact summary; preset show returns full components
         var presetListC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "preset", "list", "--json"], presetListC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "list", "--json"], presetListC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(presetListC.StandardOutput))
         {
             var first = doc.RootElement.GetProperty("data").GetProperty("presets")[0];
@@ -238,7 +238,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         }
 
         var presetShowC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "preset", "show", "session-standard-study", "--json"], presetShowC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "show", "session-standard-study", "--json"], presetShowC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(presetShowC.StandardOutput))
         {
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("components").GetArrayLength() >= 2);
@@ -255,14 +255,14 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             Assert.False(data.TryGetProperty("schemas", out _));
         }
 
-        // 7. review status --quiet omits dueCards in JSON
+        // 7. review dashboard --quiet emits compact KPI summary
         var reviewQuietC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "status", "--quiet", "--json"], reviewQuietC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--quiet", "--json"], reviewQuietC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(reviewQuietC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(0, data.GetProperty("dueCount").GetInt32());
-            Assert.False(data.TryGetProperty("dueCards", out _));
+            Assert.Equal(0, data.GetProperty("kpis").GetProperty("dueTodayCount").GetInt32());
+            Assert.False(data.TryGetProperty("weakCards", out _));
         }
     }
 
@@ -278,17 +278,20 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         Assert.Contains("mby pdf text", md);
         Assert.Contains("--emit-boxes-json", md);
         Assert.Contains("Secondary CLI Tools", md);
-        Assert.Contains("mby session preset list", md);
+        Assert.Contains("mby preset", md);
         Assert.Contains("mby review ingest", md);
-        Assert.Contains("mby review status", md);
+        Assert.Contains("mby review dashboard", md);
+        Assert.Contains("unintended outcomes", md, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("mby layout ", md);
         Assert.DoesNotContain("mby draft ", md);
+        Assert.DoesNotContain("mby media ", md);
+        Assert.DoesNotContain("mby verify ", md);
     }
 
     [Fact]
-    public async Task SessionMediaCli_LibraryAssetsHygieneAndOptimize_WorkEndToEnd()
+    public async Task MediaVaultAndAssetHygieneHandlers_WorkEndToEndForStudio()
     {
-        // 1. Create two sessions and upload the same PNG to verify deduplication reporting in 'session library'
+        // Media management moved out of CLI into Studio; verify underlying Application handlers still work end-to-end
         var c1 = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "create", "--subject", "Biology", "--topic", "Lab A", "--title", "Lib A", "--json"], c1, _fx.AppDataDir));
         string s1Id;
@@ -309,61 +312,37 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         var imgPath = Path.Combine(_fx.SubDir("cli_media_src"), "diagram.png");
         await TestAssets.WritePngAsync(imgPath);
 
-        var up1 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "upload", imgPath, "--session", s1Id, "--json"], up1, _fx.AppDataDir));
-        var up2 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "upload", imgPath, "--session", s2Id, "--json"], up2, _fx.AppDataDir));
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        using var scope = sp.CreateScope();
+        var upload = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Orchestration.UploadSessionAssetHandler>();
+        var library = scope.ServiceProvider.GetRequiredService<GetMediaLibraryHandler>();
+        var scan = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Orchestration.ScanUnusedSessionAssetsHandler>();
+        var prune = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Orchestration.PruneUnusedSessionAssetsHandler>();
+        var optimize = scope.ServiceProvider.GetRequiredService<OptimizeMediaImageHandler>();
 
-        var libC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "library", "--kind", "image", "--json"], libC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(libC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(1, data.GetProperty("uniqueAssetCount").GetInt32());
-            Assert.Equal(2, data.GetProperty("totalReferenceCount").GetInt32());
-            Assert.True(data.GetProperty("savedBytes").GetInt64() > 0);
-            Assert.True(data.GetProperty("assets")[0].TryGetProperty("sha256Prefix", out _));
-        }
+        Assert.True((await upload.HandleAsync(new Meloberry.Application.Orchestration.UploadSessionAssetCommand(s1Id, imgPath))).IsSuccess);
+        Assert.True((await upload.HandleAsync(new Meloberry.Application.Orchestration.UploadSessionAssetCommand(s2Id, imgPath))).IsSuccess);
 
-        // 2. Scan all assets vs --unused, then prune unused session assets
-        var allAssetsC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", "list", s1Id, "--json"], allAssetsC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(allAssetsC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("all", data.GetProperty("mode").GetString());
-            Assert.True(data.GetProperty("assets").GetArrayLength() >= 1);
-        }
+        var lib = await library.HandleAsync(new GetMediaLibraryQuery(MediaKind: "image"));
+        Assert.Equal(1, lib.UniqueAssetCount);
+        Assert.Equal(2, lib.TotalReferenceCount);
+        Assert.True(lib.SavedBytes > 0);
 
-        var scanC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", "list", s1Id, "--unused", "--json"], scanC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(scanC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("unused", data.GetProperty("mode").GetString());
-            Assert.True(data.GetProperty("unusedAssetCount").GetInt32() >= 1);
-        }
+        var scanRes = await scan.HandleAsync(new Meloberry.Application.Orchestration.ScanUnusedSessionAssetsCommand(s1Id));
+        Assert.True(scanRes.IsSuccess);
+        Assert.True(scanRes.Value.UnusedAssetCount >= 1);
 
-        var pruneC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", "prune", s1Id, "--json"], pruneC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(pruneC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.True(data.GetProperty("removedFileCount").GetInt32() >= 1);
-        }
+        var pruneRes = await prune.HandleAsync(new Meloberry.Application.Orchestration.PruneUnusedSessionAssetsCommand(s1Id));
+        Assert.True(pruneRes.IsSuccess);
+        Assert.True(pruneRes.Value.RemovedFileCount >= 1);
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(s1Dir, "assets")));
 
-        // 3. Optimize a standalone PNG down to max 256px
         var optTarget = Path.Combine(_fx.SubDir("cli_opt_src"), "big.png");
         await TestAssets.WritePngAsync(optTarget);
-        var optC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "optimize", optTarget, "--max-dim", "256", "--json"], optC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(optC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.True(data.GetProperty("wasModified").GetBoolean());
-            Assert.Equal(256, data.GetProperty("optimizedWidth").GetInt32());
-        }
+        var optRes = await optimize.HandleAsync(new OptimizeMediaImageCommand(FilePath: optTarget, MaxDimensionPx: 256));
+        Assert.True(optRes.IsSuccess);
+        Assert.True(optRes.Value.WasModified);
+        Assert.Equal(256, optRes.Value.OptimizedWidth);
     }
 
     private sealed class FakePdfExtractionPort(string pdfPath) : IPdfFigureExtractionPort

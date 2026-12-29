@@ -1,6 +1,6 @@
 # AI Agent Playbook
 
-Minimal-token recipes for AI coding agents authoring study WebApps and reviewing attempt telemetry with the 11-verb `mby` CLI and the workspace Python Builder SDK (`mby_builder.py`).
+Minimal-token recipes for AI coding agents authoring study WebApps and reviewing attempt telemetry with the 10-verb `mby` CLI and the workspace Python Builder SDK (`mby_builder.py`).
 
 ---
 
@@ -14,13 +14,14 @@ mby prime --workspace . --json
 
 Exported files:
 - `./AGENTS.md` — Lean workspace contract, scope matrix, curriculum & PDF OCR caveats
-- `./mby_builder.py` — Zero-dependency Python 3.10+ Builder SDK (`Session`, `Article`, `Quiz`, `CaseStudy`, `blank`, `error`)
+- `./mby_builder.py` — Zero-dependency Python 3.10+ Builder SDK (`Session`, `Article`, `Quiz`, `CaseStudy`, `blank`, `error`, plus `to_preset_dict()`, `save_preset()`, and `apply_preset()`)
 - `./docs/INDEX.md`, `./docs/python-sdk.md`, `./docs/article-blocks.md`, `./docs/quiz-questions.md`
 
 Discover flags on demand without dumping giant help blobs:
 
 ```bash
-mby help pdf masks --json
+mby help preset apply --json
+mby spec preset --json
 mby session save --help --json
 ```
 
@@ -32,7 +33,7 @@ mby session save --help --json
 # 1. Inspect existing sessions, taxonomy, or starter presets
 mby session list --json
 mby session taxonomy --json
-mby session preset list --json
+mby preset list --json
 
 # 2. Write long prose/tables in ./content/*.md and wire components in ./build_study.py
 python build_study.py   # emits ./session.json
@@ -48,7 +49,29 @@ Inside a checked-out workbench, `mby session save ./session.json --json` automat
 
 ---
 
-## 3. Low-Token PDF Unpack, Outline, OCR, LaTeX & Masking (`mby pdf`)
+## 3. Validated Preset Blueprints (`mby preset`)
+
+```bash
+# Inspect built-in and custom presets
+mby preset list --json
+mby preset show session-standard-study --json
+
+# Save a validated blueprint directly from an existing session (strips authored content)
+mby preset save --from-session <sessionId> --name "Cardiology Blueprint" --json
+
+# Export and re-import portable .mbypreset v0 files
+mby preset export <sessionId> -o ./cardio.mbypreset --json
+mby preset import ./cardio.mbypreset --json
+
+# Apply a preset to an empty/pending-only session (no --force needed)
+mby preset apply session-standard-study <sessionId> --json
+```
+
+> **WARNING (DESTRUCTIVE):** `mby preset apply` permanently replaces all existing components, blocks, questions, and link cards in scope with empty `PendingSpecs` placeholders. Overwriting authored content is blocked with exit `4` (`Preset.OverwriteRequiresForce`) unless `--force` is passed, and may lead to unintended outcomes.
+
+---
+
+## 4. Low-Token PDF Unpack, Outline, Text, Figure Extraction & Page Rendering (`mby pdf`)
 
 ```bash
 # 1. Check PDF engine & figure-detection runtime status
@@ -61,44 +84,33 @@ mby pdf unpack ./chapter4.pdf --workspace . --pattern sections --json
 mby pdf outline ./chapter4.pdf --source headings --pages 1-20 -o ./toc.md --json
 mby pdf text ./chapter4.pdf --pages 1-5 -o ./chapter4_p1_5.md --json
 
-# 4. Targeted figure extraction, OCR, KaTeX equations & surgical mask refinement
-mby pdf index ./chapter4.pdf --workspace . --json
-mby pdf render <docId> --pages 1-3 --json
-mby pdf ocr <figureId> --json
-mby pdf latex <figureId> --json
-mby pdf masks auto <figureId> --ocr --dpi 240 --json
-mby pdf masks add <figureId> --box 120,140,80,18 --label "Atrium" --mask-style solid --json
+# 4. Targeted figure extraction & QA page rendering
 mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --emit-boxes-json --for relabel --json
+mby pdf render ./chapter4.pdf --pages 1-3 --dpi 150 --json
 ```
 
-Use the generated figure images and `.meta.json` sidecars directly (from `assets/` or `.meloberry/sources/<slug>/...`) in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).
+Use the generated figure images and `.meta.json` sidecars directly (from `assets/` or `.meloberry/sources/<slug>/...`) in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`). *(Interactive mask surgery, OCR, and LaTeX extraction run in Meloberry Studio's PDF Workbench.)*
 
 ---
 
-## 4. One-Shot Ephemeral Compile & Media Library (`mby build` & `mby media`)
+## 5. One-Shot Ephemeral Compile & Verify (`mby build`)
 
 ```bash
 mby build ./session.json -o ./dist_web --all-themes --verify --json
-mby media library --kind image --limit 10 --json
-mby media assets list Session_2026... --unused --json
-mby media assets prune Session_2026... --json
 ```
 
 ---
 
-## 5. Attempt Telemetry, Spaced-Repetition Review & Targeted Remediation (`mby review`)
+## 6. Attempt Telemetry, Spaced-Repetition Review & Targeted Remediation (`mby review`)
 
-Attempted WebApp study runs ingested via `mby review ingest <report.json> [webDir]` or `mby review ingest <folder>` automatically update the spaced-repetition schedule and can be summarized via `mby review report <webDir|report.json> [--all]`.
+Attempted WebApp study runs ingested via `mby review ingest <file|dir|->` automatically update the spaced-repetition schedule.
 
 ```bash
-# Ingest attempt telemetry & inspect reports
+# Ingest attempt telemetry
 mby review ingest ./exported_reports --json
-mby review report ./study_web --all --json
 
-# Check due cards, dashboard KPIs, upcoming exams, or hydrated weak/leech insights
-mby review status --json
+# Inspect dashboard KPIs or hydrated weak/leech insights
 mby review dashboard --days 30 --json
-mby review exams --json
 mby review insights --workspace . --limit 15 --json
 
 # Build a cross-workspace review or non-destructive cram WebApp

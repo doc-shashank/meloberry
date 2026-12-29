@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.Analytics;
+using Meloberry.Application.Orchestration;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.TestSupport;
@@ -103,10 +104,10 @@ public sealed class CliNeonFuzzRemediationRegressionTests : IDisposable
             ["pkg", "export", sid, "--platform", "--json"],
             ["prime", "--workspace", "--json"],
             ["pdf", "text", "doc_1", "--format", "--json"],
-            ["media", "library", "--kind", "--json"],
-            ["review", "status", "--kind", "--json"],
-            ["pdf", "masks", "add", "fig_1", "--box", "10,10,20,20", "--label", "--json"],
-            ["pdf", "masks", "add", "fig_1", "--box", "10,10,20,20", "--mask-style", "--json"]
+            ["preset", "save", "--name", "--json"],
+            ["preset", "apply", "--comp", "--json"],
+            ["review", "dashboard", "--workspace", "--json"],
+            ["pdf", "render", "doc_1", "--pages", "--json"]
         ];
 
         foreach (var args in flagSwallowInvocations)
@@ -207,7 +208,7 @@ public sealed class CliNeonFuzzRemediationRegressionTests : IDisposable
             appData);
         AssertValidJsonErrorEnvelope(buildGhostC, buildGhostRc, ExitCodes.NotFound);
 
-        // N2-4: checkout -> session rm -> session save inside deleted workbench must fail NotFound (3), not resurrect
+        // N2-4: checkout -> delete session -> session save inside deleted workbench must fail NotFound (3), not resurrect
         var createC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["session", "create", "--subject", "Med", "--topic", "Cardio", "--title", "Doomed", "--json"],
@@ -222,8 +223,13 @@ public sealed class CliNeonFuzzRemediationRegressionTests : IDisposable
             coC,
             appData));
 
-        var rmC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "rm", sid, "--json"], rmC, appData));
+        using (var sp = CliApplicationRunner.BuildServiceProvider(appData))
+        using (var scope = sp.CreateScope())
+        {
+            var deleteHandler = scope.ServiceProvider.GetRequiredService<DeleteManagedSessionHandler>();
+            var rmRes = await deleteHandler.HandleAsync(sid);
+            Assert.True(rmRes.IsSuccess, rmRes.Error?.Description);
+        }
 
         await File.WriteAllTextAsync(Path.Combine(coDir, "session.json"), BuildMinimalValidSessionJson("Resurrected"));
         using (_fx.PushCwd(coDir))
@@ -260,15 +266,25 @@ public sealed class CliNeonFuzzRemediationRegressionTests : IDisposable
             appData);
         Assert.Equal(ExitCodes.Success, rebuildRc);
 
-        // N2-6: checkout --metadata-only --no-session-json must NOT write session.json
-        var metaDir = _fx.SubDir("meta_no_json");
-        var metaC = new TestConsole();
+        // N2-6: full checkout --no-session-json and PullSessionMetadataHandler(CopySessionJson: false) must NOT write session.json
+        var coNoJsonDir = _fx.SubDir("co_no_json");
+        var coNoJsonC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "checkout", sid, "-o", metaDir, "--metadata-only", "--no-session-json", "--json"],
-            metaC,
+            ["session", "checkout", sid, "-o", coNoJsonDir, "--no-session-json", "--json"],
+            coNoJsonC,
             appData));
+        Assert.False(File.Exists(Path.Combine(coNoJsonDir, "session.json")), "--no-session-json must suppress session.json during checkout.");
+
+        var metaDir = _fx.SubDir("meta_no_json");
+        using (var sp = CliApplicationRunner.BuildServiceProvider(appData))
+        using (var scope = sp.CreateScope())
+        {
+            var pullMeta = scope.ServiceProvider.GetRequiredService<PullSessionMetadataHandler>();
+            var pullRes = await pullMeta.HandleAsync(new PullSessionMetadataCommand(sid, metaDir, CopySessionJson: false));
+            Assert.True(pullRes.IsSuccess, pullRes.Error?.Description);
+        }
         Assert.True(File.Exists(Path.Combine(metaDir, "session-metadata.json")));
-        Assert.False(File.Exists(Path.Combine(metaDir, "session.json")), "--no-session-json must suppress session.json even with --metadata-only.");
+        Assert.False(File.Exists(Path.Combine(metaDir, "session.json")), "CopySessionJson: false must suppress session.json in PullSessionMetadataHandler.");
 
         // N2-8: session update --subject without --topic must fail validation rather than silently cloning old topic
         var updC = new TestConsole();
@@ -370,26 +386,33 @@ public sealed class CliNeonFuzzRemediationRegressionTests : IDisposable
             Assert.True(setExamRes.IsSuccess, setExamRes.Error?.Description);
         }
 
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "rm", sid, "--json"], new TestConsole(), appData));
+        using (var sp = CliApplicationRunner.BuildServiceProvider(appData))
+        using (var scope = sp.CreateScope())
+        {
+            var deleteHandler = scope.ServiceProvider.GetRequiredService<DeleteManagedSessionHandler>();
+            var rmRes = await deleteHandler.HandleAsync(sid);
+            Assert.True(rmRes.IsSuccess, rmRes.Error?.Description);
+        }
 
-        // N1-41: review status must show 0 tracked cards after session rm
-        var statusAfterRmC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "status", "--json"], statusAfterRmC, appData));
-        var trackedAfterRm = JsonDocument.Parse(statusAfterRmC.StandardOutput).RootElement.GetProperty("data").GetProperty("totalTrackedCards").GetInt32();
-        Assert.Equal(0, trackedAfterRm);
-
-        // N1-33: review exams must show 0 exam targets after session rm
-        var examAfterRmC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "exams", "--json"], examAfterRmC, appData));
-        var examsAfterRm = JsonDocument.Parse(examAfterRmC.StandardOutput).RootElement.GetProperty("data").GetProperty("count").GetInt32();
-        Assert.Equal(0, examsAfterRm);
+        // N1-41 & N1-33: review dashboard must show 0 tracked cards and 0 exam targets after session delete
+        var dashAfterRmC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--json"], dashAfterRmC, appData));
+        using (var dashDoc = JsonDocument.Parse(dashAfterRmC.StandardOutput))
+        {
+            var dashData = dashDoc.RootElement.GetProperty("data");
+            Assert.Equal(0, dashData.GetProperty("kpis").GetProperty("totalTrackedCards").GetInt32());
+            Assert.Equal(0, dashData.GetProperty("examTargets").GetArrayLength());
+        }
 
         // N1-23, N1-24, N2-26, N2-27: nonexistent targets must return NotFound (3)
-        var mediaListC = new TestConsole();
-        AssertValidJsonErrorEnvelope(mediaListC, await CliApplicationRunner.ExecuteAsync(["media", "assets", "list", "Session_nonexistent_999", "--json"], mediaListC, appData), ExitCodes.NotFound);
-
-        var revStatusC = new TestConsole();
-        AssertValidJsonErrorEnvelope(revStatusC, await CliApplicationRunner.ExecuteAsync(["review", "status", "--workspace", "Session_nonexistent_999", "--json"], revStatusC, appData), ExitCodes.NotFound);
+        using (var sp = CliApplicationRunner.BuildServiceProvider(appData))
+        using (var scope = sp.CreateScope())
+        {
+            var scanAssets = scope.ServiceProvider.GetRequiredService<ScanUnusedSessionAssetsHandler>();
+            var scanRes = await scanAssets.HandleAsync(new ScanUnusedSessionAssetsCommand(SessionId: "Session_nonexistent_999"));
+            Assert.False(scanRes.IsSuccess);
+            Assert.Equal("Session.NotFound", scanRes.Error?.Code);
+        }
 
         var revDashC = new TestConsole();
         AssertValidJsonErrorEnvelope(revDashC, await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--workspace", "Session_nonexistent_999", "--json"], revDashC, appData), ExitCodes.NotFound);

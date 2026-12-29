@@ -4,8 +4,8 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 
 ## Docs
 
-- [COMMANDS.md](COMMANDS.md) — Complete reference for all 11 core `mby` commands (`prime`, `spec`, `session`, `media`, `pdf`, `check`, `build`, `pkg`, `verify`, `review`, `version`)
-- [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `mby check`, `mby session save`, `mby pdf`)
+- [COMMANDS.md](COMMANDS.md) — Complete reference for all 10 core `mby` commands (`prime`, `spec`, `session`, `preset`, `pdf`, `check`, `build`, `pkg`, `review`, `version`)
+- [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `mby check`, `mby session save`, `mby preset`, `mby pdf`)
 - [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Canonical `session.json` examples, inline syntax, `.mbypreset`, `.mbypkg` v0 & error codes
 - [LAYOUTS_LINT_AND_WEBAPP.md](LAYOUTS_LINT_AND_WEBAPP.md) — Global, base, and 18 per-spec layout profiles, lint codes, WebApp output & verifier
 

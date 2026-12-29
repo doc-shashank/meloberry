@@ -33,7 +33,8 @@ public sealed class CreateManagedSessionHandler(
     IStoragePathProvider storagePathProvider,
     IWorkspaceRepository workspaceRepository,
     IPresetRepository? presetRepository = null,
-    ITaxonomyRegistryStore? taxonomyRegistryStore = null)
+    ITaxonomyRegistryStore? taxonomyRegistryStore = null,
+    IContentSpecRegistry? contentSpecRegistry = null)
 {
     public async Task<Result<CreateManagedSessionResponse>> HandleAsync(
         CreateManagedSessionCommand command,
@@ -67,6 +68,13 @@ public sealed class CreateManagedSessionHandler(
 
             if (resolvedPreset is null)
                 return PresetErrors.NotFound(command.PresetId.Trim());
+
+            if (!resolvedPreset.IsBuiltIn && contentSpecRegistry is not null)
+            {
+                var presetCheck = new PresetValidator(contentSpecRegistry).ValidateWorkflowPreset(resolvedPreset, requireCustomIdProtection: true);
+                if (!presetCheck.IsSuccess)
+                    return presetCheck.Error!;
+            }
         }
 
         string canonicalSubject = subjectCheck.Value;

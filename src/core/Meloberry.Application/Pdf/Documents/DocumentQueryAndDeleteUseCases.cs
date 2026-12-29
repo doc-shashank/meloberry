@@ -5,18 +5,6 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Pdf.Documents;
 
-public sealed record ListDocumentsQuery(string? Directory = null);
-
-public sealed class ListDocumentsHandler(IDocumentWorkspaceRepository repository, IWorkingDirectoryProvider workingDirectoryProvider)
-{
-    public async Task<Result<IReadOnlyList<DocumentListItem>>> HandleAsync(ListDocumentsQuery query, CancellationToken cancellationToken = default)
-    {
-        string? normalized = string.IsNullOrWhiteSpace(query.Directory) ? null : workingDirectoryProvider.NormalizeDirectoryPath(query.Directory);
-        var items = await repository.ListDocumentsAsync(normalized, cancellationToken);
-        return Result<IReadOnlyList<DocumentListItem>>.Success(items);
-    }
-}
-
 public sealed record DeleteTargetCommand(string Address);
 
 public sealed record DeleteTargetResponse(string DeletedId, string EntityKind, string? DocumentId = null, int? RemainingFigures = null);

@@ -35,53 +35,41 @@ public sealed class CliPhase3To5RegressionTests : IDisposable
         await File.WriteAllBytesAsync(pdfFile, BuildSamplePdfBytes());
         await File.WriteAllTextAsync(txtFile, "plain text");
 
-        // VER-37: invalid --role rejected
-        var badRoleC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["media", "upload", img1, "--session", sessionId, "--role", "banana", "--json"], badRoleC, _fx.AppDataDir));
-        Assert.Contains("Media.InvalidRole", badRoleC.StandardError);
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        using var scope = sp.CreateScope();
+        var upload = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Orchestration.UploadSessionAssetHandler>();
+        var library = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Media.GetMediaLibraryHandler>();
+        var optimize = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Media.OptimizeMediaImageHandler>();
+
+        // VER-37: invalid role rejected
+        var badRoleRes = await upload.HandleAsync(new Meloberry.Application.Orchestration.UploadSessionAssetCommand(sessionId, img1, Role: "banana"));
+        Assert.False(badRoleRes.IsSuccess);
+        Assert.Contains("Media.InvalidRole", badRoleRes.Error!.Code);
 
         // Upload 2 images and 1 PDF
-        var upPdfC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["media", "upload", img1, "--session", sessionId, "--role", "asset", "--json"], new TestConsole(), _fx.AppDataDir));
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["media", "upload", img2, "--session", sessionId, "--role", "asset", "--json"], new TestConsole(), _fx.AppDataDir));
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["media", "upload", pdfFile, "--session", sessionId, "--role", "source", "--json"], upPdfC, _fx.AppDataDir));
-        var pdfSha = JsonDocument.Parse(upPdfC.StandardOutput).RootElement.GetProperty("data").GetProperty("sha256").GetString()!;
+        Assert.True((await upload.HandleAsync(new Meloberry.Application.Orchestration.UploadSessionAssetCommand(sessionId, img1, Role: "asset"))).IsSuccess);
+        Assert.True((await upload.HandleAsync(new Meloberry.Application.Orchestration.UploadSessionAssetCommand(sessionId, img2, Role: "asset"))).IsSuccess);
+        var upPdfRes = await upload.HandleAsync(new Meloberry.Application.Orchestration.UploadSessionAssetCommand(sessionId, pdfFile, Role: "source"));
+        Assert.True(upPdfRes.IsSuccess, upPdfRes.Error?.Description);
+        var pdfSha = upPdfRes.Value.Sha256;
 
-        // VER-69: invalid --kind & missing --session
-        var badKindC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["media", "library", "--kind", "bogus", "--json"], badKindC, _fx.AppDataDir));
-        var badSessC = new TestConsole();
-        Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["media", "library", "--session", "Session_NONEXISTENT", "--json"], badSessC, _fx.AppDataDir));
+        // Media library filtering by MediaKind & SessionId
+        var imgLib = await library.HandleAsync(new Meloberry.Application.Media.GetMediaLibraryQuery(MediaKind: "image"));
+        Assert.Equal(2, imgLib.Assets.Count);
+        var missingLib = await library.HandleAsync(new Meloberry.Application.Media.GetMediaLibraryQuery(SessionId: "Session_NONEXISTENT"));
+        Assert.Empty(missingLib.Assets);
+        var sessionLib = await library.HandleAsync(new Meloberry.Application.Media.GetMediaLibraryQuery(SessionId: sessionId));
+        Assert.Equal(3, sessionLib.Assets.Count);
 
-        // VER-41: --limit 1 --verbose still respects --limit and emits returnedCount/truncated
-        var libVerbC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["media", "library", "--limit", "1", "--verbose", "--json"], libVerbC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(libVerbC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(1, data.GetProperty("returnedCount").GetInt32());
-            Assert.True(data.GetProperty("truncated").GetBoolean());
-            Assert.Equal(1, data.GetProperty("assets").GetArrayLength());
-        }
+        // VER-67: optimize PDF returns Media.NotAnImage
+        var optPdfRes = await optimize.HandleAsync(new Meloberry.Application.Media.OptimizeMediaImageCommand(Sha256: pdfSha[..12]));
+        Assert.False(optPdfRes.IsSuccess);
+        Assert.Contains("Media.NotAnImage", optPdfRes.Error!.Code);
 
-        // VER-67: media optimize <pdfShaPrefix> returns rc=2 Media.NotAnImage (not rc=3)
-        var optPdfC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["media", "optimize", pdfSha[..12], "--json"], optPdfC, _fx.AppDataDir));
-        Assert.Contains("Media.NotAnImage", optPdfC.StandardError);
-
-        // VER-35: media optimize on .txt returns rc=2
-        var optTxtC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["media", "optimize", txtFile, "--json"], optTxtC, _fx.AppDataDir));
-        Assert.Contains("Media.InvalidImage", optTxtC.StandardError);
+        // VER-35: optimize .txt returns Media.InvalidImage
+        var optTxtRes = await optimize.HandleAsync(new Meloberry.Application.Media.OptimizeMediaImageCommand(FilePath: txtFile));
+        Assert.False(optTxtRes.IsSuccess);
+        Assert.Contains("Media.InvalidImage", optTxtRes.Error!.Code);
     }
 
     [Fact]
@@ -139,27 +127,20 @@ public sealed class CliPhase3To5RegressionTests : IDisposable
             // VER-08: missing & non-PDF files fail immediately without triggering downloads; outline accepts --offline
             var missC = new TestConsole();
             Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-                ["pdf", "index", Path.Combine(ws, "missing.pdf"), "--workspace", ws, "--json"], missC, _fx.AppDataDir));
+                ["pdf", "extract", Path.Combine(ws, "missing.pdf"), "--workspace", ws, "--offline", "--json"], missC, _fx.AppDataDir));
             var badPdfC = new TestConsole();
             Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
                 ["pdf", "outline", badPdf, "--workspace", ws, "--offline", "--json"], badPdfC, _fx.AppDataDir));
 
-            // Index valid PDF
-            var idxC = new TestConsole();
-            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-                ["pdf", "index", pdfPath, "--workspace", ws, "--offline", "--json"], idxC, _fx.AppDataDir));
-            var docId = JsonDocument.Parse(idxC.StandardOutput).RootElement.GetProperty("data").GetProperty("documentId").GetString()!;
-
-            // Seed a manual figure via Application handler (GUI-only PDF add was removed from CLI)
-            string figId;
+            // Index valid PDF via Application handler (pdf index moved to Studio)
+            string docId;
             using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
             using (var scope = sp.CreateScope())
             {
-                var addFig = scope.ServiceProvider.GetRequiredService<AddManualFigureHandler>();
-                var addRes = await addFig.HandleAsync(new AddManualFigureCommand(
-                    docId, 1, 70, 490, 240, 180, Category: "diagram", Caption: "Diagram A"));
-                Assert.True(addRes.IsSuccess, addRes.Error?.Description);
-                figId = addRes.Value.FigureId;
+                var ingest = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Media.IngestPdfWithCacheHandler>();
+                var idxRes = await ingest.HandleAsync(new Meloberry.Application.Media.IngestPdfWithCacheCommand(pdfPath, ws, Offline: true));
+                Assert.True(idxRes.IsSuccess, idxRes.Error?.Description);
+                docId = idxRes.Value.Summary.DocumentId;
             }
 
             // VER-11: pdf unpack --json writes 0 bytes to stderr
@@ -168,16 +149,12 @@ public sealed class CliPhase3To5RegressionTests : IDisposable
                 ["pdf", "unpack", pdfPath, "--workspace", ws, "--pattern", "single", "--offline", "--json"], unpackC, _fx.AppDataDir));
             Assert.Equal(string.Empty, unpackC.StandardError);
 
-            // VER-20, VER-23, VER-24, VER-87: invalid box/poly/pages/flags/conflicts all fail rc=2
+            // VER-20, VER-23, VER-24, VER-87: invalid pages/flags/conflicts fail rc=2
             foreach (var argv in new[]
             {
                 new[] { "pdf", "extract", docId, "--workspace", ws, "--obfuscate-labels", "--emit-boxes-json", "--json" },
                 new[] { "pdf", "extract", docId, "--workspace", ws, "--emit-boxes-yaml", "--json" },
-                new[] { "pdf", "masks", "add", figId, "--box", "10,10,50,50", "--poly", "10,10;60,10;60,60", "--json" },
-                new[] { "pdf", "masks", "add", figId, "--poly", "0.1,0.1;0.5,0.1;0.5,0.5", "--json" },
-                new[] { "pdf", "masks", "add", figId, "--rect", "10,10,50,50", "--json" },
                 new[] { "pdf", "render", docId, "--pages", "1,,2", "--json" },
-                new[] { "pdf", "masks", "rm", figId, "1", "--index", "1", "--json" },
                 new[] { "pdf", "unpack", pdfPath, "--workspace", ws, "--split-level", "5", "--json" }
             })
             {

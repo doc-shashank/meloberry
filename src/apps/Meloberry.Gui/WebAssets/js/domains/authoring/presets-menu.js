@@ -1,7 +1,33 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { appState, setState, notify, getEffectiveExportDirectory } from "../../core/state.js";
 import { hydrateIcons } from "../../core/icons.js";
+import { openConfirmModal } from "../../core/modal.js";
 import { openInputPromptModal } from "./agent-prompt-modal.js";
+
+function hasAuthoredContent(draft) {
+  const components = Array.isArray(draft?.components) ? draft.components : [];
+  return components.some((comp) => {
+    if (Array.isArray(comp?.articleBlocks) && comp.articleBlocks.length > 0) return true;
+    if (Array.isArray(comp?.quiz?.questions) && comp.quiz.questions.length > 0) return true;
+    if (Array.isArray(comp?.linkCards) && comp.linkCards.length > 0) return true;
+    const items = Array.isArray(comp?.orderedItems) ? comp.orderedItems : [];
+    return items.some((item) => {
+      const mode = String(item?.content?.mode || "none").toLowerCase();
+      return mode !== "" && mode !== "none";
+    });
+  });
+}
+
+function confirmPresetOverwrite(presetName) {
+  return openConfirmModal({
+    title: "Replace Existing Content?",
+    message: `Applying '${presetName}' will permanently replace all existing authored content in this session with empty PendingSpecs placeholders.`,
+    detail: "This destructive action discards your authored blocks, questions, and link cards in scope and may lead to unintended outcomes.",
+    confirmLabel: "Replace & Apply",
+    cancelLabel: "Cancel",
+    danger: true
+  });
+}
 
 export function createPresetsMenuController({ getMenuEl, isDisposed, closePopovers, onApplied }) {
   let presets = [];
@@ -160,17 +186,43 @@ export function createPresetsMenuController({ getMenuEl, isDisposed, closePopove
     for (const btn of menu.querySelectorAll("[data-apply-preset]")) {
       btn.addEventListener("click", async () => {
         closePopovers();
-        try {
-          const res = await rpc.call("preset.apply", {
-            presetId: btn.dataset.applyPreset,
-            sessionId: appState.activeSessionId || undefined,
-            workspacePath: appState.activeWorkspaceDir || undefined
-          });
+        const presetId = btn.dataset.applyPreset;
+        const presetName = presets.find((p) => p.id === presetId)?.name || presetId;
+        const baseParams = {
+          presetId,
+          sessionId: appState.activeSessionId || undefined,
+          workspacePath: appState.activeWorkspaceDir || undefined
+        };
+
+        let force = false;
+        if (hasAuthoredContent(appState.draft)) {
+          const confirmed = await confirmPresetOverwrite(presetName);
+          if (!confirmed || isDisposed()) return;
+          force = true;
+        }
+
+        const applyWith = async (useForce) => {
+          const params = useForce ? { ...baseParams, force: true } : baseParams;
+          const res = await rpc.call("preset.apply", params);
           const nextSession = res?.session || res?.draft;
           if (nextSession) setState({ draft: nextSession, lastPulseIds: new Map() }, "preset-applied");
           toast("Preset applied.", "ok");
           if (!isDisposed()) onApplied?.();
+        };
+
+        try {
+          await applyWith(force);
         } catch (err) {
+          if (!force && err?.code === "Preset.OverwriteRequiresForce") {
+            const confirmed = await confirmPresetOverwrite(presetName);
+            if (!confirmed || isDisposed()) return;
+            try {
+              await applyWith(true);
+            } catch (retryErr) {
+              toast(retryErr.message, "error");
+            }
+            return;
+          }
           toast(err.message, "error");
         }
       });

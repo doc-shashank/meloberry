@@ -90,8 +90,8 @@ public static class WorkspaceDocsRenderer
         sb.AppendLine();
         sb.AppendLine("## End-to-End Authoring Workflow");
         sb.AppendLine();
-        sb.AppendLine($"1. **Inspect sessions / presets**: `{cmd} session list --json` (or `{cmd} session info --json` inside a checked-out workbench) and `{cmd} session preset list --json` for starter scaffolds.");
-        sb.AppendLine($"2. **Unpack or extract PDF sources (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/<slug>/` with a compact manifest. For targeted figures, run `{cmd} pdf index <pdf> --workspace . --json` -> `{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json` (add `--emit-boxes-json --for relabel` for interactive diagram specs; run `{cmd} pdf masks list <figureId>` for mask inspection).");
+        sb.AppendLine($"1. **Inspect sessions / presets**: `{cmd} session list --json` (or `{cmd} session info --json` inside a checked-out workbench) and `{cmd} preset list --json` for validated starter scaffolds.");
+        sb.AppendLine($"2. **Unpack or extract PDF sources (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/<slug>/` with a compact manifest. For targeted figures or pages, run `{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json` (add `--emit-boxes-json --for relabel` for interactive diagram specs) or `{cmd} pdf render <pdf> --pages 1-3 --json`.");
         sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, emitting `./session.json`.");
         sb.AppendLine($"4. **Validate (`check`)**: `{cmd} check ./session.json --json` (strict exit-2 gate covering schema, cross-spec links, and full content lint).");
         sb.AppendLine($"5. **Save (`session save`)**: `{cmd} session save ./session.json --json` (saves the session, updating the checked-out session in place if `--session <id>` or a linked workbench is present).");
@@ -264,6 +264,11 @@ public static class WorkspaceDocsRenderer
         - Check `needsReview: true` flags in extracted figure metadata and proofread labels before embedding.
         - **Hover Link Cards (`a.link`)**: Defining `a.link("vwf", ...)` creates a hover card definition that only renders when referenced inline via `[vWF](mby://card/vwf)` in prose, callouts, tables, or quizzes. Unreferenced cards emit a non-blocking `Lint.UnusedLinkCard` warning; referencing a missing `mby://card/<id>` fails validation with `Lint.MissingLinkCard` (Exit 2).
         - **Session Persistence**: `{{cmd}} session save ./session.json` updates the checked-out session in place when linked (pass `--attach-source <pdf>` to attach the source PDF). One-shot `{{cmd}} build ./session.json` is ephemeral by default (pass `--save-session` or `--session <id>` to save).
+
+        ## Preset Blueprint Helpers
+        - `s.to_preset_dict(name=..., description=...)` — Exports this session's component/spec blueprint as an `.mbypreset` v0 dict (strips all authored content).
+        - `s.save_preset(name=..., mby="{{cmd}}")` — Pipes the blueprint JSON via stdin into `{{cmd}} preset save - --json` (strictly validated).
+        - `Session.apply_preset(preset_id_or_file, session_id=..., comp=..., is_file=False, force=False, mby="{{cmd}}")` — Applies a library preset ID or `.mbypreset` file. **WARNING (DESTRUCTIVE):** Replaces all existing components, blocks, questions, and link cards in scope with empty `PendingSpecs` placeholders. Overwriting authored content requires `force=True` and may lead to unintended outcomes.
         """;
     }
 }

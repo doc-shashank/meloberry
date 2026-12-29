@@ -505,12 +505,14 @@ public sealed class CommandDispatcher(
                     usage = d.Usage,
                     description = d.Description,
                     prerequisites = d.Prerequisites,
-                    subcommands = d.Subcommands.Select(kv => new
-                    {
-                        name = kv.Key,
-                        usage = kv.Value.Usage,
-                        description = kv.Value.Description
-                    }).ToList(),
+                    subcommands = d.Subcommands
+                        .Where(kv => !kv.Key.Contains(' '))
+                        .Select(kv => new
+                        {
+                            name = kv.Key,
+                            usage = kv.Value.Usage,
+                            description = kv.Value.Description
+                        }).ToList(),
                     hint = $"Run 'mby {d.Verb} <subcommand> --help --json' for subcommand options, or pass '--verbose' for all options."
                 };
                 console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = compactPayload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));

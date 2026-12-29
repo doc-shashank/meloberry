@@ -3,6 +3,7 @@ using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.Domain.Analytics;
 using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Meloberry.CliTests;
@@ -134,12 +135,13 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["pkg", "export", sessionId, "--platform", "desktop", "-o", pkgPath, "--json"], expC, _fx.AppDataDir));
 
-        using var cwd = _fx.PushCwd(cwdDir);
-        var impC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "import", pkgPath, "--copy", "--json"], impC, _fx.AppDataDir));
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        using var scope = sp.CreateScope();
+        var importHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Packaging.ImportPackageHandler>();
+        var impRes = await importHandler.HandleAsync(new Meloberry.Application.Packaging.ImportPackageCommand(pkgPath, null, Meloberry.Application.Packaging.PackageConflictPolicy.Copy));
+        Assert.True(impRes.IsSuccess, impRes.Error?.Description);
 
-        var importedDir = JsonDocument.Parse(impC.StandardOutput).RootElement.GetProperty("data").GetProperty("storageDirectory").GetString()!;
+        var importedDir = impRes.Value.StorageDirectory;
         var expectedSessionsRoot = Path.Combine(_fx.AppDataDir, "sessions");
         Assert.StartsWith(Path.GetFullPath(expectedSessionsRoot), Path.GetFullPath(importedDir), StringComparison.OrdinalIgnoreCase);
         Assert.Empty(Directory.GetDirectories(cwdDir));
