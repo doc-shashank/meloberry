@@ -56,8 +56,8 @@ Inside a checked-out workbench, `mby session save ./session.json --json` automat
 mby preset list --json
 mby preset show session-standard-study --json
 
-# Save a validated blueprint directly from an existing session (strips authored content)
-mby preset save --from-session <sessionId> --name "Cardiology Blueprint" --json
+# Import a validated blueprint directly from an existing session (strips authored content)
+mby preset import --from-session <sessionId> --name "Cardiology Blueprint" --json
 
 # Export and re-import portable .mbypreset v0 files
 mby preset export <sessionId> -o ./cardio.mbypreset --json

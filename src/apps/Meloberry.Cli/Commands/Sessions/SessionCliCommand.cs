@@ -126,7 +126,7 @@ public sealed class SessionCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "session",
             Usage: UsageText,
-            Description: "Manages study sessions, session.json save/export, agent workbenches, and Subject/Topic taxonomy (manage presets via 'mby preset'; delete sessions in Meloberry Studio).",
+            Description: "Manages study sessions, session.json save/export, agent workbenches, and Subject/Topic taxonomy.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),

@@ -2,7 +2,7 @@
 ; Unified Windows installer bundling Meloberry GUI Studio (Meloberry.exe) and Meloberry CLI (mby.exe).
 ;
 ; Usage (typically invoked via ..\scripts\master_script.ps1 d installer):
-;   iscc /DAppVersion=0.5.6 installer\meloberry.iss
+;   iscc /DAppVersion=0.5.7 installer\meloberry.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"

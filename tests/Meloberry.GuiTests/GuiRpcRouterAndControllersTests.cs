@@ -1201,7 +1201,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var actRes = await CallRpcAsync(routerNoRuntime, "workflow.activate", new { workspacePath = wsNoRuntime, container = "session", agenticMode = true });
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
             var agentsText = await File.ReadAllTextAsync(Path.Combine(wsNoRuntime, "AGENTS.md"));
-            Assert.Contains("Native PDF Unpack, Text, Figure & Render Engine (`mby pdf`)", agentsText);
+            Assert.Contains("Native PDF Engine (`mby pdf`)", agentsText);
             Assert.Contains("mby pdf runtime install", agentsText);
         }
     }

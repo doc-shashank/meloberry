@@ -13,8 +13,8 @@ public sealed class PkgCliCommand : CliCommand
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
             ["export"] = new(
-                "pkg export <sessionId...> [--platform desktop|android] [-o outPath] [--title t] [--desc d] [--include-layout] [--skip-invalid]",
-                "Runs mandatory lint and exports one session (or 2+ sessions / titled pack as a Course Pack) into a portable .mbypkg archive.",
+                "pkg export <sessionId...> [options]",
+                "Lints and exports one or more sessions into a portable .mbypkg archive.",
                 OptionsHelp:
                 [
                     "--platform <p>    Target platform: 'desktop' (default) or 'android'.",
@@ -34,7 +34,7 @@ public sealed class PkgCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "title", "desc" }),
             ["open-for-edit"] = new(
                 "pkg open-for-edit <file.mbypkg> [-o, --out dir] [--activate-bridge] [--force]",
-                "Unpacks a .mbypkg archive into a managed session (when -o omitted) or an editable folder with canonical session.json + assets/.",
+                "Unpacks a .mbypkg into a managed session or an editable folder (session.json + assets/).",
                 OptionsHelp:
                 [
                     "-o, --out <dir>    Target editable folder (emits canonical session.json + assets/; allocates a managed session if omitted).",
@@ -50,7 +50,7 @@ public sealed class PkgCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "pkg",
             Usage: "pkg <export|open-for-edit> [args...]",
-            Description: "Exports single-session or multi-session Course Pack .mbypkg archives, or unpacks a package for editing (inspect/import packages in Meloberry Studio).",
+            Description: "Exports single-session or Course Pack .mbypkg archives, or unpacks a package for editing.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),

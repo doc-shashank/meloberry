@@ -39,8 +39,8 @@ public sealed partial class PdfCliCommand : CliCommand
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "skip-model", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "provider" }),
             ["extract"] = new(
-                "pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--emit-boxes-json] [--for relabel|diagram-explore] [--offline]",
-                "Crops figures/tables from a PDF into workspace assets with optional label masking and normalized JSON box emission.",
+                "pdf extract <pdfPath|docId> [selectors...] [options]",
+                "Crops figures/tables from a PDF into workspace assets with optional label masking and box JSON.",
                 OptionsHelp:
                 [
                     "--workspace <dir>", "--out-subdir <subdir>", "--format <png|jpg>", "--dpi <72..600>", "--padding <0..100>",
@@ -69,8 +69,8 @@ public sealed partial class PdfCliCommand : CliCommand
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-captions", "offline" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "pages", "format", "heading", "out" }),
             ["unpack"] = new(
-                "pdf unpack <pdfPath> [--workspace dir] [--pattern sections|pages|single] [--pages range] [--no-figures] [--obfuscate-labels] [--offline]",
-                "Single-pass unpack of a textbook PDF into organized section Markdown and extracted figures.",
+                "pdf unpack <pdfPath> [options]",
+                "Single-pass unpack of a textbook PDF into section Markdown and extracted figures.",
                 OptionsHelp:
                 [
                     "--workspace <dir>", "--pattern <sections|pages|single>", "--pages <range|all>", "--heading <query>",
@@ -120,7 +120,7 @@ public sealed partial class PdfCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "pdf",
             Usage: UsageText,
-            Description: "Integrated PDF extraction engine for unpacking, outlines, text, figure extraction, page rendering, and runtime management (use Meloberry Studio for interactive masks/OCR/LaTeX).",
+            Description: "Extracts text, outlines, figures, and rendered pages from PDFs and manages the optional detection runtime.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),

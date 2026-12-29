@@ -139,7 +139,7 @@ public sealed class CliUnifiedSessionAndPresetTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "show", "session-standard-study", "--json"], showC, _fx.AppDataDir));
         Assert.Contains("Core Concepts", showC.StandardOutput);
 
-        // 2. save rejects invalid preset (scope mismatch: mcq inside article)
+        // 2. import rejects invalid preset (scope mismatch: mcq inside article)
         var invalidPath = Path.Combine(_fx.TempRoot, "invalid.mbypreset");
         await File.WriteAllTextAsync(invalidPath, """
             {
@@ -157,9 +157,9 @@ public sealed class CliUnifiedSessionAndPresetTests : IDisposable
             }
             """);
         var badSaveC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["preset", "save", invalidPath, "--json"], badSaveC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["preset", "import", invalidPath, "--json"], badSaveC, _fx.AppDataDir));
 
-        // 3. save valid preset JSON
+        // 3. import valid preset JSON
         var validPath = Path.Combine(_fx.TempRoot, "valid.mbypreset");
         await File.WriteAllTextAsync(validPath, """
             {
@@ -193,7 +193,7 @@ public sealed class CliUnifiedSessionAndPresetTests : IDisposable
             }
             """);
         var saveC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "save", validPath, "--json"], saveC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "import", validPath, "--json"], saveC, _fx.AppDataDir));
         Assert.Contains("custom-agent-study", saveC.StandardOutput);
 
         // 4. Create session, apply custom preset cleanly (empty session -> no --force required)
@@ -217,10 +217,10 @@ public sealed class CliUnifiedSessionAndPresetTests : IDisposable
             Assert.True(addTxt.IsSuccess, addTxt.Error?.Description);
         }
 
-        // Save directly from existing session via --from-session
+        // Import directly from existing session via --from-session
         var fromSessC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["preset", "save", "--from-session", sid, "--name", "From Thorax Session", "--json"], fromSessC, _fx.AppDataDir));
+            ["preset", "import", "--from-session", sid, "--name", "From Thorax Session", "--json"], fromSessC, _fx.AppDataDir));
         Assert.Contains("From Thorax Session", fromSessC.StandardOutput);
 
         // Export & re-import .mbypreset

@@ -68,11 +68,11 @@ public static class AgentsMdRenderer
         sb.AppendLine("- **Strict Topic Scope**:");
         sb.AppendLine($"  - **Article blocks ({blocks.Count})** *(valid in `article` and `caseStudy`)*: {string.Join(", ", blocks)}.");
         sb.AppendLine($"  - **Quiz questions ({questions.Count})** *(valid in `quiz` and `caseStudy`)*: {string.Join(", ", questions)}.");
-        sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " preset list --json`) provide validated structural starters, not full textbook arcs. For large source material, outline your pedagogical modules (paired articles + quizzes) before authoring specs.");
-        sb.AppendLine("- **WARNING — Destructive `preset apply`**: `" + cmd + " preset apply` replaces all existing components, blocks, questions, and link cards in scope with empty `PendingSpecs` placeholders. Overwriting authored content requires `--force` (blocked with exit `4` / `Preset.OverwriteRequiresForce` otherwise) and may lead to unintended outcomes.");
-        sb.AppendLine("- **PDF Ligature & OCR Proofreading**: PDF-extracted captions and mask labels may contain font-ligature or OCR glitches (e.g., `fbrin` -> `fibrin`, `fow` -> `flow`). Always proofread and clean extracted text before embedding.");
-        sb.AppendLine("- **Assets**: Any workspace-relative image or mask path works directly (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.svg`), including `.meloberry/sources/<slug>/...` straight from `mby pdf unpack` or `assets/...`. Do NOT bulk-copy unused figures into `assets/`; `session save` and `build` automatically bundle only referenced images.");
-        sb.AppendLine("- **Attaching Source PDFs**: `mby pdf unpack` and `mby pdf extract` extract text and figures locally without attaching the PDF to the session. To attach a source PDF to the session, pass `--attach-source <pdf>` on `mby session save` (or on `mby build` together with `--save-session` or `--session <id>`), or upload via Meloberry Studio.");
+        sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " preset list --json`) are starter blueprints. For large sources, outline pedagogical modules (paired articles + quizzes) before authoring.");
+        sb.AppendLine("- **Destructive `preset apply`**: Replaces all items in scope with empty `PendingSpecs` placeholders; overwriting authored content requires `--force` (otherwise exit `4`).");
+        sb.AppendLine("- **PDF Ligature & OCR Proofreading**: Proofread PDF-extracted captions and mask labels for ligature/OCR glitches (e.g., `fbrin` -> `fibrin`, `fow` -> `flow`) before embedding.");
+        sb.AppendLine("- **Assets**: Reference workspace-relative images directly (`assets/...` or `.meloberry/sources/<slug>/...`); `session save` and `build` bundle only referenced images.");
+        sb.AppendLine("- **Attaching Source PDFs**: Pass `--attach-source <pdf>` on `mby session save` (or on `mby build` with `--save-session` / `--session <id>`).");
         sb.AppendLine();
     }
 
@@ -103,11 +103,11 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`](./{WorkspaceDocsRenderer.QuizQuestionsDocPath}) — Exhaustive reference for all {questionCount} quiz questions");
         sb.AppendLine($"- Quick terminal lookup: `{cmd} spec` (compact index), `{cmd} spec mcq relabel --json`, `{cmd} spec preset --json`, or `{cmd} spec --schema --json` (machine-readable JSON Schema).");
         sb.AppendLine();
-        sb.AppendLine("### Secondary CLI Tools (discover flags on demand via `mby help <cmd> [subcmd] --json`)");
-        sb.AppendLine($"- **Sessions & Taxonomy**: Run `{cmd} session taxonomy --json` first to reuse canonical Subject & Topic names before `{cmd} session create --subject \"<Subject>\" --topic \"<Topic>\" --title \"<Title>\" --json`. Inspect/export sessions with `{cmd} session list --json`, `{cmd} session info <sessionId> --json`, `{cmd} session export-ir <sessionId> -o ./session.json --json`, `{cmd} session checkout <sessionId> -o ./agent-work --json`.");
-        sb.AppendLine($"- **Presets (validated blueprints)**: `{cmd} preset <list|show|apply|save|export|import|rm> --json` *(destructive overwrite guard on `apply`: `--force` required when authored content exists; use `mby spec preset --json` for schema)*.");
-        sb.AppendLine($"- **Builds & Packages**: `{cmd} build --help --json` (owns `--verify`), `{cmd} pkg <export|open-for-edit> --help --json` *(use Meloberry Studio to inspect/import packages, delete sessions, or manage Vault uploads)*.");
-        sb.AppendLine($"- **Attempt Telemetry & Review**: `{cmd} review ingest <file|dir|-> --json`, `{cmd} review insights --workspace . --json`, `{cmd} review dashboard --json`, `{cmd} review build [--cram] --json`, `{cmd} review export --platform <p> [--cram] --json` *(discover all commands via `{cmd} help --json`)*.");
+        sb.AppendLine("### Secondary CLI Tools (discover flags via `mby help <cmd> [subcmd] --json`)");
+        sb.AppendLine($"- **Sessions & Taxonomy**: `{cmd} session taxonomy --json` (reuse canonical Subject/Topic), `{cmd} session <list|create|info|update|export-ir|checkout> --json`.");
+        sb.AppendLine($"- **Presets**: `{cmd} preset <list|show|apply|import|export|rm> --json` (`{cmd} spec preset --json` for schema).");
+        sb.AppendLine($"- **Builds & Packages**: `{cmd} build --help --json`, `{cmd} pkg <export|open-for-edit> --help --json`.");
+        sb.AppendLine($"- **Telemetry & Review**: `{cmd} review <ingest|insights|dashboard|build|export> --help --json`.");
         sb.AppendLine();
     }
 
@@ -118,11 +118,11 @@ public static class AgentsMdRenderer
             : $"\n  - `{Cmd} pdf runtime install` *(run once to install optional figure-detection models for enhanced PDF figure extraction)*";
 
         var pdfLines = $"""
-          - **Native PDF Unpack, Text, Figure & Render Engine (`{Cmd} pdf`)**:
+          - **Native PDF Engine (`{Cmd} pdf`)**:
             - `{Cmd} pdf runtime status --json`{installHint}
-            - **One-Shot Unpack (recommended for textbook PDFs)**: `{Cmd} pdf unpack <pdf> --workspace . --pattern sections --json` *(extracts structured text + figures into `.meloberry/sources/<slug>/` and returns a compact manifest with section paths & token counts; supports `--pattern sections|pages|single`, `--pages 1-5`, `--no-figures`, `--offline`)*
-            - **Fast Outline / Text to File**: `{Cmd} pdf outline <pdf|docId> --source auto|bookmarks|headings --json` or `{Cmd} pdf text <pdf|docId> --pages 1-5 -o ./source.md --json`
-            - **Targeted Figure Extraction & Page Rendering**: `{Cmd} pdf extract <pdf|docId> [selectors...] --workspace . --emit-boxes-json --for relabel --json`, `{Cmd} pdf render <pdf|docId> --pages 1-3 --json` *(use Meloberry Studio PDF Workbench for interactive masks, OCR, and LaTeX)*
+            - `{Cmd} pdf unpack <pdf> --workspace . --pattern sections --json` *(one-shot section Markdown + figures into `.meloberry/sources/<slug>/`)*
+            - `{Cmd} pdf outline <pdf|docId> --source auto|bookmarks|headings --json` | `{Cmd} pdf text <pdf|docId> --pages 1-5 -o ./source.md --json`
+            - `{Cmd} pdf extract <pdf|docId> [selectors...] --workspace . --emit-boxes-json --for relabel --json` | `{Cmd} pdf render <pdf|docId> --pages 1-3 --json`
           """;
 
         return $$"""

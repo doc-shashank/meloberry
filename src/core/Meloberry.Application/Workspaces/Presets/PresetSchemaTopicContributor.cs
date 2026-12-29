@@ -19,16 +19,14 @@ public sealed class PresetSchemaTopicContributor : ISchemaTopicContributor
                 // Show:   mby preset show <presetId> [--json]
                 // Apply:  mby preset apply <presetId> [sessionId] [--comp <compId>] [--force] [--json]
                 //         mby preset apply --file <file.mbypreset> [sessionId] [--comp <compId>] [--force] [--json]
-                // Save:   mby preset save <file.mbypreset|-> [--json]
-                //         mby preset save --from-session [sessionId] --name <name> [--desc <desc>] [--json]
+                // Import: mby preset import <file.mbypreset|-> [--name <name>] [--desc <desc>] [--json]
+                //         mby preset import --from-session <sessionId> [--name <name>] [--desc <desc>] [--json]
                 // Export: mby preset export [sessionId] -o <out.mbypreset> [--comp <compId>] [--name <name>] [--desc <desc>] [--save] [--json]
-                // Import: mby preset import <file.mbypreset> [--json]
                 // Delete: mby preset rm <presetId> [--json]
-                // WARNING: 'mby preset apply' replaces all components/blocks/questions/link cards in scope with empty PendingSpecs placeholders.
-                //          Overwriting authored content requires '--force' and may lead to unintended outcomes.
+                // WARNING: 'mby preset apply' replaces items in scope with empty PendingSpecs placeholders (--force required on authored content).
                 """,
-            Command: "mby preset <list|show|apply|save|export|import|rm> ...",
-            Summary: "Manages reusable, strictly validated workflow and component presets (.mbypreset formatVersion 0). Applying a preset replaces existing items in scope with empty PendingSpecs placeholders (destructive overwrite guard requires --force when authored content exists).",
+            Command: "mby preset <list|show|apply|import|export|rm> ...",
+            Summary: "Manages validated workflow and component presets (.mbypreset formatVersion 0); 'apply' replaces items in scope with empty PendingSpecs placeholders (--force required on authored content).",
             DisallowUnmappedProperties: false,
             Fields:
             [

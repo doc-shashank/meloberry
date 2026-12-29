@@ -57,8 +57,8 @@ public sealed class ReviewCliCommand : CliCommand
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "days", "leech-threshold" }),
             ["build"] = new(
-                "review build [--cram] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name]",
-                "Compiles a cross-workspace spaced-repetition review WebApp (or non-destructive exam cram WebApp with --cram).",
+                "review build [--cram] [options]",
+                "Compiles a spaced-repetition review WebApp (or non-destructive exam cram WebApp with --cram).",
                 OptionsHelp:
                 [
                     "--cram             Build a non-destructive exam cram deck from weakest/leech items instead of due SRS items.",
@@ -82,8 +82,8 @@ public sealed class ReviewCliCommand : CliCommand
                 MutuallyExclusiveOptions: [new("kind", "cram", "Option '--kind' is not supported together with '--cram'.")],
                 RequiredWithOptions: [new("leeches-only", "cram", "Option '--leeches-only' requires '--cram' on 'review build'.")]),
             ["export"] = new(
-                "review export [--platform desktop|android] [--cram] [-o out.mbypkg] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [--include-layout]",
-                "Exports a due review deck (or non-destructive cram deck with --cram) as a portable .mbypkg v0 archive.",
+                "review export [--cram] [options]",
+                "Exports a due review deck (or cram deck with --cram) as a portable .mbypkg archive.",
                 OptionsHelp:
                 [
                     "--platform <p>     Target platform: 'desktop' (default) or 'android'.",
@@ -112,7 +112,7 @@ public sealed class ReviewCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "review",
             Usage: UsageText,
-            Description: "Ingests attempted WebApp telemetry, inspects spaced-repetition insights and analytics dashboards, and builds/exports review or cram decks.",
+            Description: "Ingests attempt telemetry, inspects SRS analytics/insights, and builds or exports review/cram decks.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),

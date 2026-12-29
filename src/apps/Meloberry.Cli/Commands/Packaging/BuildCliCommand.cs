@@ -10,8 +10,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
-    private const string UsageText =
-        "build <sessionId|session.json|-> [-o webDir|out.html] [--single-file] [--all-themes] [--theme <t>] [--verify] [--static-only] [--timeout 30] [--save-session] [--session <id>] [--attach-source <file>...] [--skip-invalid]";
+    private const string UsageText = "build <sessionId|session.json|-> [options]";
 
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -30,13 +29,13 @@ public sealed partial class BuildCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "build",
             Usage: UsageText,
-            Description: "Runs mandatory lint and emits the deterministic study WebApp from a Session_* workspace or canonical session.json (or stdin).",
+            Description: "Lints and builds a study WebApp from a Session_* ID, session.json, or stdin ('-').",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
             MutuallyExclusiveOptions: [new OptionExclusion("save-session", "session", "Cannot specify both '--save-session' and '--session' together.")],
             RepeatableValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "attach-source" },
-            Prerequisites: "Pass a managed Session_* ID, a canonical session.json file, or '-' (stdin). One-shot session.json builds are ephemeral unless --save-session or --session <id> is specified.",
+            Prerequisites: "One-shot session.json builds are ephemeral unless --save-session or --session <id> is specified.",
             OptionsHelp:
             [
                 "-o, --out <path>       Output WebApp directory (or .html path when --single-file is set).",

@@ -280,8 +280,8 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         Assert.Contains("Secondary CLI Tools", md);
         Assert.Contains("mby preset", md);
         Assert.Contains("mby review ingest", md);
-        Assert.Contains("mby review dashboard", md);
-        Assert.Contains("unintended outcomes", md, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("mby review <ingest|insights|dashboard|build|export>", md);
+        Assert.Contains("Destructive `preset apply`", md, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("mby layout ", md);
         Assert.DoesNotContain("mby draft ", md);
         Assert.DoesNotContain("mby media ", md);

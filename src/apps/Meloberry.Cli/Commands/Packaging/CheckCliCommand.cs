@@ -17,7 +17,7 @@ public sealed class CheckCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "check",
             Usage: UsageText,
-            Description: "Validates a managed session (or #sub-entity) or canonical session.json / stdin. Fails with exit 2 on any pending/invalid spec or lint error unless --readiness is passed.",
+            Description: "Validates a managed session (or #sub-entity) or session.json / stdin; exits 2 on errors unless --readiness is set.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: EmptySet,

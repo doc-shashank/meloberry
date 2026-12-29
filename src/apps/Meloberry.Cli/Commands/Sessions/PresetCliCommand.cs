@@ -7,7 +7,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PresetCliCommand : CliCommand
 {
-    private const string UsageText = "preset <list|show|apply|save|export|import|rm> [args...]";
+    private const string UsageText = "preset <list|show|apply|import|export|rm> [args...]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> ClearableDesc = new(StringComparer.OrdinalIgnoreCase) { "desc" };
@@ -32,12 +32,12 @@ public sealed class PresetCliCommand : CliCommand
                 MaxArgs: 1),
             ["apply"] = new(
                 Usage: "preset apply (<presetId> | --file <file.mbypreset>) [sessionId] [--comp <componentId>] [--force]",
-                Description: "DESTRUCTIVE when authored content exists: replaces all components, blocks, questions, and link cards in scope with empty PendingSpecs placeholders. Overwriting authored content is blocked (exit 4) unless --force is passed and may lead to unintended outcomes.",
+                Description: "Replaces items in scope with empty PendingSpecs placeholders (destructive on authored content; requires --force, else exit 4).",
                 OptionsHelp:
                 [
-                    "--file <path>      Apply a workflow or component '.mbypreset' file instead of a library preset ID.",
-                    "--comp <id>        Target component ID when applying a component-scoped '.mbypreset' file.",
-                    "--force            Required to overwrite existing authored content; destructive and may lead to unintended outcomes."
+                    "--file <path>  Apply a '.mbypreset' file instead of a library preset ID.",
+                    "--comp <id>    Target component ID for a component-scoped '.mbypreset'.",
+                    "--force        Overwrite existing authored content (destructive)."
                 ],
                 Examples:
                 [
@@ -48,20 +48,20 @@ public sealed class PresetCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "file", "comp" },
                 MinArgs: 0,
                 MaxArgs: 2),
-            ["save"] = new(
-                Usage: "preset save (<file.mbypreset|-> | --from-session <sessionId>) [--name <name>] [--desc <desc>]",
-                Description: "Validates and saves a custom workflow preset into the preset library from JSON/file/stdin or directly from an existing session blueprint.",
+            ["import"] = new(
+                Usage: "preset import (<file.mbypreset|-> | --from-session <sessionId>) [--name <name>] [--desc <desc>]",
+                Description: "Validates and imports a workflow preset into the library from a file, stdin ('-'), or an existing session.",
                 OptionsHelp:
                 [
-                    "--from-session <id>  Extract a validated structural blueprint from an existing managed session (strips authored content).",
+                    "--from-session <id>  Extract a structural blueprint from an existing session (strips authored content).",
                     "--name <text>        Override preset display name (max 120 chars).",
                     "--desc <text>        Override preset description (pass empty string to clear)."
                 ],
                 Examples:
                 [
-                    "mby preset save ./blueprint.mbypreset --json",
-                    "mby preset save - --json",
-                    "mby preset save --from-session Session_2026... --name \"Cardiology Blueprint\" --json"
+                    "mby preset import ./blueprint.mbypreset --json",
+                    "mby preset import - --json",
+                    "mby preset import --from-session Session_2026... --name \"Cardiology Blueprint\" --json"
                 ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "from-session", "name", "desc" },
@@ -70,14 +70,14 @@ public sealed class PresetCliCommand : CliCommand
                 MaxArgs: 1),
             ["export"] = new(
                 Usage: "preset export [sessionId] -o, --out <file.mbypreset> [--comp <componentId>] [--name <name>] [--desc <desc>] [--save]",
-                Description: "Validates and exports a session (or single component with --comp) as a reusable '.mbypreset' formatVersion 0 blueprint.",
+                Description: "Exports a session (or single component with --comp) as a '.mbypreset' blueprint.",
                 OptionsHelp:
                 [
                     "-o, --out <path>  Output '.mbypreset' file path (required).",
                     "--comp <id>       Export a single component preset instead of a full workflow preset.",
                     "--name <text>     Override exported preset name.",
                     "--desc <text>     Override exported preset description.",
-                    "--save            Also save exported workflow preset into the local preset library."
+                    "--save            Also save the exported workflow preset into the local library."
                 ],
                 Examples:
                 [
@@ -89,17 +89,9 @@ public sealed class PresetCliCommand : CliCommand
                 AllowEmptyValueOptions: ClearableDesc,
                 MinArgs: 0,
                 MaxArgs: 1),
-            ["import"] = new(
-                Usage: "preset import <file.mbypreset>",
-                Description: "Validates and imports a workflow '.mbypreset' file into the local preset library.",
-                Examples: ["mby preset import ./blueprint.mbypreset --json"],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: EmptySet,
-                MinArgs: 1,
-                MaxArgs: 1),
             ["rm"] = new(
                 Usage: "preset rm <presetId>",
-                Description: "Deletes a custom preset from the local preset library (built-in presets are protected).",
+                Description: "Deletes a custom preset from the local library (built-in presets are protected).",
                 Examples: ["mby preset rm custom-cardio-blueprint --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet,
@@ -111,31 +103,31 @@ public sealed class PresetCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "preset",
             Usage: UsageText,
-            Description: "Manages validated workflow and component presets (.mbypreset). WARNING: 'preset apply' replaces existing items in scope with empty PendingSpecs placeholders; overwriting authored content requires '--force' and may lead to unintended outcomes.",
+            Description: "Manages validated workflow and component presets (.mbypreset); 'apply' is destructive on authored content unless --force is passed.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearableDesc,
-            Prerequisites: "Inspect schema via 'mby spec preset --json'. Custom presets are stored in the managed AppData preset library; built-in presets cannot be modified or deleted.",
+            Prerequisites: "Inspect schema via 'mby spec preset --json'. Built-in presets are read-only.",
             OptionsHelp:
             [
-                "--file <path>        '.mbypreset' file path for 'preset apply'.",
-                "--comp <id>          Target component ID for component-scoped 'apply' or 'export'.",
-                "--force              Allow destructive overwrite of authored content during 'preset apply' (may lead to unintended outcomes).",
-                "--from-session <id>  Source managed session ID for 'preset save'.",
-                "-o, --out <path>     Output '.mbypreset' path for 'preset export'.",
-                "--name <text>        Preset display name override for 'save' or 'export'.",
-                "--desc <text>        Preset description override for 'save' or 'export'.",
-                "--save               Also save workflow preset to library during 'preset export'."
+                "--file <path>        '.mbypreset' file path for 'apply'.",
+                "--comp <id>          Target component ID for 'apply' or 'export'.",
+                "--force              Allow destructive overwrite of authored content on 'apply'.",
+                "--from-session <id>  Source session ID for 'import'.",
+                "-o, --out <path>     Output '.mbypreset' path for 'export'.",
+                "--name <text>        Preset name override for 'import' or 'export'.",
+                "--desc <text>        Preset description override for 'import' or 'export'.",
+                "--save               Also save exported workflow preset to the library on 'export'."
             ],
             Examples:
             [
                 "mby preset list --json",
                 "mby preset show session-standard-study --json",
-                "mby preset save --from-session Session_2026... --name \"My Blueprint\" --json",
+                "mby preset import --from-session Session_2026... --name \"My Blueprint\" --json",
+                "mby preset import ./blueprint.mbypreset --json",
                 "mby preset apply session-standard-study Session_2026... --json",
                 "mby preset export Session_2026... -o ./blueprint.mbypreset --json",
-                "mby preset import ./blueprint.mbypreset --json",
                 "mby preset rm custom-my-blueprint --json"
             ],
             Subcommands: SubcommandDocs))
@@ -147,7 +139,6 @@ public sealed class PresetCliCommand : CliCommand
         SavePresetHandler savePresetHandler,
         ApplyPresetHandler applyPresetHandler,
         ExportPresetHandler exportPresetHandler,
-        ImportPresetHandler importPresetHandler,
         DeletePresetHandler deletePresetHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -161,14 +152,13 @@ public sealed class PresetCliCommand : CliCommand
                 "list" => await HandleListAsync(context),
                 "show" => await HandleShowAsync(context),
                 "apply" => await HandleApplyAsync(context),
-                "save" => await HandleSaveAsync(context),
-                "export" => await HandleExportAsync(context),
                 "import" => await HandleImportAsync(context),
+                "export" => await HandleExportAsync(context),
                 "rm" => await HandleRemoveAsync(context),
                 _ => CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unknown preset subcommand '{sub}'. Use 'list', 'show', 'apply', 'save', 'export', 'import', or 'rm'.",
+                    $"Unknown preset subcommand '{sub}'. Use 'list', 'show', 'apply', 'import', 'export', or 'rm'.",
                     context.GlobalOptions.Json)
             };
         }
@@ -295,7 +285,7 @@ public sealed class PresetCliCommand : CliCommand
             return ExitCodes.Success;
         }
 
-        private async Task<int> HandleSaveAsync(CliInvocationContext context)
+        private async Task<int> HandleImportAsync(CliInvocationContext context)
         {
             var fromSession = context.GetTrimmedOptionValue("from-session");
             bool hasFileArg = context.PositionalArgs.Count == 2;
@@ -323,7 +313,7 @@ public sealed class PresetCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Preset.InvalidInput",
-                    "Usage: mby preset save (<file.mbypreset|-> | --from-session <sessionId>) [--name <name>] [--desc <desc>]",
+                    "Usage: mby preset import (<file.mbypreset|-> | --from-session <sessionId>) [--name <name>] [--desc <desc>]",
                     context.GlobalOptions.Json);
             }
 
@@ -340,7 +330,7 @@ public sealed class PresetCliCommand : CliCommand
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
             var p = res.Value;
-            CliCommandHelpers.WriteOutput(context, p, $"Saved preset '{p.Name}' ({p.Id}).");
+            CliCommandHelpers.WriteOutput(context, p, $"Imported preset '{p.Name}' ({p.Id}).");
             return ExitCodes.Success;
         }
 
@@ -373,19 +363,6 @@ public sealed class PresetCliCommand : CliCommand
 
             var v = res.Value;
             CliCommandHelpers.WriteOutput(context, v, $"Exported {v.Scope} preset '{v.Name}' to '{v.SavedPath}'.");
-            return ExitCodes.Success;
-        }
-
-        private async Task<int> HandleImportAsync(CliInvocationContext context)
-        {
-            var res = await importPresetHandler.HandleAsync(
-                new ImportPresetCommand(context.PositionalArgs[1].Trim()),
-                context.CancellationToken);
-            if (!res.IsSuccess)
-                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            var p = res.Value;
-            CliCommandHelpers.WriteOutput(context, p, $"Imported preset '{p.Name}' ({p.Id}).");
             return ExitCodes.Success;
         }
 

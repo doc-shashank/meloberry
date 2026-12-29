@@ -267,7 +267,7 @@ public static class WorkspaceDocsRenderer
 
         ## Preset Blueprint Helpers
         - `s.to_preset_dict(name=..., description=...)` — Exports this session's component/spec blueprint as an `.mbypreset` v0 dict (strips all authored content).
-        - `s.save_preset(name=..., mby="{{cmd}}")` — Pipes the blueprint JSON via stdin into `{{cmd}} preset save - --json` (strictly validated).
+        - `s.save_preset(name=..., mby="{{cmd}}")` — Pipes the blueprint JSON via stdin into `{{cmd}} preset import - --json` (strictly validated).
         - `Session.apply_preset(preset_id_or_file, session_id=..., comp=..., is_file=False, force=False, mby="{{cmd}}")` — Applies a library preset ID or `.mbypreset` file. **WARNING (DESTRUCTIVE):** Replaces all existing components, blocks, questions, and link cards in scope with empty `PendingSpecs` placeholders. Overwriting authored content requires `force=True` and may lead to unintended outcomes.
         """;
     }

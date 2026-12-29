@@ -161,8 +161,9 @@ public sealed class CliArchitectureSimplificationContractTests : IDisposable
         Assert.DoesNotContain("metadata-only", sessionSubs["checkout"].AllowedFlagOptions!);
 
         var presetSubs = commands["preset"].Descriptor.Subcommands!;
-        foreach (var expected in new[] { "list", "show", "apply", "save", "export", "import", "rm" })
+        foreach (var expected in new[] { "list", "show", "apply", "import", "export", "rm" })
             Assert.Contains(expected, presetSubs.Keys);
+        Assert.DoesNotContain("save", presetSubs.Keys);
         Assert.Contains("force", presetSubs["apply"].AllowedFlagOptions!);
 
         var pdfSubs = commands["pdf"].Descriptor.Subcommands!;

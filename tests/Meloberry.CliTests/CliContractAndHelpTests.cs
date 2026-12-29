@@ -177,7 +177,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         var presetApplyHelpC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "apply", "--help", "--json"], presetApplyHelpC, _fx.AppDataDir));
         Assert.Contains("--force", presetApplyHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("unintended", presetApplyHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("destructive", presetApplyHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

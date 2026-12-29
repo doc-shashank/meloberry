@@ -1320,7 +1320,7 @@ class Session:
         """Validate and save this session's structural blueprint into the local preset library via stdin."""
         preset_dict = self.to_preset_dict(name=name, description=description, preset_id=preset_id)
         serialized = json.dumps(preset_dict, indent=2, ensure_ascii=False, allow_nan=False)
-        return self._run_mby([mby, "preset", "save", "-", "--json"], "mby preset save", input_text=serialized)
+        return self._run_mby([mby, "preset", "import", "-", "--json"], "mby preset import", input_text=serialized)
 
     @classmethod
     def apply_preset(
