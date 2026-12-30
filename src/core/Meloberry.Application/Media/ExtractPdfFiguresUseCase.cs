@@ -31,7 +31,9 @@ public sealed record ExtractPdfFiguresCommand(
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
     bool PreserveVectors = false,
-    bool UseSavedMasksOnly = false);
+    bool UseSavedMasksOnly = false,
+    bool UseOcrFallback = true,
+    bool ForceOcr = false);
 
 public sealed record ExtractedPdfFigureArtifact(
     string FigureId,
@@ -175,7 +177,9 @@ public sealed class ExtractPdfFiguresHandler(
             MaskPaddingPx: command.MaskPaddingPx,
             SplitPanels: command.SplitPanels,
             PreserveVectors: command.PreserveVectors,
-            UseSavedMasksOnly: command.UseSavedMasksOnly);
+            UseSavedMasksOnly: command.UseSavedMasksOnly,
+            UseOcrFallback: command.UseOcrFallback,
+            ForceOcr: command.ForceOcr);
 
         var extractRes = await pdfPort.ExtractFiguresAsync(BuildRequest(effectiveTarget), command.OnProgress, cancellationToken);
         if (!extractRes.IsSuccess && usedVaultCacheKey && extractRes.Error?.Type == ErrorType.NotFound)

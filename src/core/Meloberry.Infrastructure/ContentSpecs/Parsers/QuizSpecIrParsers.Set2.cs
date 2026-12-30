@@ -54,7 +54,8 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
     public static RelabelSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
         { "imagePath", "prompt", "mode", "style", "masksPath", "include", "boxes", "distractors", "fuzzy", "caseSensitive", "explanation" };
-    private static readonly HashSet<string> BoxKeys = new(StringComparer.Ordinal) { "label", "aliases", "rect" };
+    private static readonly HashSet<string> BoxKeys = new(StringComparer.Ordinal) { "label", "aliases", "rect", "rects" };
+    private static readonly HashSet<string> IncludeGroupKeys = new(StringComparer.Ordinal) { "label", "masks" };
 
     public string Topic => "relabel";
 
@@ -67,7 +68,64 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
         var mode = PayloadRules.NormalizeRelabelMode(GetOptionalString(d, "mode", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? "bank");
         var style = PayloadRules.NormalizeRelabelStyle(GetOptionalString(d, "style", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? "solid");
         var masksPath = GetOptionalString(d, "masksPath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
-        var include = GetOptionalStringArray(d, "include", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        List<RelabelIncludeEntry>? include = null;
+        if (d.TryGetProperty("include", out var incEl) && incEl.ValueKind != JsonValueKind.Null)
+        {
+            if (incEl.ValueKind != JsonValueKind.Array)
+            {
+                ctx.Issues.Add(new($"{ctx.DataPath}.include", "Json.InvalidType", "Relabel 'include' must be an array.", null, ctx.CompId, ctx.SpecId));
+            }
+            else
+            {
+                include = [];
+                int iIdx = 0;
+                foreach (var itemEl in incEl.EnumerateArray())
+                {
+                    var itemPath = $"{ctx.DataPath}.include[{iIdx}]";
+                    if (itemEl.ValueKind == JsonValueKind.String)
+                    {
+                        var s = itemEl.GetString()?.Trim();
+                        if (!string.IsNullOrEmpty(s))
+                            include.Add(RelabelIncludeEntry.Single(s));
+                    }
+                    else if (itemEl.ValueKind == JsonValueKind.Array)
+                    {
+                        var ms = new List<string>();
+                        foreach (var sub in itemEl.EnumerateArray())
+                        {
+                            if (sub.ValueKind == JsonValueKind.String)
+                            {
+                                var s = sub.GetString()?.Trim();
+                                if (!string.IsNullOrEmpty(s)) ms.Add(s);
+                            }
+                            else
+                            {
+                                ctx.Issues.Add(new(itemPath, "Json.InvalidType", "Relabel linked include array must contain only strings.", null, ctx.CompId, ctx.SpecId));
+                            }
+                        }
+                        if (ms.Count == 0)
+                            ctx.Issues.Add(new(itemPath, "Json.InvalidQuestion", "Relabel linked include array cannot be empty.", null, ctx.CompId, ctx.SpecId));
+                        else
+                            include.Add(new RelabelIncludeEntry(null, ms));
+                    }
+                    else if (itemEl.ValueKind == JsonValueKind.Object)
+                    {
+                        CheckAllowedKeys(itemEl, itemPath, IncludeGroupKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
+                        var grpLabel = GetOptionalString(itemEl, "label", itemPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+                        var grpMasks = GetOptionalStringArray(itemEl, "masks", itemPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+                        if (grpMasks is null || grpMasks.Count == 0)
+                            ctx.Issues.Add(new($"{itemPath}.masks", "Json.InvalidQuestion", "Relabel include group requires a non-empty 'masks' string array.", null, ctx.CompId, ctx.SpecId));
+                        else
+                            include.Add(new RelabelIncludeEntry(grpLabel, grpMasks));
+                    }
+                    else
+                    {
+                        ctx.Issues.Add(new(itemPath, "Json.InvalidType", "Relabel 'include' entry must be a string, string array, or {label?, masks:[...]} object.", null, ctx.CompId, ctx.SpecId));
+                    }
+                    iIdx++;
+                }
+            }
+        }
         var distractors = GetOptionalStringArray(d, "distractors", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? [];
         var fuzzy = GetOptionalBool(d, "fuzzy", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var cs = GetOptionalBool(d, "caseSensitive", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
@@ -99,8 +157,21 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
                     CheckAllowedKeys(bEl, bPath, BoxKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
                     var label = GetRequiredString(bEl, "label", bPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Relabel box requires 'label'.") ?? string.Empty;
                     var aliases = GetOptionalStringArray(bEl, "aliases", bPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? [];
-                    var rect = ReadNormalizedRect(bEl, bPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? [];
-                    boxes.Add(new RelabelBox(bIdx + 1, label, aliases, rect));
+                    bool hasRects = bEl.TryGetProperty("rects", out var rectsEl) && rectsEl.ValueKind != JsonValueKind.Null;
+                    IReadOnlyList<IReadOnlyList<double>>? rects = null;
+                    double[] rect;
+                    if (hasRects)
+                    {
+                        var parsedRects = ReadNormalizedRectsArray(rectsEl, $"{bPath}.rects", ctx.Issues, ctx.CompId, ctx.SpecId);
+                        rect = parsedRects.Count > 0 ? parsedRects[0] : [];
+                        if (parsedRects.Count > 1)
+                            rects = parsedRects.Select(r => (IReadOnlyList<double>)r).ToList();
+                    }
+                    else
+                    {
+                        rect = ReadNormalizedRect(bEl, bPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? [];
+                    }
+                    boxes.Add(new RelabelBox(bIdx + 1, label, aliases, rect, rects));
                     bIdx++;
                 }
             }
@@ -108,6 +179,50 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
 
         var payload = new RelabelImagePayload(imgPath, prompt, mode, style, boxes, distractors, fuzzy, cs, exp, masksPath, include);
         ctx.Questions.Add(new JsonQuestionSpec("relabel", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
+    }
+
+    internal static List<double[]> ReadNormalizedRectsArray(
+        JsonElement rectsEl,
+        string path,
+        List<SessionIrValidationIssue> issues,
+        string compId,
+        string specId)
+    {
+        var result = new List<double[]>();
+        if (rectsEl.ValueKind != JsonValueKind.Array)
+        {
+            issues.Add(new(path, "Json.InvalidType", "'rects' must be an array of [x, y, w, h] normalized rectangles.", null, compId, specId));
+            return result;
+        }
+        int idx = 0;
+        foreach (var rEl in rectsEl.EnumerateArray())
+        {
+            var rPath = $"{path}[{idx}]";
+            if (rEl.ValueKind != JsonValueKind.Array || rEl.GetArrayLength() != 4)
+            {
+                issues.Add(new(rPath, "Json.InvalidSpec", "Each entry in 'rects' must be a 4-number [x, y, w, h] array in 0..1.", null, compId, specId));
+                idx++;
+                continue;
+            }
+            var vals = new double[4];
+            bool ok = true;
+            for (int i = 0; i < 4; i++)
+            {
+                if (rEl[i].ValueKind != JsonValueKind.Number || !rEl[i].TryGetDouble(out vals[i]))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok || !PayloadRules.HasValidNormalizedBox(vals[0], vals[1], vals[2], vals[3]))
+                issues.Add(new(rPath, "Json.InvalidSpec", "Each entry in 'rects' must be normalized [x, y, w, h] in 0..1 with x+w<=1 and y+h<=1.", null, compId, specId));
+            else
+                result.Add(vals);
+            idx++;
+        }
+        if (result.Count == 0 && idx == 0)
+            issues.Add(new(path, "Json.InvalidSpec", "'rects' must contain at least one [x, y, w, h] rectangle.", null, compId, specId));
+        return result;
     }
 }
 

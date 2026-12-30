@@ -107,7 +107,7 @@ public sealed class AutoMaskFigureLabelsHandler(
             detectedLabels = labelsRes.Value;
         }
 
-        if (command.ForceOcr || (detectedLabels.Count == 0 && command.UseOcrFallback))
+        if (command.ForceOcr || (command.UseOcrFallback && OcrLabelGrouper.IsTrivialPanelMarkerSet(detectedLabels)))
         {
             if (pageRenderer is null || ocrEngine is not { IsAvailable: true })
             {
@@ -126,29 +126,17 @@ public sealed class AutoMaskFigureLabelsHandler(
                 {
                     await using (sessRes.Value)
                     {
-                        var bmpRes = await sessRes.Value.RenderRegionAsync(fig.PageNumber, page, fig.BoundingBox, dpi: effectiveDpi, paddingPx: 4, cancellationToken);
+                        const int ocrPaddingPx = 4;
+                        var bmpRes = await sessRes.Value.RenderRegionAsync(fig.PageNumber, page, fig.BoundingBox, dpi: effectiveDpi, paddingPx: ocrPaddingPx, cancellationToken);
                         if (bmpRes.IsSuccess)
                         {
                             var ocrRes = await ocrEngine.RecognizeBitmapAsync(bmpRes.Value, cancellationToken);
                             if (ocrRes.IsSuccess && ocrRes.Value.Lines.Count > 0)
                             {
-                                double sx = fig.BoundingBox.Width / Math.Max(1.0, bmpRes.Value.Width);
-                                double sy = fig.BoundingBox.Height / Math.Max(1.0, bmpRes.Value.Height);
-                                var ocrLabels = new List<DetectedTextLabel>();
-                                foreach (var line in ocrRes.Value.Lines)
-                                {
-                                    foreach (var word in line.Words)
-                                    {
-                                        if (string.IsNullOrWhiteSpace(word.Text)) continue;
-                                        var box = new BoundingBox(
-                                            fig.BoundingBox.X + word.PixelBounds.X * sx,
-                                            fig.BoundingBox.Y + word.PixelBounds.Y * sy,
-                                            Math.Max(1.0, word.PixelBounds.Width * sx),
-                                            Math.Max(1.0, word.PixelBounds.Height * sy));
-                                        ocrLabels.Add(new DetectedTextLabel(box, word.Text.Trim(), Math.Max(6.0, box.Height * 0.85)));
-                                    }
-                                }
-                                detectedLabels = ocrLabels;
+                                var renderedCropBoxPts = OcrLabelGrouper.ComputeRenderedCropBoxPts(fig.BoundingBox, page, effectiveDpi, ocrPaddingPx);
+                                var ocrLabels = OcrLabelGrouper.GroupOcrWordsIntoLabels(ocrRes.Value, renderedCropBoxPts, bmpRes.Value.Width, bmpRes.Value.Height);
+                                if (ocrLabels.Count > 0)
+                                    detectedLabels = ocrLabels;
                             }
                             else if (command.ForceOcr && !ocrRes.IsSuccess)
                             {

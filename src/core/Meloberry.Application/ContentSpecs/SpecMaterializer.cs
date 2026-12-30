@@ -71,7 +71,7 @@ public static class SpecMaterializer
 
     public static async Task<Result<IReadOnlyList<RelabelBox>>> ResolveRelabelBoxesFromSidecarAsync(
         string rawMasksPath,
-        IReadOnlyList<string>? include,
+        IReadOnlyList<RelabelIncludeEntry>? include,
         string componentBaseDirectory,
         ISidecarFileReader fileReader,
         string? specRootDirectory = null,
@@ -103,7 +103,7 @@ public static class SpecMaterializer
 
         var annotations = (rawHotspots ?? [])
             .Where(h => h is not null)
-            .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
+            .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty, h.Masks))
             .ToList();
 
         return PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
@@ -112,7 +112,7 @@ public static class SpecMaterializer
     private static async Task<Result<IReadOnlyList<RelabelBox>>> LoadRelabelBoxesFromFileAsync(
         string sidecarFullPath,
         string rawMasksPath,
-        IReadOnlyList<string>? include,
+        IReadOnlyList<RelabelIncludeEntry>? include,
         ISidecarFileReader fileReader,
         CancellationToken cancellationToken)
     {
@@ -210,6 +210,19 @@ public static class SpecMaterializer
                             }
                             payloadJson = PayloadCodec.Serialize(parsedDiag with { ImagePath = imgPath ?? string.Empty, Hotspots = resolved.Value, MasksPath = null });
                         }
+                        else if (parsedDiag.Hotspots is { Count: > 0 } &&
+                                 parsedDiag.Hotspots.Any(h => h is not null && h.Rects is { Count: > 0 } && (h.Rect is null || h.Rect.Count != 4)))
+                        {
+                            var normalizedHotspots = parsedDiag.Hotspots
+                                .Where(h => h is not null)
+                                .Select((h, idx) =>
+                                {
+                                    var normRects = NormalizeMultiRects(h.Rect, h.Rects, out var primaryRect);
+                                    return h with { Index = idx, Rect = primaryRect, Rects = normRects };
+                                })
+                                .ToList();
+                            payloadJson = PayloadCodec.Serialize(parsedDiag with { ImagePath = imgPath ?? string.Empty, Hotspots = normalizedHotspots });
+                        }
                     }
 
                     articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.DiagramExplore, null, imgPath, b.Ref, b.Caption, b.Alt, title: b.Title, payloadJson: payloadJson));
@@ -285,9 +298,26 @@ public static class SpecMaterializer
         CancellationToken cancellationToken)
     {
         if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var parsedRel) ||
-            parsedRel is null ||
-            string.IsNullOrWhiteSpace(parsedRel.MasksPath))
+            parsedRel is null)
         {
+            return payloadJson;
+        }
+
+        if (string.IsNullOrWhiteSpace(parsedRel.MasksPath))
+        {
+            if (parsedRel.Boxes is { Count: > 0 } &&
+                parsedRel.Boxes.Any(b => b is not null && b.Rects is { Count: > 0 } && (b.Rect is null || b.Rect.Count != 4)))
+            {
+                var normalizedBoxes = parsedRel.Boxes
+                    .Where(b => b is not null)
+                    .Select((b, idx) =>
+                    {
+                        var normRects = NormalizeMultiRects(b.Rect, b.Rects, out var primaryRect);
+                        return b with { Index = idx + 1, Rect = primaryRect, Rects = normRects };
+                    })
+                    .ToList();
+                return PayloadCodec.Serialize(parsedRel with { Boxes = normalizedBoxes });
+            }
             return payloadJson;
         }
 
@@ -479,11 +509,16 @@ public static class SpecMaterializer
         {
             hotspots = hotspots
                 .Where(h => h is not null)
-                .Select((h, idx) => new DiagramHotspot(
-                    idx,
-                    h.Label?.Trim() ?? string.Empty,
-                    h.Note?.Trim() ?? string.Empty,
-                    h.Rect is { Count: 4 } ? h.Rect.ToArray() : []))
+                .Select((h, idx) =>
+                {
+                    var normRects = NormalizeMultiRects(h.Rect, h.Rects, out var primaryRect);
+                    return new DiagramHotspot(
+                        idx,
+                        h.Label?.Trim() ?? string.Empty,
+                        h.Note?.Trim() ?? string.Empty,
+                        primaryRect,
+                        normRects);
+                })
                 .ToList();
         }
 
@@ -793,7 +828,8 @@ public static class SpecMaterializer
                         .Where(a => !string.IsNullOrWhiteSpace(a))
                         .Select(a => a.Trim())
                         .ToList();
-                    normalizedBoxes.Add(new RelabelBox(idx + 1, b.Label?.Trim() ?? string.Empty, aliases, b.Rect is { Count: 4 } ? b.Rect.ToArray() : []));
+                    var normRects = NormalizeMultiRects(b.Rect, b.Rects, out var primaryRect);
+                    normalizedBoxes.Add(new RelabelBox(idx + 1, b.Label?.Trim() ?? string.Empty, aliases, primaryRect, normRects));
                 }
                 resolvedBoxes = normalizedBoxes;
             }
@@ -930,5 +966,23 @@ public static class SpecMaterializer
         }
 
         return Result.Success();
+    }
+
+    private static IReadOnlyList<IReadOnlyList<double>>? NormalizeMultiRects(
+        IReadOnlyList<double>? rawRect,
+        IReadOnlyList<IReadOnlyList<double>>? rawRects,
+        out IReadOnlyList<double> primaryRect)
+    {
+        if (rawRects is { Count: > 0 })
+        {
+            var normalized = rawRects
+                .Select(r => (IReadOnlyList<double>)(r is { Count: 4 } ? r.ToArray() : []))
+                .ToList();
+            primaryRect = normalized[0];
+            return normalized.Count > 1 ? normalized : null;
+        }
+
+        primaryRect = rawRect is { Count: 4 } ? rawRect.ToArray() : [];
+        return null;
     }
 }

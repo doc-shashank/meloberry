@@ -609,6 +609,46 @@ public sealed class GetSchemaHandler
         if (string.Equals(field.Name, "rect", StringComparison.Ordinal))
             return new JsonObject { ["$ref"] = "#/$defs/normalizedRect" };
 
+        if (string.Equals(field.Name, "rects", StringComparison.Ordinal))
+        {
+            return new JsonObject
+            {
+                ["type"] = "array",
+                ["minItems"] = 1,
+                ["items"] = new JsonObject { ["$ref"] = "#/$defs/normalizedRect" }
+            };
+        }
+
+        if (string.Equals(field.Name, "include", StringComparison.Ordinal) &&
+            string.Equals(contextName, "relabel", StringComparison.OrdinalIgnoreCase))
+        {
+            return new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject
+                {
+                    ["oneOf"] = new JsonArray(
+                        new JsonObject { ["type"] = "string" },
+                        new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["additionalProperties"] = false,
+                            ["properties"] = new JsonObject
+                            {
+                                ["label"] = new JsonObject { ["type"] = "string" },
+                                ["masks"] = new JsonObject
+                                {
+                                    ["type"] = "array",
+                                    ["minItems"] = 1,
+                                    ["items"] = new JsonObject { ["type"] = "string" }
+                                }
+                            },
+                            ["required"] = new JsonArray("masks")
+                        })
+                }
+            };
+        }
+
         var rawType = (field.Type ?? "string").Trim();
         JsonObject schema;
 

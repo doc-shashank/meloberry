@@ -1386,7 +1386,15 @@ public sealed partial class SlidingWebAppGenerator(
         string? Placeholder = null);
     internal sealed record MechanismStepRenderModel(int StepId, int OrderGroup, string Html, bool IsDistractor);
     internal sealed record MechanismRenderModel(string? Title, string? TitleHtml, List<MechanismStepRenderModel> Steps, string? ExplanationHtml);
-    internal sealed record RelabelBoxRenderModel(int Index, string Label, List<string> Aliases, double X, double Y, double W, double H);
+    internal sealed record RelabelBoxRenderModel(
+        int Index,
+        string Label,
+        List<string> Aliases,
+        double X,
+        double Y,
+        double W,
+        double H,
+        List<List<double>>? Rects = null);
     internal sealed record RelabelRenderModel(
         string ImagePath,
         string? PromptHtml,
@@ -1397,7 +1405,15 @@ public sealed partial class SlidingWebAppGenerator(
         List<RelabelBoxRenderModel> Boxes,
         List<string> Distractors,
         string? ExplanationHtml);
-    internal sealed record DiagramHotspotRenderModel(int Index, string Label, string NoteHtml, double X, double Y, double W, double H);
+    internal sealed record DiagramHotspotRenderModel(
+        int Index,
+        string Label,
+        string NoteHtml,
+        double X,
+        double Y,
+        double W,
+        double H,
+        List<List<double>>? Rects = null);
     internal sealed record DiagramExploreRenderModel(string ImagePath, string? Title, string? TitleHtml, string? CaptionHtml, string? Alt, List<DiagramHotspotRenderModel> Hotspots);
     internal sealed record RevealStepRenderModel(int Index, string HeadingHtml, string BodyHtml);
     internal sealed record RevealBlockRenderModel(string? Title, string? TitleHtml, bool ShowFirst, List<RevealStepRenderModel> Steps);

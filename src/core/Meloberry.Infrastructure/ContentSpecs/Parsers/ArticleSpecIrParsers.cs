@@ -163,7 +163,7 @@ internal sealed class DiagramExploreSpecIrParser : IArticleSpecIrParser
     public static DiagramExploreSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
         { "imagePath", "title", "caption", "alt", "masksPath", "hotspots" };
-    private static readonly HashSet<string> HotspotKeys = new(StringComparer.Ordinal) { "label", "note", "rect" };
+    private static readonly HashSet<string> HotspotKeys = new(StringComparer.Ordinal) { "label", "note", "rect", "rects", "masks" };
 
     public string Topic => "diagram-explore";
 
@@ -198,19 +198,37 @@ internal sealed class DiagramExploreSpecIrParser : IArticleSpecIrParser
             var label = GetRequiredString(hsEl, "label", hsPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Hotspot requires 'label'.");
             var note = GetRequiredString(hsEl, "note", hsPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Hotspot requires 'note'.");
             bool hasRect = hsEl.TryGetProperty("rect", out var rectEl) && rectEl.ValueKind != JsonValueKind.Null;
+            bool hasRects = hsEl.TryGetProperty("rects", out var rectsEl) && rectsEl.ValueKind != JsonValueKind.Null;
+            var masks = GetOptionalStringArray(hsEl, "masks", hsPath, ctx.Issues, ctx.CompId, ctx.SpecId);
 
             double[] rect = [0, 0, 0, 0];
-            if (masksPath is not null && hasRect)
+            IReadOnlyList<IReadOnlyList<double>>? rects = null;
+            if (masksPath is not null && (hasRect || hasRects))
             {
-                ctx.Issues.Add(new($"{hsPath}.rect", "Json.InvalidSpec", $"Hotspot '{label}' cannot specify both 'masksPath' and inline 'rect'.", null, ctx.CompId, ctx.SpecId));
+                ctx.Issues.Add(new($"{hsPath}.rect", "Json.InvalidSpec", $"Hotspot '{label}' cannot specify both 'masksPath' and inline 'rect'/'rects'.", null, ctx.CompId, ctx.SpecId));
             }
             else if (masksPath is null)
             {
-                var parsedRect = ReadNormalizedRect(hsEl, hsPath, ctx.Issues, ctx.CompId, ctx.SpecId);
-                if (parsedRect is not null) rect = parsedRect;
+                if (masks is { Count: > 0 })
+                    ctx.Issues.Add(new($"{hsPath}.masks", "Json.InvalidSpec", $"Hotspot '{label}' cannot specify 'masks' without 'masksPath'.", null, ctx.CompId, ctx.SpecId));
+                if (hasRects)
+                {
+                    var parsedRects = RelabelSpecIrParser.ReadNormalizedRectsArray(rectsEl, $"{hsPath}.rects", ctx.Issues, ctx.CompId, ctx.SpecId);
+                    if (parsedRects.Count > 0)
+                    {
+                        rect = parsedRects[0];
+                        if (parsedRects.Count > 1)
+                            rects = parsedRects.Select(r => (IReadOnlyList<double>)r).ToList();
+                    }
+                }
+                else
+                {
+                    var parsedRect = ReadNormalizedRect(hsEl, hsPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+                    if (parsedRect is not null) rect = parsedRect;
+                }
             }
 
-            hotspots.Add(new DiagramHotspot(hIdx, label ?? string.Empty, note ?? string.Empty, rect));
+            hotspots.Add(new DiagramHotspot(hIdx, label ?? string.Empty, note ?? string.Empty, rect, rects, masks));
             hIdx++;
         }
 

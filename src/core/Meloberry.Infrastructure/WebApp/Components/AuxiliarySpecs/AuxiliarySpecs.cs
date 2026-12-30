@@ -34,6 +34,7 @@ internal static class AuxiliarySpecsCatalog
         new("quiz-bundle", "auxiliary", f => f.Has(WebAppFeatures.QuizBundle), WebAppRuntimeAssetLoader.Load("auxiliary", "quiz-bundle.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "quiz-bundle.js")),
         new("graded-core", "auxiliary", f => f.HasAnyGradedQuestion, WebAppRuntimeAssetLoader.Load("auxiliary", "graded-core.css"), BuildGradedCoreJs()),
         new("rating-row", "auxiliary", f => f.HasRatingRow, WebAppRuntimeAssetLoader.Load("auxiliary", "rating-row.css"), null),
-        new("dnd-shuffle", "auxiliary", f => f.HasDragAndDrop, WebAppRuntimeAssetLoader.Load("auxiliary", "dnd-shuffle.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "dnd-shuffle.js"))
+        new("dnd-shuffle", "auxiliary", f => f.HasDragAndDrop, WebAppRuntimeAssetLoader.Load("auxiliary", "dnd-shuffle.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "dnd-shuffle.js")),
+        new("callout-badges", "auxiliary", f => f.Has(WebAppFeatures.Relabel) || f.Has(WebAppFeatures.DiagramExplore), WebAppRuntimeAssetLoader.Load("auxiliary", "callout-badges.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "callout-badges.js"))
     ];
 }

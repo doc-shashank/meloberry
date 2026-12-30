@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -11,7 +12,14 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         int Index,
         string Label,
         string Note,
-        IReadOnlyList<double> Rect);
+        IReadOnlyList<double> Rect,
+        IReadOnlyList<IReadOnlyList<double>>? Rects = null,
+        IReadOnlyList<string>? Masks = null)
+    {
+        [JsonIgnore]
+        public IReadOnlyList<IReadOnlyList<double>> EffectiveRects =>
+            Rects is { Count: > 0 } ? Rects : (Rect is { Count: 4 } ? [Rect] : []);
+    }
 
     public sealed record DiagramExplorePayload(
         string ImagePath,
@@ -22,11 +30,17 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
     public sealed record DiagramHotspotAnnotation(
         string Label,
-        string Note);
+        string Note,
+        IReadOnlyList<string>? Masks = null);
 
     public static partial class PayloadRules
     {
         public const int MaxHotspots = 20;
+
+        public static bool HasValidDiagramHotspotBounds(DiagramHotspot hotspot) =>
+            hotspot is not null &&
+            HasValidNormalizedRect(hotspot.Rect) &&
+            (hotspot.Rects is null || (hotspot.Rects.Count > 0 && hotspot.Rects.All(HasValidNormalizedRect)));
 
         public static Result<IReadOnlyList<DiagramHotspot>> ResolveHotspotsFromSidecar(
             IReadOnlyList<RelabelBox> sidecarBoxes,
@@ -41,20 +55,45 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             for (int i = 0; i < annotations.Count; i++)
             {
                 var ann = annotations[i];
-                var target = ann.Label.Trim();
-                var matched = sidecarBoxes.FirstOrDefault(b =>
-                                  string.Equals(b.Label, target, StringComparison.OrdinalIgnoreCase) ||
-                                  (b.Aliases is not null && b.Aliases.Any(a => string.Equals(a, target, StringComparison.OrdinalIgnoreCase))))
-                              ?? sidecarBoxes.FirstOrDefault(b =>
-                                  (!string.IsNullOrWhiteSpace(b.Label) &&
-                                   (b.Label.Contains(target, StringComparison.OrdinalIgnoreCase) ||
-                                    target.Contains(b.Label, StringComparison.OrdinalIgnoreCase))) ||
-                                  (b.Aliases is not null && b.Aliases.Any(a =>
-                                      !string.IsNullOrWhiteSpace(a) &&
-                                      (a.Contains(target, StringComparison.OrdinalIgnoreCase) ||
-                                       target.Contains(a, StringComparison.OrdinalIgnoreCase)))));
+                var maskTerms = ann.Masks?
+                    .Where(m => !string.IsNullOrWhiteSpace(m))
+                    .Select(m => m.Trim())
+                    .ToList();
 
-                if (matched is null)
+                if (maskTerms is { Count: >= 1 })
+                {
+                    var groupRects = new List<IReadOnlyList<double>>();
+                    var seenIndices = new HashSet<int>();
+                    foreach (var term in maskTerms)
+                    {
+                        var matched = MatchSidecarBoxForHotspot(sidecarBoxes, term, seenIndices);
+                        if (matched is null)
+                        {
+                            var available = string.Join(", ", sidecarBoxes.Select(b => $"'{b.Label}'"));
+                            return new Error(
+                                "DiagramExplore.UnmatchedHotspot",
+                                $"Hotspot '{ann.Label}' linked mask '{term}' did not match any box in masks sidecar. Available labels: {available}.",
+                                ErrorType.Validation);
+                        }
+                        if (seenIndices.Add(matched.Value.Index))
+                            groupRects.Add(matched.Value.Box.Rect);
+                    }
+
+                    string displayLabel = !string.IsNullOrWhiteSpace(ann.Label)
+                        ? ann.Label.Trim()
+                        : string.Join(" ", maskTerms);
+                    hotspots.Add(new DiagramHotspot(
+                        i,
+                        displayLabel,
+                        ann.Note,
+                        groupRects[0],
+                        groupRects.Count > 1 ? groupRects : null));
+                    continue;
+                }
+
+                var target = ann.Label.Trim();
+                var matchedSingle = MatchSidecarBoxForHotspot(sidecarBoxes, target, null);
+                if (matchedSingle is null)
                 {
                     var available = string.Join(", ", sidecarBoxes.Select(b => $"'{b.Label}'"));
                     return new Error(
@@ -63,10 +102,79 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                         ErrorType.Validation);
                 }
 
-                hotspots.Add(new DiagramHotspot(i, matched.Label, ann.Note, matched.Rect));
+                hotspots.Add(new DiagramHotspot(i, matchedSingle.Value.Box.Label, ann.Note, matchedSingle.Value.Box.Rect));
             }
 
             return hotspots;
+        }
+
+        private static (int Index, RelabelBox Box)? MatchSidecarBoxForHotspot(
+            IReadOnlyList<RelabelBox> sidecarBoxes,
+            string target,
+            HashSet<int>? preferNotIn)
+        {
+            if (string.IsNullOrWhiteSpace(target))
+                return null;
+
+            (int Index, RelabelBox Box)? Pick(Func<RelabelBox, bool> predicate)
+            {
+                int? fallbackIdx = null;
+                for (int i = 0; i < sidecarBoxes.Count; i++)
+                {
+                    if (!predicate(sidecarBoxes[i]))
+                        continue;
+                    if (preferNotIn is null || !preferNotIn.Contains(i))
+                        return (i, sidecarBoxes[i]);
+                    fallbackIdx ??= i;
+                }
+                return fallbackIdx is int fi ? (fi, sidecarBoxes[fi]) : null;
+            }
+
+            var normTarget = NormalizeLabelForMatch(target);
+            var compactTarget = NormalizeLabelCompact(target);
+
+            return Pick(b =>
+                       string.Equals(b.Label, target, StringComparison.OrdinalIgnoreCase) ||
+                       (b.Aliases is not null && b.Aliases.Any(a => string.Equals(a, target, StringComparison.OrdinalIgnoreCase))))
+                   ?? (normTarget.Length > 0
+                       ? Pick(b =>
+                           string.Equals(NormalizeLabelForMatch(b.Label), normTarget, StringComparison.Ordinal) ||
+                           (b.Aliases is not null && b.Aliases.Any(a => string.Equals(NormalizeLabelForMatch(a), normTarget, StringComparison.Ordinal))))
+                       : null)
+                   ?? (normTarget.Length > 0
+                       ? Pick(b =>
+                       {
+                           var nb = NormalizeLabelForMatch(b.Label);
+                           return (!string.IsNullOrWhiteSpace(nb) &&
+                                   (nb.Contains(normTarget, StringComparison.Ordinal) ||
+                                    normTarget.Contains(nb, StringComparison.Ordinal))) ||
+                                  (b.Aliases is not null && b.Aliases.Any(a =>
+                                  {
+                                      var na = NormalizeLabelForMatch(a);
+                                      return !string.IsNullOrWhiteSpace(na) &&
+                                             (na.Contains(normTarget, StringComparison.Ordinal) ||
+                                              normTarget.Contains(na, StringComparison.Ordinal));
+                                  }));
+                       })
+                       : null)
+                   ?? (compactTarget.Length >= 4
+                       ? Pick(b =>
+                       {
+                           var cb = NormalizeLabelCompact(b.Label);
+                           return (cb.Length >= 4 &&
+                                   (string.Equals(cb, compactTarget, StringComparison.Ordinal) ||
+                                    cb.Contains(compactTarget, StringComparison.Ordinal) ||
+                                    compactTarget.Contains(cb, StringComparison.Ordinal))) ||
+                                  (b.Aliases is not null && b.Aliases.Any(a =>
+                                  {
+                                      var ca = NormalizeLabelCompact(a);
+                                      return ca.Length >= 4 &&
+                                             (string.Equals(ca, compactTarget, StringComparison.Ordinal) ||
+                                              ca.Contains(compactTarget, StringComparison.Ordinal) ||
+                                              compactTarget.Contains(ca, StringComparison.Ordinal));
+                                  }));
+                       })
+                       : null);
         }
     }
 }
@@ -153,8 +261,24 @@ namespace Meloberry.Domain.ContentSpecs.Specs.DiagramExplore
                         ["label"] = hs.Label,
                         ["note"] = hs.Note
                     };
-                    if (string.IsNullOrWhiteSpace(dp.MasksPath) && hs.Rect is { Count: 4 })
-                        hsObj["rect"] = new JsonArray(hs.Rect[0], hs.Rect[1], hs.Rect[2], hs.Rect[3]);
+                    if (string.IsNullOrWhiteSpace(dp.MasksPath))
+                    {
+                        if (hs.Rect is { Count: 4 })
+                            hsObj["rect"] = new JsonArray(hs.Rect[0], hs.Rect[1], hs.Rect[2], hs.Rect[3]);
+                        if (hs.Rects is { Count: > 1 })
+                        {
+                            var rectsArr = new JsonArray();
+                            foreach (var r in hs.Rects)
+                                if (r is { Count: 4 })
+                                    rectsArr.Add(new JsonArray(r[0], r[1], r[2], r[3]));
+                            if (rectsArr.Count > 1)
+                                hsObj["rects"] = rectsArr;
+                        }
+                    }
+                    else if (hs.Masks is { Count: > 0 })
+                    {
+                        hsObj["masks"] = new JsonArray(hs.Masks.Select(m => (JsonNode)m).ToArray());
+                    }
                     hotspots.Add(hsObj);
                 }
                 obj["hotspots"] = hotspots;
@@ -174,6 +298,6 @@ namespace Meloberry.Domain.ContentSpecs.Specs.DiagramExplore
                 h is not null &&
                 !string.IsNullOrWhiteSpace(h.Label) &&
                 !string.IsNullOrWhiteSpace(h.Note) &&
-                PayloadRules.HasValidNormalizedRect(h.Rect));
+                PayloadRules.HasValidDiagramHotspotBounds(h));
     }
 }

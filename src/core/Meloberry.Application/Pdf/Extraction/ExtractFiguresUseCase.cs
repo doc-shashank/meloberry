@@ -43,7 +43,9 @@ public sealed record ExtractFiguresCommand(
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
     bool PreserveVectors = false,
-    bool UseSavedMasksOnly = false);
+    bool UseSavedMasksOnly = false,
+    bool UseOcrFallback = true,
+    bool ForceOcr = false);
 
 public sealed record ExtractFiguresResponse(
     string DocumentId,
@@ -85,7 +87,8 @@ public sealed class ExtractFiguresHandler(
             command.Quality, command.IncludeMetadata, command.EmitManifest,
             command.DetectLabelsOnly, command.TightBounds, command.ExtractContour,
             command.TableFormat, command.EmitCoords, command.TightLabelMasks, command.MaskPaddingPx,
-            command.SplitPanels, command.PreserveVectors, command.UseSavedMasksOnly);
+            command.SplitPanels, command.PreserveVectors, command.UseSavedMasksOnly,
+            command.UseOcrFallback, command.ForceOcr);
         if (!optionsResult.IsSuccess) return optionsResult.Error!;
 
         if (string.IsNullOrWhiteSpace(command.Target))

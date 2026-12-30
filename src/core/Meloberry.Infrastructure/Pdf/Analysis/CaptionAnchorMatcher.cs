@@ -260,8 +260,18 @@ internal static class CaptionAnchorMatcher
         {
             for (int c = 0; c < anchors.Count; c++)
             {
+                var anchorCat = RefineCategoryFromCaption(FigureCategory.Figure, anchors[c].Text);
                 if (TryScoreCaptionMatch(regions[f].Box, anchors[c], dominantVocabPrefix, out double score))
+                {
+                    // Prefer same-category matches (Table<->Table, Figure<->Figure) and penalize cross-category stealing
+                    bool isTableRegion = regions[f].Category == FigureCategory.Table;
+                    bool isTableAnchor = anchorCat == FigureCategory.Table;
+                    if (isTableRegion && isTableAnchor)
+                        score = Math.Max(0.0, score - 15.0);
+                    else if (isTableRegion != isTableAnchor)
+                        score += 40.0;
                     pairs.Add((f, c, score));
+                }
             }
         }
 

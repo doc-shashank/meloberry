@@ -124,7 +124,17 @@ internal sealed class DiagramExploreWebSpecRenderer : IWebSpecRenderer
             var imgPath = ctx.EncodeAssetPath(!string.IsNullOrWhiteSpace(dp.ImagePath) ? dp.ImagePath : b.ImagePath) ?? string.Empty;
             var hotspots = (dp.Hotspots ?? [])
                 .Where(h => h is not null && h.Rect is { Count: 4 })
-                .Select(h => new DiagramHotspotRenderModel(h.Index, h.Label, ctx.RenderSafeMarkdownHtml(h.Note), h.Rect[0], h.Rect[1], h.Rect[2], h.Rect[3]))
+                .Select(h => new DiagramHotspotRenderModel(
+                    h.Index,
+                    h.Label,
+                    ctx.RenderSafeMarkdownHtml(h.Note),
+                    h.Rect[0],
+                    h.Rect[1],
+                    h.Rect[2],
+                    h.Rect[3],
+                    h.Rects is { Count: > 1 }
+                        ? h.Rects.Where(r => r is { Count: 4 }).Select(r => r.ToList()).ToList()
+                        : null))
                 .ToList();
             diagModel = new DiagramExploreRenderModel(
                 imgPath,

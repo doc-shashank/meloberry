@@ -35,17 +35,18 @@ public sealed class RelabelSpecModule : IContentSpecModule
             [
                 new("label", "string", true, "Primary canonical label text."),
                 new("aliases", "array<string>", false, "Optional additional accepted answers in recall mode."),
-                new("rect", "array<number>", true, "Normalized [x, y, w, h] coordinates in 0..1.")
+                new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (required unless 'rects' is provided)."),
+                new("rects", "array<array<number>>", false, "Optional list of linked normalized [x, y, w, h] rects sharing one external badge and quiz slot.")
             ]
         };
-    public string AuthoringHint => "Provide imagePath + mode/style and either masksPath (.meta.json) or inline boxes [{label, aliases?, rect:[x,y,w,h]}].";
+    public string AuthoringHint => "Provide imagePath + mode/style and either masksPath (.meta.json, with optional include strings or {label?, masks:[...]} groups) or inline boxes [{label, aliases?, rect|rects}].";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "relabel",
             CompactSignature: """
-                // Quiz spec: relabel (single unmasked image + normalized [0..1] overlay boxes via inline rect or mby pdf .meta.json)
-                { id?:string, topic:"relabel", data:{ imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:string[], boxes?:[{label:string,aliases?:string[],rect:[x,y,w,h]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: relabel (single unmasked image + normalized [0..1] overlay boxes via inline rect/rects or mby pdf .meta.json)
+                { id?:string, topic:"relabel", data:{ imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:(string|{label?:string,masks:string[]})[], boxes?:[{label:string,aliases?:string[],rect?:[x,y,w,h],rects?:[[x,y,w,h],...]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
             Summary: "Interactive image-occlusion and diagram relabeling with reveal, word-bank, and typed recall modes over one unmasked image.",
@@ -59,8 +60,8 @@ public sealed class RelabelSpecModule : IContentSpecModule
                 new("mode", "string", false, "Interaction mode (default 'bank').", ["reveal", "bank", "recall"]),
                 new("style", "string", false, "Occlusion box style (default 'solid').", ["solid", "blur", "pixelate", "whiteout"]),
                 new("masksPath", "string", false, "Optional sidecar (mby pdf extract .meta.json). Mutually exclusive with inline 'boxes'."),
-                new("include", "array<string>", false, "Optional label filter applied to sidecar boxes (case-insensitive exact then substring)."),
-                new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h]}). Mutually exclusive with masksPath."),
+                new("include", "array<string>", false, "Optional label filter or linked mask groups applied to sidecar boxes (string or {label?:string, masks:string[]})."),
+                new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h] | rects:[[...], ...]}). Mutually exclusive with masksPath."),
                 new("distractors", "array<string>", false, "Optional decoy labels added to the shuffled bank in 'bank' mode."),
                 new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 in 'recall' mode (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact case match in 'recall' mode (default false)."),

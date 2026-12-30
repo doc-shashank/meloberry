@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -11,7 +12,100 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         int Index,
         string Label,
         IReadOnlyList<string> Aliases,
-        IReadOnlyList<double> Rect);
+        IReadOnlyList<double> Rect,
+        IReadOnlyList<IReadOnlyList<double>>? Rects = null)
+    {
+        [JsonIgnore]
+        public IReadOnlyList<IReadOnlyList<double>> EffectiveRects =>
+            Rects is { Count: > 0 } ? Rects : (Rect is { Count: 4 } ? [Rect] : []);
+    }
+
+    [JsonConverter(typeof(RelabelIncludeEntryJsonConverter))]
+    public sealed record RelabelIncludeEntry(
+        string? Label,
+        IReadOnlyList<string> Masks)
+    {
+        public static RelabelIncludeEntry Single(string mask) =>
+            new(null, string.IsNullOrWhiteSpace(mask) ? [] : [mask.Trim()]);
+
+        [JsonIgnore]
+        public bool IsSingle =>
+            string.IsNullOrWhiteSpace(Label) && Masks is { Count: 1 };
+    }
+
+    public sealed class RelabelIncludeEntryJsonConverter : JsonConverter<RelabelIncludeEntry>
+    {
+        public override RelabelIncludeEntry Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.String)
+                return RelabelIncludeEntry.Single(reader.GetString() ?? string.Empty);
+
+            if (reader.TokenType == JsonTokenType.StartArray)
+            {
+                using var arrDoc = JsonDocument.ParseValue(ref reader);
+                var masks = new List<string>();
+                foreach (var el in arrDoc.RootElement.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.String)
+                    {
+                        var s = el.GetString()?.Trim();
+                        if (!string.IsNullOrEmpty(s)) masks.Add(s);
+                    }
+                }
+                return new RelabelIncludeEntry(null, masks);
+            }
+
+            if (reader.TokenType == JsonTokenType.StartObject)
+            {
+                using var objDoc = JsonDocument.ParseValue(ref reader);
+                string? label = null;
+                var masks = new List<string>();
+                foreach (var prop in objDoc.RootElement.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, "label", StringComparison.OrdinalIgnoreCase) &&
+                        prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var l = prop.Value.GetString()?.Trim();
+                        if (!string.IsNullOrEmpty(l)) label = l;
+                    }
+                    else if (string.Equals(prop.Name, "masks", StringComparison.OrdinalIgnoreCase) &&
+                             prop.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in prop.Value.EnumerateArray())
+                        {
+                            if (el.ValueKind == JsonValueKind.String)
+                            {
+                                var s = el.GetString()?.Trim();
+                                if (!string.IsNullOrEmpty(s)) masks.Add(s);
+                            }
+                        }
+                    }
+                }
+                return new RelabelIncludeEntry(label, masks);
+            }
+
+            throw new JsonException($"Unexpected token '{reader.TokenType}' when parsing relabel include entry.");
+        }
+
+        public override void Write(Utf8JsonWriter writer, RelabelIncludeEntry value, JsonSerializerOptions options)
+        {
+            if (value.IsSingle)
+            {
+                writer.WriteStringValue(value.Masks[0]);
+                return;
+            }
+
+            writer.WriteStartObject();
+            if (!string.IsNullOrWhiteSpace(value.Label))
+                writer.WriteString("label", value.Label);
+            writer.WritePropertyName("masks");
+            writer.WriteStartArray();
+            foreach (var mask in value.Masks ?? [])
+                writer.WriteStringValue(mask);
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+    }
 
     public sealed record RelabelImagePayload(
         string ImagePath,
@@ -24,7 +118,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         bool CaseSensitive,
         string? Explanation,
         string? MasksPath = null,
-        IReadOnlyList<string>? Include = null);
+        IReadOnlyList<RelabelIncludeEntry>? Include = null);
 
     public static partial class PayloadRules
     {
@@ -57,7 +151,9 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             rect is { Count: 4 } && HasValidNormalizedBox(rect[0], rect[1], rect[2], rect[3]);
 
         public static bool HasValidRelabelBoxBounds(RelabelBox box) =>
-            HasValidNormalizedRect(box.Rect);
+            box is not null &&
+            HasValidNormalizedRect(box.Rect) &&
+            (box.Rects is null || (box.Rects.Count > 0 && box.Rects.All(HasValidNormalizedRect)));
 
         public static bool ValidateRelabelBox(RelabelBox box) =>
             box is not null &&
@@ -66,7 +162,14 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
         public static Result<IReadOnlyList<RelabelBox>> ParseMaskSidecarJson(
             string rawJson,
-            IReadOnlyList<string>? includeLabels = null)
+            IReadOnlyList<string> includeLabels) =>
+            ParseMaskSidecarJson(
+                rawJson,
+                includeLabels?.Select(RelabelIncludeEntry.Single).ToList());
+
+        public static Result<IReadOnlyList<RelabelBox>> ParseMaskSidecarJson(
+            string rawJson,
+            IReadOnlyList<RelabelIncludeEntry>? includeEntries = null)
         {
             if (string.IsNullOrWhiteSpace(rawJson))
                 return new Error("Relabel.InvalidSidecar", "Relabel masks sidecar JSON cannot be empty.", ErrorType.Validation);
@@ -130,45 +233,85 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                     boxes.Add(new RelabelBox(++idx, label, aliases, [x, y, w, h]));
                 }
 
-                // Optional include filtering (case-insensitive: exact match first, fallback substring)
-                if (includeLabels is { Count: > 0 })
+                // Optional include filtering & multi-mask linking (tolerant cascade: exact -> normalized -> normalized substring -> compact alphanumeric)
+                if (includeEntries is { Count: > 0 })
                 {
-                    var wanted = includeLabels
-                        .Where(s => !string.IsNullOrWhiteSpace(s))
-                        .Select(s => s.Trim())
+                    var validEntries = includeEntries
+                        .Where(e => e is not null && e.Masks is { Count: > 0 } && e.Masks.Any(m => !string.IsNullOrWhiteSpace(m)))
                         .ToList();
 
-                    if (wanted.Count > 0)
+                    if (validEntries.Count > 0)
                     {
-                        var matchedIndices = new HashSet<int>();
-                        foreach (var term in wanted)
+                        var selectedBoxes = new List<RelabelBox>();
+                        var usedSingleIndices = new HashSet<int>();
+
+                        foreach (var entry in validEntries)
                         {
-                            bool anyExact = false;
-                            for (int i = 0; i < boxes.Count; i++)
+                            var terms = entry.Masks
+                                .Where(m => !string.IsNullOrWhiteSpace(m))
+                                .Select(m => m.Trim())
+                                .ToList();
+
+                            if (entry.IsSingle)
                             {
-                                if (string.Equals(boxes[i].Label, term, StringComparison.OrdinalIgnoreCase) ||
-                                    boxes[i].Aliases.Any(a => string.Equals(a, term, StringComparison.OrdinalIgnoreCase)))
+                                var matchedIndices = FindMatchingSidecarIndices(boxes, terms[0]);
+                                foreach (var mi in matchedIndices)
                                 {
-                                    matchedIndices.Add(i);
-                                    anyExact = true;
+                                    if (usedSingleIndices.Add(mi))
+                                        selectedBoxes.Add(boxes[mi]);
                                 }
                             }
-                            if (!anyExact)
+                            else
                             {
-                                for (int i = 0; i < boxes.Count; i++)
+                                var groupRects = new List<IReadOnlyList<double>>();
+                                var groupMatchedBoxes = new List<RelabelBox>();
+                                var groupSeenIndices = new HashSet<int>();
+
+                                foreach (var term in terms)
                                 {
-                                    if (boxes[i].Label.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                                        boxes[i].Aliases.Any(a => a.Contains(term, StringComparison.OrdinalIgnoreCase)))
+                                    var matchedIndices = FindMatchingSidecarIndices(boxes, term);
+                                    if (matchedIndices.Count == 0)
                                     {
-                                        matchedIndices.Add(i);
+                                        var available = string.Join(", ", boxes.Select(b => $"'{b.Label}'"));
+                                        var groupName = !string.IsNullOrWhiteSpace(entry.Label)
+                                            ? entry.Label.Trim()
+                                            : string.Join(" + ", terms);
+                                        return new Error(
+                                            "Relabel.UnmatchedLinkedMask",
+                                            $"Linked mask term '{term}' in include group '{groupName}' did not match any box in masks sidecar. Available labels: {available}.",
+                                            ErrorType.Validation);
                                     }
+
+                                    // Prefer the first unmatched box in this group; fall back to first match
+                                    int chosenIdx = matchedIndices.FirstOrDefault(mi => !groupSeenIndices.Contains(mi), matchedIndices[0]);
+                                    if (groupSeenIndices.Add(chosenIdx))
+                                    {
+                                        var mb = boxes[chosenIdx];
+                                        groupMatchedBoxes.Add(mb);
+                                        groupRects.Add(mb.Rect);
+                                    }
+                                }
+
+                                if (groupRects.Count > 0)
+                                {
+                                    string label = !string.IsNullOrWhiteSpace(entry.Label)
+                                        ? entry.Label.Trim()
+                                        : string.Join(" ", groupMatchedBoxes.Select(b => b.Label).Where(l => !string.IsNullOrWhiteSpace(l)));
+                                    var combinedAliases = groupMatchedBoxes
+                                        .SelectMany(b => b.Aliases)
+                                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                                        .ToList();
+                                    selectedBoxes.Add(new RelabelBox(
+                                        0,
+                                        label,
+                                        combinedAliases,
+                                        groupRects[0],
+                                        groupRects.Count > 1 ? groupRects : null));
                                 }
                             }
                         }
 
-                        boxes = boxes
-                            .Where((_, i) => matchedIndices.Contains(i))
-                            .ToList();
+                        boxes = selectedBoxes;
                     }
                 }
 
@@ -178,6 +321,125 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
                 return reindexed;
             }
+        }
+
+        internal static List<int> FindMatchingSidecarIndices(IReadOnlyList<RelabelBox> boxes, string term)
+        {
+            var matched = new List<int>();
+            if (string.IsNullOrWhiteSpace(term) || boxes.Count == 0)
+                return matched;
+
+            // Tier 1: exact case-insensitive match
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                if (string.Equals(boxes[i].Label, term, StringComparison.OrdinalIgnoreCase) ||
+                    boxes[i].Aliases.Any(a => string.Equals(a, term, StringComparison.OrdinalIgnoreCase)))
+                {
+                    matched.Add(i);
+                }
+            }
+            if (matched.Count > 0) return matched;
+
+            // Tier 2: normalized match (whitespace, dashes, slashes, punctuation)
+            string normTerm = NormalizeLabelForMatch(term);
+            if (normTerm.Length > 0)
+            {
+                for (int i = 0; i < boxes.Count; i++)
+                {
+                    if (string.Equals(NormalizeLabelForMatch(boxes[i].Label), normTerm, StringComparison.Ordinal) ||
+                        boxes[i].Aliases.Any(a => string.Equals(NormalizeLabelForMatch(a), normTerm, StringComparison.Ordinal)))
+                    {
+                        matched.Add(i);
+                    }
+                }
+                if (matched.Count > 0) return matched;
+
+                // Tier 3: normalized substring match
+                for (int i = 0; i < boxes.Count; i++)
+                {
+                    string normLbl = NormalizeLabelForMatch(boxes[i].Label);
+                    if (normLbl.Contains(normTerm, StringComparison.Ordinal) ||
+                        boxes[i].Aliases.Any(a => NormalizeLabelForMatch(a).Contains(normTerm, StringComparison.Ordinal)))
+                    {
+                        matched.Add(i);
+                    }
+                }
+                if (matched.Count > 0) return matched;
+            }
+
+            // Tier 4: compact alphanumeric match (handles minor OCR space/dash insertions like "Gp Ib" vs "GpIb")
+            string compactTerm = NormalizeLabelCompact(term);
+            if (compactTerm.Length >= 4)
+            {
+                for (int i = 0; i < boxes.Count; i++)
+                {
+                    string compactLbl = NormalizeLabelCompact(boxes[i].Label);
+                    if (compactLbl.Length >= 4 &&
+                        (string.Equals(compactLbl, compactTerm, StringComparison.Ordinal) ||
+                         compactLbl.Contains(compactTerm, StringComparison.Ordinal) ||
+                         boxes[i].Aliases.Any(a =>
+                         {
+                             string ca = NormalizeLabelCompact(a);
+                             return ca.Length >= 4 && (string.Equals(ca, compactTerm, StringComparison.Ordinal) || ca.Contains(compactTerm, StringComparison.Ordinal));
+                         })))
+                    {
+                        matched.Add(i);
+                    }
+                }
+            }
+
+            return matched;
+        }
+
+        internal static string NormalizeLabelForMatch(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return string.Empty;
+
+            var sb = new System.Text.StringBuilder(raw.Length);
+            bool prevSpace = false;
+            foreach (char ch in raw)
+            {
+                if (ch == '\u00AD') // soft hyphen
+                    continue;
+                char c = ch is '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2014' or '\u2212' ? '-' : char.ToLowerInvariant(ch);
+                if (char.IsWhiteSpace(c))
+                {
+                    if (!prevSpace && sb.Length > 0)
+                    {
+                        sb.Append(' ');
+                        prevSpace = true;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                    prevSpace = false;
+                }
+            }
+
+            string collapsed = sb.ToString().Trim();
+            collapsed = collapsed.Replace(" / ", "/", StringComparison.Ordinal)
+                                 .Replace("/ ", "/", StringComparison.Ordinal)
+                                 .Replace(" /", "/", StringComparison.Ordinal)
+                                 .Replace(" - ", "-", StringComparison.Ordinal)
+                                 .Replace("- ", "-", StringComparison.Ordinal)
+                                 .Replace(" -", "-", StringComparison.Ordinal);
+            return collapsed.TrimEnd('.', ',', ';', ':');
+        }
+
+        internal static string NormalizeLabelCompact(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return string.Empty;
+
+            var sb = new System.Text.StringBuilder(raw.Length);
+            foreach (char ch in raw)
+            {
+                if (char.IsLetterOrDigit(ch))
+                    sb.Append(char.ToLowerInvariant(ch));
+            }
+            return sb.ToString();
         }
 
         private static bool TryGetJsonPropIgnoreCase(JsonElement obj, string name, out JsonElement value)
@@ -322,7 +584,25 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
             {
                 obj["masksPath"] = SpecDescriptorHelpers.NormalizeAsset(rel.MasksPath);
                 if (rel.Include is { Count: > 0 })
-                    obj["include"] = new JsonArray(rel.Include.Select(i => (JsonNode)i).ToArray());
+                {
+                    var incArr = new JsonArray();
+                    foreach (var entry in rel.Include)
+                    {
+                        if (entry.IsSingle)
+                        {
+                            incArr.Add(entry.Masks[0]);
+                        }
+                        else
+                        {
+                            var entryObj = new JsonObject();
+                            if (!string.IsNullOrWhiteSpace(entry.Label))
+                                entryObj["label"] = entry.Label;
+                            entryObj["masks"] = new JsonArray(entry.Masks.Select(m => (JsonNode)m).ToArray());
+                            incArr.Add(entryObj);
+                        }
+                    }
+                    obj["include"] = incArr;
+                }
             }
             else
             {
@@ -334,6 +614,15 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
                         bObj["aliases"] = new JsonArray(b.Aliases.Select(a => (JsonNode)a).ToArray());
                     if (b.Rect is { Count: 4 })
                         bObj["rect"] = new JsonArray(b.Rect[0], b.Rect[1], b.Rect[2], b.Rect[3]);
+                    if (b.Rects is { Count: > 1 })
+                    {
+                        var rectsArr = new JsonArray();
+                        foreach (var r in b.Rects)
+                            if (r is { Count: 4 })
+                                rectsArr.Add(new JsonArray(r[0], r[1], r[2], r[3]));
+                        if (rectsArr.Count > 1)
+                            bObj["rects"] = rectsArr;
+                    }
                     boxes.Add(bObj);
                 }
                 obj["boxes"] = boxes;

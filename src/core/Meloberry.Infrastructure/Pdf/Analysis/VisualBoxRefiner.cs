@@ -456,7 +456,7 @@ internal static class VisualBoxRefiner
             return ink / (double)total;
         }
 
-        double EdgeInkRatioHorizontal(double ptY, double ptLeft, double ptRight)
+        (int Ink, int Total) EdgeInkStatsHorizontal(double ptY, double ptLeft, double ptRight)
         {
             int py = Math.Clamp((int)Math.Round(ptY * scaleY), 0, bmp.Height - 1);
             int x0 = Math.Clamp((int)Math.Floor(ptLeft * scaleX), 0, bmp.Width - 1);
@@ -468,11 +468,22 @@ internal static class VisualBoxRefiner
                 if (PixelContourExtractor.IsForegroundPixel(rgb[idx], rgb[idx + 1], rgb[idx + 2], bg, 22))
                     ink++;
             }
+            return (ink, total);
+        }
+
+        double EdgeInkRatioHorizontal(double ptY, double ptLeft, double ptRight)
+        {
+            var (ink, total) = EdgeInkStatsHorizontal(ptY, ptLeft, ptRight);
             return ink / (double)total;
         }
 
         bool HasEdgeInkVertical(double ptX, double ptTop, double ptBottom) => EdgeInkRatioVertical(ptX, ptTop, ptBottom) >= 0.03;
-        bool HasEdgeInkHorizontal(double ptY, double ptLeft, double ptRight) => EdgeInkRatioHorizontal(ptY, ptLeft, ptRight) >= 0.03;
+        bool HasEdgeInkHorizontal(double ptY, double ptLeft, double ptRight)
+        {
+            var (ink, total) = EdgeInkStatsHorizontal(ptY, ptLeft, ptRight);
+            // Width-independent floor (6px) so short centered labels on wide figures are not clipped
+            return ink >= Math.Max(6, (int)Math.Round(total * 0.012));
+        }
 
         // 1. Outward expansion pass (up to 18 pts, bounded by header/footer and caption barriers)
         for (int step = 0; step < 18; step++)
@@ -495,11 +506,37 @@ internal static class VisualBoxRefiner
             else break;
         }
 
-        for (int step = 0; step < 18; step++)
+        bool CanExpandBottomTo(double candidateBottom)
         {
-            bool capBelow = captionBox is not null && captionBox.Y >= box.Bottom - 4 && bottom + 1.0 >= captionBox.Y - 2.5;
-            if (!capBelow && bottom <= pageH - 1.5 && HasEdgeInkHorizontal(bottom, left, right)) bottom += 1.0;
-            else break;
+            bool capBelow = captionBox is not null && captionBox.Y >= box.Bottom - 4 && candidateBottom >= captionBox.Y - 2.5;
+            return !capBelow && candidateBottom <= pageH - 1.5;
+        }
+
+        for (int step = 0; step < 22; step++)
+        {
+            if (CanExpandBottomTo(bottom + 1.0) && HasEdgeInkHorizontal(bottom, left, right))
+            {
+                bottom += 1.0;
+                continue;
+            }
+
+            // Bridge short inter-line whitespace (up to 4pt) to capture wrapped bottom figure labels (e.g. 2nd line)
+            // without crossing into the caption block.
+            bool bridged = false;
+            for (int look = 1; look <= 4; look++)
+            {
+                double probeY = bottom + look;
+                if (!CanExpandBottomTo(probeY + 1.0))
+                    break;
+                if (HasEdgeInkHorizontal(probeY, left, right))
+                {
+                    bottom = probeY + 1.0;
+                    bridged = true;
+                    break;
+                }
+            }
+            if (!bridged)
+                break;
         }
 
         // 2. Inward whitespace trim pass (tightens loose YOLO boxes while preserving a 1pt margin and >= 20pt min size)

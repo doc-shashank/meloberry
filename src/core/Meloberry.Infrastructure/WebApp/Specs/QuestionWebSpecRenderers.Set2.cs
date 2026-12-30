@@ -189,7 +189,17 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
 
         var boxes = (rel.Boxes ?? [])
             .Where(b => b is not null && b.Rect is { Count: 4 })
-            .Select(b => new RelabelBoxRenderModel(b.Index, b.Label, (b.Aliases ?? []).ToList(), b.Rect[0], b.Rect[1], b.Rect[2], b.Rect[3]))
+            .Select(b => new RelabelBoxRenderModel(
+                b.Index,
+                b.Label,
+                (b.Aliases ?? []).ToList(),
+                b.Rect[0],
+                b.Rect[1],
+                b.Rect[2],
+                b.Rect[3],
+                b.Rects is { Count: > 1 }
+                    ? b.Rects.Where(r => r is { Count: 4 }).Select(r => r.ToList()).ToList()
+                    : null))
             .ToList();
         var promptHtml = !string.IsNullOrWhiteSpace(rel.Prompt) ? ctx.RenderSafeMarkdownHtml(rel.Prompt) : null;
         var expHtml = !string.IsNullOrWhiteSpace(rel.Explanation) ? ctx.RenderSafeMarkdownHtml(rel.Explanation) : null;

@@ -19,17 +19,19 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
             [
                 new("label", "string", true, "Hotspot label (matched against sidecar when masksPath is set, or displayed directly)."),
                 new("note", "string", true, "Markdown/KaTeX annotation revealed when clicked."),
-                new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (required when no masksPath).")
+                new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (required when no masksPath/rects)."),
+                new("rects", "array<array<number>>", false, "Optional list of linked normalized [x, y, w, h] rects sharing one external badge and annotation."),
+                new("masks", "array<string>", false, "Optional list of sidecar mask labels to link into one multi-rect hotspot when masksPath is set.")
             ]
         };
-    public string AuthoringHint => "Provide imagePath and hotspots [{label, note, rect:[x,y,w,h]}] (or masksPath + [{label, note}]).";
+    public string AuthoringHint => "Provide imagePath and hotspots [{label, note, rect:[x,y,w,h] | rects:[[...], ...]}] (or masksPath + [{label, note, masks?:[...]}]).";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "diagram-explore",
             CompactSignature: """
-                // Article spec: diagram-explore (interactive hotspot explorer over one unmasked image + mby pdf .meta.json or inline rect)
-                { id?:string, topic:"diagram-explore", data:{ imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h]}] } }
+                // Article spec: diagram-explore (interactive hotspot explorer over one unmasked image + mby pdf .meta.json or inline rect/rects)
+                { id?:string, topic:"diagram-explore", data:{ imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h],rects?:[[x,y,w,h],...],masks?:string[]}] } }
                 """,
             Command: "Inside article or caseStudy specs[]",
             Summary: "Interactive anatomical/conceptual diagram with clickable normalized hotspots revealing Markdown/KaTeX annotation cards.",
@@ -88,7 +90,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
                 context.AddWarning("Lint.DuplicateDiagramHotspot", block.Id, $"Diagram Explorer contains duplicate hotspot label '{hs.Label.Trim()}'.");
             if (string.IsNullOrWhiteSpace(hs.Note))
                 context.AddError("Lint.EmptyDiagramHotspotNote", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has an empty annotation note.");
-            if (!PayloadRules.HasValidNormalizedRect(hs.Rect))
+            if (!PayloadRules.HasValidDiagramHotspotBounds(hs))
                 context.AddError("Lint.InvalidDiagramHotspotBounds", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has out-of-bounds rect [{string.Join(", ", hs.Rect ?? [])}]. Coordinates must stay in 0..1 with x+w<=1 and y+h<=1.");
         }
     }

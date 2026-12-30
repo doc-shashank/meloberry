@@ -253,7 +253,7 @@ public static class WorkspaceDocsRenderer
         ## Good Practices
         - Put long article prose and plain GFM pipe tables in `./content/*.md` and reference them via `file="content/..."` on supported top-level specs.
         - Use explicit `id=` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) so spec IDs stay stable when reordering and across spaced-repetition reviews.
-        - Prefer `masks="assets/fig.meta.json"` on `relabel()` / `diagram_explore()` instead of manually copying box coordinates. When authoring manual `boxes=`, `rect` is **normalized `0.0–1.0` image fractions `[x, y, w, h]`** (`0 <= x,y < 1`, `w,h > 0`, `x+w <= 1`, `y+h <= 1` — never pixel coordinates).
+        - Prefer `masks="assets/fig.meta.json"` on `relabel()` / `diagram_explore()` instead of manually copying box coordinates. When authoring manual `boxes=`, `rect` is **normalized `0.0–1.0` image fractions `[x, y, w, h]`** (`0 <= x,y < 1`, `w,h > 0`, `x+w <= 1`, `y+h <= 1` — never pixel coordinates). To link multiple separate boxes into one logical slot/hotspot with a single external badge and branching leader lines, use `include=[{"label": "Stasis", "masks": ["Stasis", "(e.g., ...)"]}]` or tuple shorthand `("ABNORMAL", "BLOOD FLOW")` in `relabel()`, tuple keys `{("Stasis", "(e.g., ...)"): "Note"}` in `diagram_explore()`, or `"rects": [[...], [...]]` in manual `boxes=`.
         - Validate with `{{cmd}} check ./session.json --json` before saving, then run `{{cmd}} session save ./session.json --json` and `{{cmd}} build <sessionId> -o ./dist_web --all-themes --verify --json`.
 
         ## Pitfalls to Avoid

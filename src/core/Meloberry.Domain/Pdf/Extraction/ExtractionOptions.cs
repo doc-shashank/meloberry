@@ -32,12 +32,14 @@ public sealed record ExtractionOptions(
     bool TightLabelMasks = false,
     int MaskPaddingPx = ExtractionOptions.DefaultMaskPaddingPx,
     bool SplitPanels = false,
-    bool PreserveVectors = false)
+    bool PreserveVectors = false,
+    bool UseOcrFallback = true,
+    bool ForceOcr = false)
 {
     public const int DefaultDpi = 150;
     public const int DefaultPaddingPx = 8;
     public const int DefaultQuality = 90;
-    public const int DefaultMaskPaddingPx = 1;
+    public const int DefaultMaskPaddingPx = 2;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
 
     public static Result<ExtractionOptions> Create(
@@ -62,7 +64,9 @@ public sealed record ExtractionOptions(
         int? maskPaddingPx = null,
         bool splitPanels = false,
         bool preserveVectors = false,
-        bool useSavedMasksOnly = false)
+        bool useSavedMasksOnly = false,
+        bool useOcrFallback = true,
+        bool forceOcr = false)
     {
         var baseRes = ValidateFormatQualityAndDpi(format, dpi, quality);
         if (!baseRes.IsSuccess) return baseRes.Error!;
@@ -100,7 +104,8 @@ public sealed record ExtractionOptions(
             normalizedFormat, effectiveDpi, paddingPx, includeCaption, runAutoLabelDetection,
             ParsePatterns(obfuscateLabelPatterns), ignoreSavedMasks, parsedStyle, resolvedColor, resolvedQuality,
             includeMetadata, emitManifest, maskMode, tightBounds, extractContour,
-            resolvedTableFormat, emitCoords, tightLabelMasks, resolvedMaskPadding, splitPanels, preserveVectors);
+            resolvedTableFormat, emitCoords, tightLabelMasks, resolvedMaskPadding, splitPanels, preserveVectors,
+            useOcrFallback, forceOcr);
     }
 
     public static bool TryParseTableFormat(string? raw, out TableOutputFormat tableFormat)

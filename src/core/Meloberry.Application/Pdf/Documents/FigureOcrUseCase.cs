@@ -57,10 +57,11 @@ public sealed class RunFigureOcrHandler(
         var sessionRes = await pageRenderer.OpenSessionAsync(doc.StoredPdfPath, cancellationToken);
         if (!sessionRes.IsSuccess) return sessionRes.Error!;
 
+        const int ocrPaddingPx = 4;
         RenderedRgbBitmap bitmap;
         await using (sessionRes.Value)
         {
-            var renderRes = await sessionRes.Value.RenderRegionAsync(fig.PageNumber, page, fig.BoundingBox, dpi, paddingPx: 4, cancellationToken);
+            var renderRes = await sessionRes.Value.RenderRegionAsync(fig.PageNumber, page, fig.BoundingBox, dpi, paddingPx: ocrPaddingPx, cancellationToken);
             if (!renderRes.IsSuccess) return renderRes.Error!;
             bitmap = renderRes.Value;
         }
@@ -68,38 +69,30 @@ public sealed class RunFigureOcrHandler(
         var ocrRes = await ocrEngine.RecognizeBitmapAsync(bitmap, cancellationToken);
         if (!ocrRes.IsSuccess) return ocrRes.Error!;
 
-        var boxes = new List<OcrDetectedBoxDto>();
+        var renderedCropBoxPts = OcrLabelGrouper.ComputeRenderedCropBoxPts(fig.BoundingBox, page, dpi, ocrPaddingPx);
+        var groupedLabels = OcrLabelGrouper.GroupOcrWordsIntoLabels(ocrRes.Value, renderedCropBoxPts, bitmap.Width, bitmap.Height);
+
+        var boxes = new List<OcrDetectedBoxDto>(groupedLabels.Count);
         int idx = 1;
-        double bmpW = Math.Max(1.0, bitmap.Width);
-        double bmpH = Math.Max(1.0, bitmap.Height);
+        double figW = Math.Max(1.0, fig.BoundingBox.Width);
+        double figH = Math.Max(1.0, fig.BoundingBox.Height);
 
-        foreach (var line in ocrRes.Value.Lines)
+        foreach (var label in groupedLabels)
         {
-            foreach (var word in line.Words)
-            {
-                string txt = word.Text.Trim();
-                if (txt.Length == 0) continue;
+            var ptBox = label.BoundingBox.ClampToPage(page.WidthPts, page.HeightPts, 1, 1, 1, 1);
+            double nx = Math.Clamp((ptBox.X - fig.BoundingBox.X) / figW, 0, 1);
+            double ny = Math.Clamp((ptBox.Y - fig.BoundingBox.Y) / figH, 0, 1);
+            double nw = Math.Clamp(ptBox.Width / figW, 0.002, 1 - nx);
+            double nh = Math.Clamp(ptBox.Height / figH, 0.002, 1 - ny);
 
-                double nx = Math.Clamp(word.PixelBounds.X / bmpW, 0, 1);
-                double ny = Math.Clamp(word.PixelBounds.Y / bmpH, 0, 1);
-                double nw = Math.Clamp(word.PixelBounds.Width / bmpW, 0.002, 1 - nx);
-                double nh = Math.Clamp(word.PixelBounds.Height / bmpH, 0.002, 1 - ny);
-
-                double ptX = fig.BoundingBox.X + nx * fig.BoundingBox.Width;
-                double ptY = fig.BoundingBox.Y + ny * fig.BoundingBox.Height;
-                double ptW = Math.Max(1.0, nw * fig.BoundingBox.Width);
-                double ptH = Math.Max(1.0, nh * fig.BoundingBox.Height);
-                var ptBox = new BoundingBox(ptX, ptY, ptW, ptH).ClampToPage(page.WidthPts, page.HeightPts, 1, 1, 1, 1);
-
-                boxes.Add(new OcrDetectedBoxDto(
-                    idx++,
-                    txt,
-                    ptBox,
-                    Math.Round(nx, 4),
-                    Math.Round(ny, 4),
-                    Math.Round(nw, 4),
-                    Math.Round(nh, 4)));
-            }
+            boxes.Add(new OcrDetectedBoxDto(
+                idx++,
+                label.Text,
+                ptBox,
+                Math.Round(nx, 4),
+                Math.Round(ny, 4),
+                Math.Round(nw, 4),
+                Math.Round(nh, 4)));
         }
 
         int savedCount = 0;

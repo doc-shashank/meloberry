@@ -36,7 +36,8 @@
     zoomBtn.type = 'button';
     zoomBtn.addEventListener('click', () => ctx.openZoomLightbox(rel.imagePath, ctx.htmlToPlainText(rel.promptHtml) || 'Relabel diagram'));
 
-    const stage = mk('div', 'mby-relabel-stage');
+    const stage = mk('div', 'mby-relabel-stage mby-callout-stage');
+    const frame = mk('div', 'mby-callout-frame');
     const img = mk('img', 'mby-relabel-img');
     img.decoding = 'async';
     img.loading = 'lazy';
@@ -44,9 +45,9 @@
     img.alt = ctx.htmlToPlainText(rel.promptHtml) || 'Diagram to relabel';
     img.draggable = false;
     img.addEventListener('load', () => requestAnimationFrame(ctx.updateScrollDownHint));
-    stage.appendChild(img);
+    frame.appendChild(img);
+    stage.appendChild(frame);
 
-    const boxBtnMap = new Map();
     const recallInputMap = new Map();
     const recallExpectedMap = new Map();
     let assignListEl = null, bankEl = null;
@@ -55,12 +56,14 @@
 
     const explanationBox = MBY.helpers.createExplanationBox(rel.explanationHtml, st.checked, ctx);
 
+    let callout = null;
     const syncBoxVisuals = () => {
+      if (!callout) return;
       boxes.forEach(b => {
-        const btn = boxBtnMap.get(b.index);
-        if (!btn) return;
-        btn.classList.toggle('active', mode !== 'reveal' && st.activeBoxIdx === b.index);
-        if (mode === 'reveal') btn.classList.toggle('revealed', st.revealed.has(b.index));
+        callout.setSlotState(b.index, {
+          active: mode !== 'reveal' && st.activeBoxIdx === b.index,
+          revealed: mode === 'reveal' && st.revealed.has(b.index)
+        });
       });
     };
 
@@ -68,33 +71,28 @@
     let assignChipToBox = null;
     let actionRow = null;
 
-    boxes.forEach(b => {
-      const btn = mk('button', 'mby-mask-box ' + styleCls);
-      btn.type = 'button';
-      btn.style.left = (b.x * 100) + '%';
-      btn.style.top = (b.y * 100) + '%';
-      btn.style.width = (b.w * 100) + '%';
-      btn.style.height = (b.h * 100) + '%';
-      btn.title = 'Mask #' + b.index;
-      btn.setAttribute('aria-label', 'Mask ' + b.index);
-      btn.appendChild(mk('span', 'mby-mask-badge', String(b.index)));
-      btn.addEventListener('click', () => {
-        if (mode === 'reveal') {
-          if (st.revealed.has(b.index)) st.revealed.delete(b.index); else st.revealed.add(b.index);
-          if (st.revealed.size >= boxes.length) { unlockZoom(); if (explanationBox) explanationBox.classList.remove('hidden'); }
-          syncBoxVisuals();
-        } else if (mode === 'bank') {
-          st.activeBoxIdx = b.index;
-          syncBoxVisuals();
-          if (renderBankUi) renderBankUi();
-        } else {
-          st.activeBoxIdx = b.index;
-          syncBoxVisuals();
-          recallInputMap.get(b.index)?.focus();
-        }
-      });
+    const onSlotClick = b => {
+      if (mode === 'reveal') {
+        if (st.revealed.has(b.index)) st.revealed.delete(b.index); else st.revealed.add(b.index);
+        if (st.revealed.size >= boxes.length) { unlockZoom(); if (explanationBox) explanationBox.classList.remove('hidden'); }
+        syncBoxVisuals();
+      } else if (mode === 'bank') {
+        st.activeBoxIdx = b.index;
+        syncBoxVisuals();
+        if (renderBankUi) renderBankUi();
+      } else {
+        st.activeBoxIdx = b.index;
+        syncBoxVisuals();
+        recallInputMap.get(b.index)?.focus();
+      }
+    };
+
+    const bindSlotInteractions = (el, b) => {
+      el.addEventListener('click', () => onSlotClick(b));
+      el.addEventListener('mouseenter', () => callout?.setSlotState(b.index, { hover: true }));
+      el.addEventListener('mouseleave', () => callout?.setSlotState(b.index, { hover: false }));
       if (mode === 'bank') {
-        MBY.helpers.bindDropTarget(btn, 'application/x-mby-relabel-chip', e => {
+        MBY.helpers.bindDropTarget(el, 'application/x-mby-relabel-chip', e => {
           const raw = e.dataTransfer?.getData('application/x-mby-relabel-chip');
           if (raw !== undefined && raw !== '' && assignChipToBox) {
             const cid = Number(raw);
@@ -102,9 +100,33 @@
           }
         });
       }
-      boxBtnMap.set(b.index, btn);
-      stage.appendChild(btn);
+    };
+
+    const overlayItems = boxes.map(b => {
+      const rects = MBY.helpers.effectiveRectsOf(b);
+      const rectEls = rects.map(r => {
+        const btn = mk('button', 'mby-mask-box ' + styleCls);
+        btn.type = 'button';
+        btn.style.left = (r[0] * 100) + '%';
+        btn.style.top = (r[1] * 100) + '%';
+        btn.style.width = (r[2] * 100) + '%';
+        btn.style.height = (r[3] * 100) + '%';
+        btn.title = 'Mask #' + b.index;
+        btn.setAttribute('aria-label', 'Mask ' + b.index);
+        bindSlotInteractions(btn, b);
+        frame.appendChild(btn);
+        return btn;
+      });
+      const badgeEl = mk('button', 'mby-callout-badge', String(b.index));
+      badgeEl.type = 'button';
+      badgeEl.title = 'Mask #' + b.index;
+      badgeEl.setAttribute('aria-label', 'Mask ' + b.index);
+      bindSlotInteractions(badgeEl, b);
+      stage.appendChild(badgeEl);
+      return { id: b.index, rects, rectEls, badgeEl };
     });
+
+    callout = MBY.helpers.createCalloutOverlay(stage, frame, img, overlayItems);
 
     if (mode === 'reveal') {
       const revAllBtn = mk('button', 'mby-relabel-tool-btn', 'Reveal All'); revAllBtn.type = 'button';
@@ -135,7 +157,7 @@
         st.revealed.clear();
         knownBtn.classList.remove('active-known');
         reviewBtn.classList.remove('active-review');
-        boxBtnMap.forEach(btn => btn.classList.remove('revealed', 'correct', 'wrong'));
+        callout.clearAllStates(['revealed', 'correct', 'wrong']);
         syncBoxVisuals();
         feedback.textContent = '';
         if (explanationBox) explanationBox.classList.add('hidden');
@@ -177,7 +199,7 @@
         st.assignedChipByBox[destIdx] = chipId;
         st.checked = false;
         st.isCorrect = null;
-        boxBtnMap.forEach(btn => btn.classList.remove('correct', 'wrong'));
+        callout.clearAllStates(['correct', 'wrong']);
         feedback.textContent = '';
         if (explanationBox) explanationBox.classList.add('hidden');
         const nextEmpty = boxes.find(b => st.assignedChipByBox[b.index] === undefined);
@@ -191,7 +213,7 @@
         st.activeBoxIdx = boxes[0]?.index ?? null;
         st.checked = false;
         st.isCorrect = null;
-        boxBtnMap.forEach(btn => btn.classList.remove('correct', 'wrong', 'revealed'));
+        callout.clearAllStates(['correct', 'wrong', 'revealed']);
         feedback.textContent = '';
         if (explanationBox) explanationBox.classList.add('hidden');
         retryBtn.classList.add('hidden');
@@ -256,9 +278,7 @@
           const assignedId = st.assignedChipByBox[b.index];
           const assignedItem = assignedId !== undefined ? chipById.get(assignedId) : null;
           const ok = !!assignedItem && MBY.helpers.evaluateRecallMatch(assignedItem.label, [b.label, ...(b.aliases || [])], false, rel.caseSensitive) !== 'wrong';
-          const btn = boxBtnMap.get(b.index);
-          btn?.classList.remove('correct', 'wrong', 'revealed');
-          btn?.classList.add(ok ? 'correct' : 'wrong');
+          callout.setSlotState(b.index, { correct: ok, wrong: !ok, revealed: false });
           if (!ok) allOk = false;
           subResults.push({ subItemId: `pin-${b.index}`, label: b.label || `Pin #${b.index}`, passed: ok, selectedValue: assignedItem?.label || '' });
         });
@@ -307,11 +327,11 @@
         st.checked = false;
         st.isCorrect = null;
         boxes.forEach(b => {
-          const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index), btn = boxBtnMap.get(b.index);
+          const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index);
           if (inp) { inp.value = ''; inp.classList.remove('correct', 'fuzzy-ok', 'wrong'); }
           if (expEl) { expEl.textContent = ''; expEl.classList.add('hidden'); }
-          btn?.classList.remove('correct', 'wrong', 'revealed');
         });
+        callout.clearAllStates(['correct', 'wrong', 'revealed']);
         syncBoxVisuals();
         overrideBtn.classList.add('hidden');
         feedback.textContent = '';
@@ -326,19 +346,18 @@
         let allOk = true, anyFuzzy = false;
         const subResults = [];
         boxes.forEach(b => {
-          const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index), btn = boxBtnMap.get(b.index);
+          const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index);
           const val = inp?.value || '';
           st.recallValues[b.index] = val;
           const verdict = MBY.helpers.evaluateRecallMatch(val, [b.label, ...(b.aliases || [])], rel.fuzzy, rel.caseSensitive);
           inp?.classList.remove('correct', 'fuzzy-ok', 'wrong');
-          btn?.classList.remove('correct', 'wrong', 'revealed');
           if (verdict === 'exact') {
-            inp?.classList.add('correct'); btn?.classList.add('correct'); expEl?.classList.add('hidden');
+            inp?.classList.add('correct'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false }); expEl?.classList.add('hidden');
           } else if (verdict === 'fuzzy') {
-            anyFuzzy = true; inp?.classList.add('fuzzy-ok'); btn?.classList.add('correct');
+            anyFuzzy = true; inp?.classList.add('fuzzy-ok'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false });
             if (expEl) { expEl.textContent = 'Accepted: ' + b.label; expEl.classList.remove('hidden'); }
           } else {
-            allOk = false; inp?.classList.add('wrong'); btn?.classList.add('wrong');
+            allOk = false; inp?.classList.add('wrong'); callout.setSlotState(b.index, { correct: false, wrong: true, revealed: false });
             if (expEl) { expEl.textContent = 'Answer: ' + b.label; expEl.classList.remove('hidden'); }
           }
           subResults.push({ subItemId: `pin-${b.index}`, label: b.label || `Pin #${b.index}`, passed: verdict !== 'wrong', selectedValue: val });
@@ -360,8 +379,7 @@
         boxes.forEach(b => {
           recallInputMap.get(b.index)?.classList.remove('wrong');
           recallInputMap.get(b.index)?.classList.add('correct');
-          boxBtnMap.get(b.index)?.classList.remove('wrong');
-          boxBtnMap.get(b.index)?.classList.add('correct');
+          callout.setSlotState(b.index, { correct: true, wrong: false });
         });
         if (m) m.isCorrect = true;
         feedback.textContent = 'Marked correct (self-override).';

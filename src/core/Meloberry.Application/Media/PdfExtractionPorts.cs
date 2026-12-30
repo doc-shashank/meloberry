@@ -105,7 +105,9 @@ public sealed record PdfExtractRequest(
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
     bool PreserveVectors = false,
-    bool UseSavedMasksOnly = false);
+    bool UseSavedMasksOnly = false,
+    bool UseOcrFallback = true,
+    bool ForceOcr = false);
 
 public sealed record PdfBundleRequest(
     string Target,

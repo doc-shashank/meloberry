@@ -224,7 +224,9 @@ public sealed class InProcessPdfExtractionAdapter(
             MaskPaddingPx: request.MaskPaddingPx ?? defaults?.MaskPaddingPx,
             SplitPanels: request.SplitPanels,
             PreserveVectors: request.PreserveVectors,
-            UseSavedMasksOnly: request.UseSavedMasksOnly);
+            UseSavedMasksOnly: request.UseSavedMasksOnly,
+            UseOcrFallback: request.UseOcrFallback,
+            ForceOcr: request.ForceOcr);
 
         var res = await extractFiguresHandler.HandleAsync(cmd, ct);
         if (!res.IsSuccess) return res.Error!;

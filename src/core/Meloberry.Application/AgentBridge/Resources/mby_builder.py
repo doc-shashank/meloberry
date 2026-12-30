@@ -398,7 +398,7 @@ class Article(_ComponentBase):
         *,
         masks: str | None = None,
         boxes: Sequence[dict[str, Any]] | None = None,
-        annotations: dict[str, str] | None = None,
+        annotations: dict[str | tuple[str, ...], str] | None = None,
         title: str | None = None,
         caption: str | None = None,
         alt: str | None = None,
@@ -421,19 +421,42 @@ class Article(_ComponentBase):
             for b_idx, b in enumerate(boxes):
                 lbl = str(b.get("label", "")).strip()
                 rect = b.get("rect")
+                rects = b.get("rects")
                 note = str(b.get("note", "")).strip()
                 if not lbl:
                     errs.append(f"{self.id}.{sid}: diagram_explore() box[{b_idx}] requires a non-empty 'label'.")
-                parsed_rect = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
                 if not note:
                     errs.append(f"{self.id}.{sid}: diagram_explore() box[{b_idx}] ('{lbl or b_idx}') requires a non-empty 'note'.")
                 entry: dict[str, Any] = {"label": lbl, "note": note}
-                if parsed_rect is not None:
-                    entry["rect"] = parsed_rect
+                if rects is not None:
+                    if not isinstance(rects, (list, tuple)) or len(rects) == 0:
+                        errs.append(f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}'): 'rects' must be a non-empty list of [x, y, w, h].")
+                    else:
+                        parsed_rects: list[list[float]] = []
+                        for r_idx, r in enumerate(rects):
+                            pr = _validate_normalized_rect(r, f"{self.id}.{sid} box[{b_idx}].rects[{r_idx}] ('{lbl or b_idx}')", errs)
+                            if pr is not None:
+                                parsed_rects.append(pr)
+                        if parsed_rects:
+                            entry["rect"] = parsed_rects[0]
+                            if len(parsed_rects) > 1:
+                                entry["rects"] = parsed_rects
+                else:
+                    parsed_rect = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
+                    if parsed_rect is not None:
+                        entry["rect"] = parsed_rect
                 hotspots.append(entry)
         elif annotations:
             for k, v in annotations.items():
-                hotspots.append({"label": str(k).strip(), "note": str(v).strip()})
+                note = str(v).strip()
+                if isinstance(k, (tuple, list)):
+                    mask_terms = [str(m).strip() for m in k if str(m).strip()]
+                    if not mask_terms:
+                        errs.append(f"{self.id}.{sid}: diagram_explore() tuple annotation key cannot be empty.")
+                        continue
+                    hotspots.append({"label": mask_terms[0], "note": note, "masks": mask_terms})
+                else:
+                    hotspots.append({"label": str(k).strip(), "note": note})
 
         data: dict[str, Any] = {"imagePath": image.strip() if image else "", "hotspots": hotspots}
         if title:
@@ -796,7 +819,7 @@ class Quiz(_ComponentBase):
         *,
         masks: str | None = None,
         boxes: Sequence[dict[str, Any]] | None = None,
-        include: Sequence[str] | None = None,
+        include: Sequence[str | tuple[str, ...] | list[str] | dict[str, Any]] | None = None,
         distractors: Sequence[str] | None = None,
         prompt: str | None = None,
         mode: str = "bank",
@@ -838,7 +861,36 @@ class Quiz(_ComponentBase):
         if masks:
             data["masksPath"] = masks.strip()
             if include:
-                data["include"] = [str(x).strip() for x in include]
+                inc_out: list[Any] = []
+                for i_idx, item in enumerate(include):
+                    if isinstance(item, str):
+                        s = item.strip()
+                        if s:
+                            inc_out.append(s)
+                    elif isinstance(item, (tuple, list)):
+                        ms = [str(x).strip() for x in item if str(x).strip()]
+                        if not ms:
+                            errs.append(f"{self.id}.{sid}: relabel() include[{i_idx}] tuple/list cannot be empty.")
+                        else:
+                            inc_out.append({"label": " ".join(ms), "masks": ms})
+                    elif isinstance(item, dict):
+                        raw_masks = item.get("masks")
+                        if not isinstance(raw_masks, (list, tuple)) or not raw_masks:
+                            errs.append(f"{self.id}.{sid}: relabel() include[{i_idx}] dict requires a non-empty 'masks' list.")
+                        else:
+                            ms = [str(x).strip() for x in raw_masks if str(x).strip()]
+                            if not ms:
+                                errs.append(f"{self.id}.{sid}: relabel() include[{i_idx}] dict 'masks' cannot be empty.")
+                            else:
+                                entry_obj: dict[str, Any] = {"masks": ms}
+                                raw_lbl = str(item.get("label", "")).strip()
+                                if raw_lbl:
+                                    entry_obj["label"] = raw_lbl
+                                inc_out.append(entry_obj)
+                    else:
+                        errs.append(f"{self.id}.{sid}: relabel() include[{i_idx}] must be a string, tuple/list of mask labels, or {{'label'?, 'masks': [...]}} dict.")
+                if inc_out:
+                    data["include"] = inc_out
         if distractors:
             data["distractors"] = [str(x).strip() for x in distractors]
         if boxes:
@@ -846,14 +898,29 @@ class Quiz(_ComponentBase):
             for b_idx, b in enumerate(boxes):
                 lbl = str(b.get("label", "")).strip()
                 rect = b.get("rect")
+                rects = b.get("rects")
                 if not lbl:
                     errs.append(f"{self.id}.{sid}: relabel() box[{b_idx}] requires a non-empty 'label'.")
-                parsed_rect = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
                 entry: dict[str, Any] = {"label": lbl}
                 if b.get("aliases"):
                     entry["aliases"] = [str(a).strip() for a in b["aliases"] if str(a).strip()]
-                if parsed_rect is not None:
-                    entry["rect"] = parsed_rect
+                if rects is not None:
+                    if not isinstance(rects, (list, tuple)) or len(rects) == 0:
+                        errs.append(f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}'): 'rects' must be a non-empty list of [x, y, w, h].")
+                    else:
+                        parsed_rects: list[list[float]] = []
+                        for r_idx, r in enumerate(rects):
+                            pr = _validate_normalized_rect(r, f"{self.id}.{sid} box[{b_idx}].rects[{r_idx}] ('{lbl or b_idx}')", errs)
+                            if pr is not None:
+                                parsed_rects.append(pr)
+                        if parsed_rects:
+                            entry["rect"] = parsed_rects[0]
+                            if len(parsed_rects) > 1:
+                                entry["rects"] = parsed_rects
+                else:
+                    parsed_rect = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
+                    if parsed_rect is not None:
+                        entry["rect"] = parsed_rect
                 box_objs.append(entry)
             data["boxes"] = box_objs
         if explanation:

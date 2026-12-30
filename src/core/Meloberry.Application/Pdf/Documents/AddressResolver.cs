@@ -259,8 +259,43 @@ public sealed partial class AddressResolver(IDocumentWorkspaceRepository reposit
                     if (matches.Count == 0)
                         return FigureErrors.NumberNotFound(rawNum, doc.Vocabulary, doc.Figures.Select(f => f.FigureNumber ?? string.Empty));
 
+                    if (parsed.CategoryFilter is { } catFilter)
+                    {
+                        var exactCatMatches = matches.Where(m => m.Category == catFilter).ToList();
+                        if (exactCatMatches.Count > 0)
+                        {
+                            matches = exactCatMatches;
+                        }
+                        else if (catFilter == FigureCategory.Figure)
+                        {
+                            var visualMatches = matches
+                                .Where(m => m.Category is FigureCategory.Figure or FigureCategory.Diagram or FigureCategory.Chart)
+                                .ToList();
+                            if (visualMatches.Count > 0)
+                                matches = visualMatches;
+                        }
+                        else
+                        {
+                            return FigureErrors.NoFiguresMatch(parsed.RawToken);
+                        }
+                    }
+
                     if (matches.Count > 1 && !isSubPanel)
-                        return FigureErrors.AmbiguousNumber(rawNum, matches.Select(m => $"#f{m.Index} (p{m.PageNumber})"));
+                    {
+                        var hints = matches.Select(m =>
+                        {
+                            string catPrefix = m.Category switch
+                            {
+                                FigureCategory.Table => "tbl",
+                                FigureCategory.Box => "box",
+                                FigureCategory.Formula => "eq",
+                                FigureCategory.Algorithm => "algo",
+                                _ => "fig"
+                            };
+                            return $"#f{m.Index} ({catPrefix}:{rawNum}, p{m.PageNumber})";
+                        });
+                        return FigureErrors.AmbiguousNumber(rawNum, hints);
+                    }
 
                     foreach (var m in matches) AddUnique(m);
                     break;

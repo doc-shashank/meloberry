@@ -432,45 +432,7 @@ public sealed class HybridOnnxPdfIngestionEngine(
         double pageW = scene.PageInfo.WidthPts;
         double pageH = scene.PageInfo.HeightPts;
 
-        // Keep separate diagram labels unmerged across wide horizontal gaps
-        var mergedLabels = PageFigureDetector.MergeTextSpansOnSameLine(scene.TextSpans, maxGapPts: 14.0);
-        var labels = new List<DetectedTextLabel>();
-
-        foreach (var span in mergedLabels)
-        {
-            var text = span.Text.Trim();
-            if (text.Length == 0)
-                continue;
-
-            bool hasAlphaNum = text.Any(char.IsLetterOrDigit);
-            if (!hasAlphaNum && text.Length <= 2)
-                continue;
-
-            double cx = span.X + span.Width * 0.5;
-            double cy = span.Y + span.EffectiveHeight * 0.5;
-            if (cx < regionPts.X - 2 || cx > regionPts.Right + 2 ||
-                cy < regionPts.Y - 2 || cy > regionPts.Bottom + 2)
-            {
-                continue;
-            }
-
-            double bx = Math.Clamp(span.X, 0, Math.Max(0, pageW - 1));
-            double by = Math.Clamp(span.Y, 0, Math.Max(0, pageH - 1));
-            double bw = Math.Clamp(span.Width, 1, pageW - bx);
-            double bh = Math.Clamp(span.EffectiveHeight, 1, pageH - by);
-
-            labels.Add(new DetectedTextLabel(
-                new BoundingBox(Math.Round(bx, 2), Math.Round(by, 2), Math.Round(bw, 2), Math.Round(bh, 2)),
-                text,
-                Math.Round(span.FontSize, 2),
-                span.Quad is { } q && !q.IsAxisAligned() ? q.ToPoints() : null));
-        }
-
-        var ordered = labels
-            .OrderBy(l => Math.Round(l.BoundingBox.Y / 6.0))
-            .ThenBy(l => l.BoundingBox.X)
-            .ToList();
-
+        var ordered = DiagramLabelGrouper.DetectAndGroupLabels(scene.TextSpans, regionPts, pageW, pageH);
         return Result<IReadOnlyList<DetectedTextLabel>>.Success(ordered);
     }
 

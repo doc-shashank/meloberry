@@ -18,7 +18,8 @@ public sealed record ParsedFigureSelector(
     FigureSelectorKind Kind,
     string RawToken,
     string? Value = null,
-    int? IndexOrPage = null);
+    int? IndexOrPage = null,
+    FigureCategory? CategoryFilter = null);
 
 /// <summary>
 /// Parses figure extraction queries and selectors, stripping natural prefixes
@@ -141,11 +142,22 @@ public static partial class FigureQueryParser
             return new ParsedFigureSelector(FigureSelectorKind.LiteralNumber, original, Value: literal);
         }
 
-        string stripped = StripLeadingNaturalPrefixes(tok);
+        var catPrefixMatch = CategoryPrefixSelectorRegex().Match(tok);
+        if (catPrefixMatch.Success)
+        {
+            string prefix = catPrefixMatch.Groups[1].Value;
+            string rest = catPrefixMatch.Groups[2].Value.Trim();
+            if (string.IsNullOrWhiteSpace(rest))
+                return FigureErrors.InvalidAddress(original, "Figure number selector cannot be empty.");
+            if (TryMapPrefixToCategory(prefix, out var explicitCat))
+                return new ParsedFigureSelector(FigureSelectorKind.Number, original, Value: rest, CategoryFilter: explicitCat);
+        }
+
+        var (stripped, inferredCategory) = StripLeadingNaturalPrefixesWithCategory(tok);
         if (string.IsNullOrWhiteSpace(stripped))
             return FigureErrors.InvalidAddress(original, "Figure number selector cannot be empty.");
 
-        return new ParsedFigureSelector(FigureSelectorKind.Number, original, Value: stripped);
+        return new ParsedFigureSelector(FigureSelectorKind.Number, original, Value: stripped, CategoryFilter: inferredCategory);
     }
 
     private static bool IsReservedSelector(string token)
@@ -173,15 +185,23 @@ public static partial class FigureQueryParser
         return StandaloneNaturalPrefixRegex().IsMatch(t);
     }
 
-    private static string StripLeadingNaturalPrefixes(string input)
+    private static string StripLeadingNaturalPrefixes(string input) =>
+        StripLeadingNaturalPrefixesWithCategory(input).Stripped;
+
+    private static (string Stripped, FigureCategory? Category) StripLeadingNaturalPrefixesWithCategory(string input)
     {
         string s = input.Trim();
         if (s.StartsWith('#'))
             s = s[1..].TrimStart();
 
+        FigureCategory? category = null;
         var m = NaturalPrefixRegex().Match(s);
         if (m.Success)
         {
+            string matchedPrefix = m.Value.Trim().TrimEnd('#', '.').Trim();
+            if (TryMapPrefixToCategory(matchedPrefix, out var mappedCat))
+                category = mappedCat;
+
             string rest = s[m.Length..].TrimStart();
             if (rest.StartsWith('#'))
                 rest = rest[1..].TrimStart();
@@ -189,15 +209,109 @@ public static partial class FigureQueryParser
         }
         else
         {
-            var (_, fallbackStripped) = FigureNumberNormalizer.ExtractLeadingPrefix(s);
+            var (leadPrefix, fallbackStripped) = FigureNumberNormalizer.ExtractLeadingPrefix(s);
             if (!string.IsNullOrEmpty(fallbackStripped))
             {
+                if (!string.IsNullOrWhiteSpace(leadPrefix) && TryMapPrefixToCategory(leadPrefix.Trim().TrimEnd('.'), out var mappedCat))
+                    category = mappedCat;
                 s = fallbackStripped.StartsWith('#') ? fallbackStripped[1..].TrimStart() : fallbackStripped;
             }
         }
 
-        return s.Trim();
+        return (s.Trim(), category);
     }
+
+    private static bool TryMapPrefixToCategory(string rawPrefix, out FigureCategory category)
+    {
+        string p = rawPrefix.Trim().TrimEnd('.').ToLowerInvariant();
+        if (p.EndsWith(" no", StringComparison.Ordinal))
+            p = p[..^3].Trim();
+
+        switch (p)
+        {
+            case "fig":
+            case "figs":
+            case "figure":
+            case "figures":
+            case "plate":
+            case "plates":
+            case "pl":
+            case "image":
+            case "images":
+            case "img":
+            case "imgs":
+            case "illustration":
+            case "illustrations":
+            case "illus":
+            case "picture":
+            case "pictures":
+            case "pic":
+            case "pics":
+            case "exhibit":
+            case "exhibits":
+                category = FigureCategory.Figure;
+                return true;
+            case "tbl":
+            case "tbls":
+            case "tab":
+            case "tabs":
+            case "table":
+            case "tables":
+                category = FigureCategory.Table;
+                return true;
+            case "diag":
+            case "diags":
+            case "diagram":
+            case "diagrams":
+            case "scheme":
+            case "schemes":
+            case "map":
+            case "maps":
+                category = FigureCategory.Diagram;
+                return true;
+            case "chart":
+            case "charts":
+            case "graph":
+            case "graphs":
+            case "plot":
+            case "plots":
+                category = FigureCategory.Chart;
+                return true;
+            case "box":
+            case "boxes":
+            case "text box":
+            case "text boxes":
+            case "sidebar":
+            case "sidebars":
+            case "callout":
+            case "callouts":
+                category = FigureCategory.Box;
+                return true;
+            case "eq":
+            case "eqs":
+            case "eqn":
+            case "eqns":
+            case "equation":
+            case "equations":
+            case "formula":
+            case "formulas":
+                category = FigureCategory.Formula;
+                return true;
+            case "algo":
+            case "algorithm":
+            case "algorithms":
+            case "listing":
+            case "listings":
+                category = FigureCategory.Algorithm;
+                return true;
+            default:
+                category = FigureCategory.Figure;
+                return false;
+        }
+    }
+
+    [GeneratedRegex(@"^([a-zA-Z]+):(.+)$", RegexOptions.Compiled)]
+    private static partial Regex CategoryPrefixSelectorRegex();
 
     [GeneratedRegex(@"^f(\d+)$", RegexOptions.Compiled)]
     private static partial Regex FigureIndexSelectorRegex();

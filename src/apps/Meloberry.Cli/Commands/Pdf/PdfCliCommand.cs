@@ -70,6 +70,8 @@ public sealed partial class PdfCliCommand : CliCommand
                     new("--coords", "Include normalized bounding-box coordinates in the manifest."),
                     new("--tight-label-masks", "Shrink label masks tightly around detected label text."),
                     new("--mask-padding <0..20>", "Extra padding in pixels around each label mask."),
+                    new("--no-ocr", "Disable automatic local OCR fallback when a figure has no vector PDF text labels."),
+                    new("--force-ocr", "Force local OCR label detection instead of vector PDF text extraction."),
                     new("--split-panels", "Split multi-panel figures into separate panel images."),
                     new("--preserve-vectors", "Export vector-only graphics as SVG when possible."),
                     new("--offline", "Fail instead of downloading missing figure-detection models.")
@@ -152,6 +154,8 @@ public sealed partial class PdfCliCommand : CliCommand
                     new("--coords", "Include normalized bounding-box coordinates in JSON output."),
                     new("--tight-label-masks", "Shrink label masks tightly around detected label text."),
                     new("--mask-padding <0..20>", "Extra padding in pixels around each label mask."),
+                    new("--no-ocr", "Disable automatic local OCR fallback when a figure has no vector PDF text labels."),
+                    new("--force-ocr", "Force local OCR label detection instead of vector PDF text extraction."),
                     new("--split-panels", "Split multi-panel figures into separate panel images."),
                     new("--preserve-vectors", "Export vector-only graphics as SVG when possible."),
                     new("--offline", "Fail instead of downloading missing figure-detection models.")
@@ -164,6 +168,7 @@ public sealed partial class PdfCliCommand : CliCommand
                 {
                     "include-caption", "obfuscate-labels", "ignore-saved-masks",
                     "emit-boxes-json", "coords", "tight-label-masks",
+                    "no-ocr", "force-ocr",
                     "split-panels", "preserve-vectors", "offline"
                 },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)

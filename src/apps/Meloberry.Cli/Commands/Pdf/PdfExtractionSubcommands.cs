@@ -45,6 +45,15 @@ public sealed partial class PdfCliCommand
 
             bool emitBoxesJson = context.HasFlag("emit-boxes-json");
             bool obfuscateLabels = context.HasFlag("obfuscate-labels");
+            bool noOcr = context.HasFlag("no-ocr");
+            bool forceOcr = context.HasFlag("force-ocr");
+
+            if (noOcr && forceOcr)
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    "Options '--no-ocr' and '--force-ocr' cannot be combined.",
+                    context.GlobalOptions.Json);
 
             if (obfuscateLabels && (emitBoxesJson || !string.IsNullOrWhiteSpace(explicitFor)))
                 return CliResultExtensions.WriteValidationError(
@@ -98,7 +107,9 @@ public sealed partial class PdfCliCommand
                     TightLabelMasks: context.HasFlag("tight-label-masks"),
                     MaskPaddingPx: maskPaddingPx,
                     SplitPanels: context.HasFlag("split-panels"),
-                    PreserveVectors: context.HasFlag("preserve-vectors")),
+                    PreserveVectors: context.HasFlag("preserve-vectors"),
+                    UseOcrFallback: !noOcr,
+                    ForceOcr: forceOcr),
                 context.CancellationToken);
 
             if (!extractRes.IsSuccess)
@@ -157,7 +168,7 @@ public sealed partial class PdfCliCommand
             if (artifacts.Any(a => a.needsReview))
                 warnings.Add("Extracted caption or mask label text may contain PDF ligature/OCR glitches (needsReview: true). Proofread before embedding.");
             if (emitBoxesJson && artifacts.Any(a => a.maskCount == 0))
-                warnings.Add("No vector PDF text labels were detected inside one or more extracted figures (likely rasterized bitmap images). Author normalized [0..1] boxes manually using rect: [x, y, w, h].");
+                warnings.Add("No vector PDF or OCR text labels were detected inside one or more extracted figures. Author normalized [0..1] boxes manually using rect: [x, y, w, h] if needed.");
 
             var textSummary = $"Extracted {artifacts.Count} figure(s) into '{outSubdir}'.";
             if (emitBoxesJson)

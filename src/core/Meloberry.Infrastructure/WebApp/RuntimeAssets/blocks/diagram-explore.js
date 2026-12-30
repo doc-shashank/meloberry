@@ -26,27 +26,47 @@
     head.appendChild(nav);
     wrap.appendChild(head);
 
-    const stage = mk('div', 'mby-diagram-stage');
+    const stage = mk('div', 'mby-diagram-stage mby-callout-stage');
+    const frame = mk('div', 'mby-callout-frame');
     const img = mk('img', 'mby-diagram-img');
     img.decoding = 'async';
     img.loading = 'lazy';
     img.src = diag.imagePath;
     if (diag.alt) img.alt = diag.alt;
-    stage.appendChild(img);
+    frame.appendChild(img);
+    stage.appendChild(frame);
 
-    const spotBtns = hotspots.map((hs, idx) => {
-      const pin = mk('button', 'mby-diagram-hotspot');
-      pin.type = 'button';
-      pin.title = hs.label;
-      pin.style.left = (hs.x * 100).toFixed(4) + '%';
-      pin.style.top = (hs.y * 100).toFixed(4) + '%';
-      pin.style.width = (hs.w * 100).toFixed(4) + '%';
-      pin.style.height = (hs.h * 100).toFixed(4) + '%';
-      pin.appendChild(mk('span', 'mby-diagram-pin', String(idx + 1)));
-      pin.addEventListener('click', () => { activeIdx = idx; showAll = false; syncView(); });
-      stage.appendChild(pin);
-      return pin;
+    let callout = null;
+    const bindHotspotEvents = (el, idx) => {
+      el.addEventListener('click', () => { activeIdx = idx; showAll = false; syncView(); });
+      el.addEventListener('mouseenter', () => callout?.setSlotState(idx, { hover: true }));
+      el.addEventListener('mouseleave', () => callout?.setSlotState(idx, { hover: false }));
+    };
+
+    const overlayItems = hotspots.map((hs, idx) => {
+      const rects = MBY.helpers.effectiveRectsOf(hs);
+      const rectEls = rects.map(r => {
+        const pin = mk('button', 'mby-diagram-hotspot');
+        pin.type = 'button';
+        pin.title = hs.label;
+        pin.setAttribute('aria-label', `${idx + 1}. ${hs.label}`);
+        pin.style.left = (r[0] * 100).toFixed(4) + '%';
+        pin.style.top = (r[1] * 100).toFixed(4) + '%';
+        pin.style.width = (r[2] * 100).toFixed(4) + '%';
+        pin.style.height = (r[3] * 100).toFixed(4) + '%';
+        bindHotspotEvents(pin, idx);
+        frame.appendChild(pin);
+        return pin;
+      });
+      const badgeEl = mk('button', 'mby-callout-badge', String(idx + 1));
+      badgeEl.type = 'button';
+      badgeEl.title = hs.label;
+      badgeEl.setAttribute('aria-label', `${idx + 1}. ${hs.label}`);
+      bindHotspotEvents(badgeEl, idx);
+      stage.appendChild(badgeEl);
+      return { id: idx, rects, rectEls, badgeEl };
     });
+    callout = MBY.helpers.createCalloutOverlay(stage, frame, img, overlayItems);
     wrap.appendChild(stage);
 
     if (diag.captionHtml) {
@@ -60,7 +80,7 @@
     wrap.appendChild(cardHost);
 
     function syncView() {
-      spotBtns.forEach((btn, idx) => btn.classList.toggle('active', !showAll && idx === activeIdx));
+      hotspots.forEach((_, idx) => callout.setSlotState(idx, { active: !showAll && idx === activeIdx }));
       showAllBtn.textContent = showAll ? 'Active Only' : 'Show All';
       cardHost.innerHTML = '';
       if (hotspots.length === 0) return;

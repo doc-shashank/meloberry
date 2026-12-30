@@ -18,7 +18,8 @@ public sealed class PngJpegFigureExtractor(
     IPdfTableExtractor? tableExtractor = null,
     IPdfVectorExporter? vectorExporter = null,
     ISubPanelDetector? subPanelDetector = null,
-    HybridOnnxPdfIngestionEngine? pdfEngine = null) : IFigureImageExtractor, IPageSnapshotExporter
+    HybridOnnxPdfIngestionEngine? pdfEngine = null,
+    IPdfOcrEngine? ocrEngine = null) : IFigureImageExtractor, IPageSnapshotExporter
 {
     public async Task<Result<ExtractedFigureArtifact>> ExtractFigureAsync(
         PdfDocument document,
@@ -261,18 +262,21 @@ public sealed class PngJpegFigureExtractor(
                     continue;
                 }
 
-                int mx = Math.Clamp((int)Math.Floor((mask.Box.X - cropLeftPts) * pxScaleX) - maskPad, 0, Math.Max(0, bitmap.Width - 1));
-                int my = Math.Clamp((int)Math.Floor((mask.Box.Y - cropTopPts) * pxScaleY) - maskPad, 0, Math.Max(0, bitmap.Height - 1));
-                int mr = Math.Clamp((int)Math.Ceiling((mask.Box.Right - cropLeftPts) * pxScaleX) + maskPad, mx + 1, bitmap.Width);
-                int mb = Math.Clamp((int)Math.Ceiling((mask.Box.Bottom - cropTopPts) * pxScaleY) + maskPad, my + 1, bitmap.Height);
+                bool isOcrMask = string.Equals(mask.Source, "ocr", StringComparison.OrdinalIgnoreCase);
+                int effectivePad = isOcrMask && maskPad > 0 ? Math.Max(maskPad, 3) : maskPad;
+
+                int mx = Math.Clamp((int)Math.Floor((mask.Box.X - cropLeftPts) * pxScaleX) - effectivePad, 0, Math.Max(0, bitmap.Width - 1));
+                int my = Math.Clamp((int)Math.Floor((mask.Box.Y - cropTopPts) * pxScaleY) - effectivePad, 0, Math.Max(0, bitmap.Height - 1));
+                int mr = Math.Clamp((int)Math.Ceiling((mask.Box.Right - cropLeftPts) * pxScaleX) + effectivePad, mx + 1, bitmap.Width);
+                int mb = Math.Clamp((int)Math.Ceiling((mask.Box.Bottom - cropTopPts) * pxScaleY) + effectivePad, my + 1, bitmap.Height);
                 int mw = Math.Max(1, mr - mx);
                 int mh = Math.Max(1, mb - my);
 
-                // Opt-in pixel-tight ink snapping (off by default per user config)
-                if (options.TightLabelMasks && mask.Polygon is not { Count: >= 3 })
+                // Pixel-tight ink snapping: always enabled for OCR boxes (with safety margin) or opt-in via --tight-label-masks
+                if ((options.TightLabelMasks || isOcrMask) && mask.Polygon is not { Count: >= 3 })
                 {
                     (mx, my, mw, mh) = PixelContourExtractor.SnapMaskRectToInk(
-                        bitmap.RgbPixels, bitmap.Width, bitmap.Height, mx, my, mw, mh, marginPx: maskPad);
+                        bitmap.RgbPixels, bitmap.Width, bitmap.Height, mx, my, mw, mh, marginPx: effectivePad);
                 }
 
                 bool applyToImage = options.MaskMode == MaskOutputMode.Apply;
@@ -640,12 +644,39 @@ public sealed class PngJpegFigureExtractor(
         if (!wantAuto)
             return list;
 
-        var labelsRes = await labelDetector.DetectLabelsInRegionAsync(pdfPath, figure.PageNumber, figure.BoundingBox, cancellationToken);
-        var detectedLabels = labelsRes.IsSuccess ? labelsRes.Value.ToList() : new List<DetectedTextLabel>();
+        var detectedWithSource = new List<(DetectedTextLabel Label, string Source)>();
+        if (!options.ForceOcr)
+        {
+            var labelsRes = await labelDetector.DetectLabelsInRegionAsync(pdfPath, figure.PageNumber, figure.BoundingBox, cancellationToken);
+            if (labelsRes.IsSuccess)
+            {
+                foreach (var lbl in labelsRes.Value)
+                    detectedWithSource.Add((lbl, "auto-label"));
+            }
+        }
 
+        bool shouldRunOcr = options.ForceOcr ||
+                            (options.UseOcrFallback &&
+                             OcrLabelGrouper.IsTrivialPanelMarkerSet(detectedWithSource.Select(x => x.Label).ToList()));
 
+        if (shouldRunOcr && ocrEngine is { IsAvailable: true })
+        {
+            var ocrRes = await ocrEngine.RecognizeBitmapAsync(bitmap, cancellationToken);
+            if (ocrRes.IsSuccess && ocrRes.Value.Lines.Count > 0)
+            {
+                var ocrLabels = OcrLabelGrouper.GroupOcrWordsIntoLabels(ocrRes.Value, cropBoxPts, bitmap.Width, bitmap.Height);
+                if (options.ForceOcr)
+                    detectedWithSource.Clear();
 
-        foreach (var lbl in detectedLabels)
+                foreach (var ocrLbl in ocrLabels)
+                {
+                    if (!detectedWithSource.Any(existing => existing.Label.BoundingBox.ComputeIoU(ocrLbl.BoundingBox) >= 0.50))
+                        detectedWithSource.Add((ocrLbl, "ocr"));
+                }
+            }
+        }
+
+        foreach (var (lbl, source) in detectedWithSource)
         {
             if (!options.ObfuscateAllLabels &&
                 !ExtractionOptions.MatchesAnyPattern(lbl.Text, options.ObfuscateLabelPatterns ?? []))
@@ -660,7 +691,7 @@ public sealed class PngJpegFigureExtractor(
             if (list.Any(existing => existing.Box.ComputeIoU(lbl.BoundingBox) >= 0.50))
                 continue;
 
-            list.Add((lbl.BoundingBox, lbl.Text, options.ObfuscationStyle, options.ObfuscationColorHex, "auto-label", lbl.Quad));
+            list.Add((lbl.BoundingBox, lbl.Text, options.ObfuscationStyle, options.ObfuscationColorHex, source, lbl.Quad));
         }
 
         return list;
