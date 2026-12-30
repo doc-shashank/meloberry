@@ -32,11 +32,6 @@ public interface IEngineCapabilityContributor
     IEnumerable<string> GetCapabilities();
 }
 
-public sealed class StaticEngineCapabilityContributor(params string[] capabilities) : IEngineCapabilityContributor
-{
-    public IEnumerable<string> GetCapabilities() => capabilities;
-}
-
 public sealed record HostMetadata(
     string ProductName,
     string ExecutableName,

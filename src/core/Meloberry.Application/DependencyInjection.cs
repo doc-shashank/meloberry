@@ -55,15 +55,6 @@ public static class DependencyInjection
     {
         DomainContentSpecRegistry.RegisterQuestionKindCatalog();
         services.TryAddSingleton<IQuestionKindCatalog>(_ => DomainContentSpecRegistry.QuestionKindCatalog);
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "spec.icons",
-                "spec.nested",
-                "spec.linkTopic",
-                "spec.modeGroups",
-                "spec.jsonTemplates",
-                "spec.schema",
-                "lint.check"));
         services.TryAddSingleton<IContentSpecRegistry>(ContentSpecRegistry.Default);
         services.AddScoped<LintHandler>();
         services.AddScoped<GetSchemaHandler>();
@@ -72,19 +63,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddWorkspacesDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "session.list",
-                "session.create",
-                "session.info",
-                "session.update",
-                "session.save",
-                "session.exportIr",
-                "session.checkout",
-                "session.taxonomy",
-                "preset",
-                "preset.mbypreset",
-                "check.readiness"));
         services.AddSingleton<ISchemaTopicContributor, PresetSchemaTopicContributor>();
         services.AddScoped<ManagedSessionResolver>();
         services.AddScoped<ListTaxonomyHandler>();
@@ -110,8 +88,6 @@ public static class DependencyInjection
     public static IServiceCollection AddLayoutsDomain(this IServiceCollection services)
     {
         LayoutBoundsCatalog.RegisterEntityOverrideValidator();
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor("layout.get", "layout.set", "layout.reset", "layout.edit"));
         services.AddScoped<GetLayoutBoundsHandler>();
         services.AddScoped<SetLayoutPropertyHandler>();
         services.AddScoped<SaveLayoutProfilesHandler>();
@@ -122,8 +98,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddWebAppDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor("build.allThemes", "build.singleFile"));
         services.AddSingleton<ISchemaTopicContributor, WebAppSchemaTopicContributor>();
         services.AddScoped<CompileWebAppHandler>();
         services.AddScoped<CloseViewerTargetHandler>();
@@ -132,13 +106,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddPackagingDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "pkg.export",
-                "pkg.exportCourse",
-                "pkg.inspect",
-                "pkg.import",
-                "pkg.openForEdit"));
         services.AddSingleton<ISchemaTopicContributor, PackagingSchemaTopicContributor>();
         services.AddScoped<ExportPackageHandler>();
         services.AddScoped<InspectPackageHandler>();
@@ -148,23 +115,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddPdfDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "pdf.index",
-                "pdf.extract",
-                "pdf.text",
-                "pdf.unpack",
-                "pdf.render",
-                "pdf.outline",
-                "pdf.ocr",
-                "pdf.latex",
-                "pdf.figures",
-                "pdf.check",
-                "pdf.masks",
-                "pdf.model",
-                "pdf.config",
-                "pdf.cache",
-                "pdf.runtime"));
         services.AddScoped<AddressResolver>();
         services.AddScoped<GetTargetHandler>();
         services.AddScoped<GetDocumentOutlineHandler>();
@@ -206,13 +156,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddMediaDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "media.upload",
-                "media.library",
-                "media.assets",
-                "media.optimize",
-                "media.cleanup"));
         services.TryAddSingleton<IPdfFigureExtractionPort, NullPdfFigureExtractionPort>();
         services.TryAddSingleton<IImageProcessor, NullImageProcessor>();
         services.AddScoped<AddAssetHandler>();
@@ -228,18 +171,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddAnalyticsDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "review.ingest",
-                "review.ingestFolder",
-                "review.report",
-                "review.status",
-                "review.insights",
-                "review.dashboard",
-                "review.exams",
-                "review.build",
-                "review.cram",
-                "review.export"));
         services.TryAddSingleton<IReviewScheduler, DynamicMultiplierReviewScheduler>();
         services.AddScoped<RecordAnalysisToScheduleHandler>();
         services.AddScoped<GetDueReviewQueueHandler>();
@@ -252,16 +183,12 @@ public static class DependencyInjection
 
     public static IServiceCollection AddVerificationDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor("verify.headless", "verify.static"));
         services.AddScoped<VerifyWebAppHandler>();
         return services;
     }
 
     public static IServiceCollection AddAgentBridgeDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor("prime.agentsMd", "prime.prompt"));
         services.AddScoped<ExportWorkspaceDocsHandler>();
         services.AddScoped<BuildAgentPromptHandler>();
         services.AddScoped<GetToolchainStatusHandler>();
@@ -287,14 +214,6 @@ public static class DependencyInjection
         services.AddScoped<BatchApplyPdfItemsHandler>();
         services.AddScoped<UnpackPdfToSessionHandler>();
         services.AddScoped<ResolvePdfCitationTargetHandler>();
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "batch.atomic",
-                "pdf.applySpec",
-                "pdf.batchApply",
-                "pdf.unpackSession",
-                "pdf.resolveCitation",
-                "review.reconcile"));
         services.AddSingleton<ISchemaTopicContributor, ReviewSchemaTopicContributor>();
         services.AddScoped<IExternalSessionPreviewProvider, WorkspaceExternalSessionPreviewProvider>();
         services.AddScoped<IPackageWorkspaceStore, WorkspacePackageStoreAdapter>();

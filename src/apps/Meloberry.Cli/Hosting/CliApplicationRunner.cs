@@ -24,8 +24,31 @@ public static class CliServiceRegistration
         new ReviewCliCommand()
     ];
 
+    private sealed class CliCommandCapabilityContributor(IEnumerable<CliCommand> commands) : IEngineCapabilityContributor
+    {
+        public IEnumerable<string> GetCapabilities()
+        {
+            foreach (var cmd in commands)
+            {
+                var verb = cmd.Descriptor.Verb;
+                var subs = cmd.Descriptor.Subcommands;
+                if (subs is { Count: > 0 })
+                {
+                    foreach (var sub in subs.Keys)
+                        yield return $"{verb}.{sub.Replace(' ', '.')}";
+                }
+                else
+                {
+                    yield return verb;
+                }
+            }
+        }
+    }
+
     public static IServiceCollection AddCli(this IServiceCollection services)
     {
+        services.AddSingleton<IEngineCapabilityContributor>(sp =>
+            new CliCommandCapabilityContributor(sp.GetServices<CliCommand>()));
         services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(sp =>
             new AssemblyHostMetadataProvider(
                 typeof(CliApplicationRunner).Assembly,

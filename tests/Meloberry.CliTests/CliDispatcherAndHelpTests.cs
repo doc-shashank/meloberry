@@ -359,6 +359,41 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.True(File.Exists(Path.Combine(workbenchDir, ".meloberry-session")));
         Assert.True(File.Exists(Path.Combine(workbenchDir, "AGENTS.md")));
     }
+
+    [Fact]
+    public async Task VersionJson_CapabilitiesMatchLiveRegisteredCliCommandsOnly()
+    {
+        var console = new TestConsole();
+        var exit = await CliApplicationRunner.ExecuteAsync(["--version", "--json"], console, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, exit);
+
+        using var doc = JsonDocument.Parse(console.StandardOutput);
+        var caps = doc.RootElement
+            .GetProperty("data")
+            .GetProperty("capabilities")
+            .EnumerateArray()
+            .Select(e => e.GetString()!)
+            .ToArray();
+
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        var expected = sp.GetServices<CliCommand>()
+            .SelectMany(cmd => cmd.Descriptor.Subcommands is { Count: > 0 } subs
+                ? subs.Keys.Select(s => $"{cmd.Descriptor.Verb}.{s.Replace(' ', '.')}")
+                : [cmd.Descriptor.Verb])
+            .OrderBy(c => c, StringComparer.Ordinal)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(expected, caps);
+        Assert.Contains("session.save", caps);
+        Assert.Contains("pdf.runtime.status", caps);
+        Assert.Contains("pkg.open-for-edit", caps);
+        Assert.DoesNotContain("spec.icons", caps);
+        Assert.DoesNotContain("batch.atomic", caps);
+        Assert.DoesNotContain("layout.get", caps);
+        Assert.DoesNotContain("media.upload", caps);
+        Assert.DoesNotContain("pdf.index", caps);
+    }
 }
 
 public sealed class CliDescriptorContractTests : IDisposable

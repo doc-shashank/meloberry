@@ -540,32 +540,26 @@ public sealed class KernelHardeningTests : IDisposable
         Assert.Contains("SessionAssetLinks", tables);
     }
 
-    [Fact]
-    public void AssemblyHostMetadataProvider_AggregatesSortedCapabilitiesIncludingNativePdf()
+    private sealed class TestCapabilityContributor(params string[] items) : IEngineCapabilityContributor
     {
-        var services = new ServiceCollection();
-        services.AddApplication();
-        services.AddInfrastructure(o => o.AppDataDirectory = SubDir("caps_appdata"));
+        public IEnumerable<string> GetCapabilities() => items;
+    }
 
-        using var sp = services.BuildServiceProvider();
-        var meta = sp.GetRequiredService<IHostMetadataProvider>().GetMetadata();
+    [Fact]
+    public void AssemblyHostMetadataProvider_AggregatesSortedDistinctCapabilitiesFromContributors()
+    {
+        var provider = new AssemblyHostMetadataProvider(
+            typeof(KernelHardeningTests).Assembly,
+            "mby-test",
+            [
+                new TestCapabilityContributor("review.ingest", "build", "session.save"),
+                new TestCapabilityContributor("session.save", "pdf.extract", "  ")
+            ]);
+        var meta = provider.GetMetadata();
 
         Assert.NotNull(meta.Capabilities);
         var caps = meta.Capabilities!;
-        Assert.Equal(caps.OrderBy(c => c, StringComparer.Ordinal).ToArray(), caps);
-        Assert.Equal(caps.Distinct(StringComparer.Ordinal).Count(), caps.Count);
-
-        Assert.Contains("session.save", caps);
-        Assert.Contains("batch.atomic", caps);
-        Assert.Contains("review.ingest", caps);
-        Assert.Contains("pdf.index", caps);
-        Assert.Contains("pdf.extract", caps);
-        Assert.Contains("pdf.text", caps);
-        Assert.Contains("pdf.unpack", caps);
-        Assert.Contains("pdf.render", caps);
-        Assert.Contains("pdf.masks", caps);
-        Assert.Contains("pdf.model", caps);
-        Assert.Contains("pdf.runtime", caps);
+        Assert.Equal(["build", "pdf.extract", "review.ingest", "session.save"], caps);
     }
 
     [Fact]

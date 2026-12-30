@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Meloberry.Application.Kernel;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
 using Meloberry.GuiTests.Support;
@@ -62,5 +63,18 @@ public sealed class GuiStructuralInvariantsTests
         var html = GuiTestHost.ReadGuiWebAsset("index.html");
         Assert.Contains("topbarAnalyticsBadge", html, StringComparison.Ordinal);
         Assert.Contains("settingsModal", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HostMetadataCapabilities_MatchLiveRegisteredRpcMethods()
+    {
+        using var host = GuiTestHost.Create();
+        var caps = host.Provider.GetRequiredService<IHostMetadataProvider>().GetMetadata().Capabilities!;
+        var expected = host.Router.RegisteredMethods.OrderBy(m => m, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(expected, caps);
+        Assert.Contains("lansync.status", caps);
+        Assert.DoesNotContain("spec.icons", caps);
+        Assert.DoesNotContain("batch.atomic", caps);
     }
 }

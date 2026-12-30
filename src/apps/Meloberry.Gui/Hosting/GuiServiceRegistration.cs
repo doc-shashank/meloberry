@@ -19,6 +19,11 @@ public sealed class GuiHostOptions
 
 public static class GuiServiceRegistration
 {
+    private sealed class GuiRpcCapabilityContributor(IEnumerable<RpcControllerRegistration> registrations) : IEngineCapabilityContributor
+    {
+        public IEnumerable<string> GetCapabilities() => registrations.SelectMany(r => r.Methods);
+    }
+
     public static IServiceCollection AddMeloberryGui(
         this IServiceCollection services,
         Action<GuiHostOptions>? configure = null)
@@ -41,6 +46,8 @@ public static class GuiServiceRegistration
 
         services.AddMutableWorkingDirectory(options.InitialWorkspaceDirectory);
 
+        services.AddSingleton<IEngineCapabilityContributor>(sp =>
+            new GuiRpcCapabilityContributor(sp.GetServices<RpcControllerRegistration>()));
         services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(sp =>
             new AssemblyHostMetadataProvider(
                 typeof(GuiServiceRegistration).Assembly,
