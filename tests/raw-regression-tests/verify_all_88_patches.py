@@ -7,6 +7,7 @@ with MBY_* env vars sanitized so %LOCALAPPDATA%\\Meloberry is never mutated.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import shutil
@@ -21,13 +22,43 @@ from pathlib import Path
 from typing import Any
 
 BENCH_DIR = Path(__file__).resolve().parent
-MBY_EXE = (BENCH_DIR.parent / "Project" / "app" / "meloberry" / "mby.exe").resolve()
-PDF_DIR = BENCH_DIR / "qa_sandbox_agent5" / "qa_pdf_run1" / "pdfs"
-SYNTHETIC_PDF = PDF_DIR / "synthetic_valid.pdf"
-CORRUPT_PDF = PDF_DIR / "corrupt_truncated.pdf"
+PROJECT_DIR = BENCH_DIR.parent.parent
+MBY_EXE = Path(os.environ.get("MBY_EXE") or (PROJECT_DIR / "app" / "meloberry" / "mby.exe")).resolve()
+_FIXTURE_TEMP_DIR = Path(tempfile.mkdtemp(prefix="mby_verify88_fixtures_"))
+SYNTHETIC_PDF = _FIXTURE_TEMP_DIR / "synthetic_valid.pdf"
+CORRUPT_PDF = _FIXTURE_TEMP_DIR / "corrupt_truncated.pdf"
+
+
+def _write_self_contained_pdf_fixtures() -> None:
+    """Create minimal valid and corrupt PDF fixtures inside a temp directory."""
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+        b"4 0 obj\n<< /Length 56 >>\nstream\nBT /F1 14 Tf 72 720 Td (Meloberry Synthetic Test Page) Tj ET\nendstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in objects:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    SYNTHETIC_PDF.write_bytes(bytes(buf))
+    CORRUPT_PDF.write_bytes(b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages")
+
+
+_write_self_contained_pdf_fixtures()
+atexit.register(lambda: shutil.rmtree(_FIXTURE_TEMP_DIR, ignore_errors=True))
 
 if not MBY_EXE.exists():
-    print(f"FATAL: mby.exe not found at {MBY_EXE}", file=sys.stderr)
+    print(f"FATAL: mby.exe not found at {MBY_EXE} (set MBY_EXE env var or publish desktop first)", file=sys.stderr)
     sys.exit(2)
 
 

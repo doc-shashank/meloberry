@@ -10,6 +10,7 @@
   "scripts": {
     "lint": "biome check --config-path=biome.json ../../src/core/Meloberry.Infrastructure/WebApp/RuntimeAssets ../../src/core/Meloberry.Infrastructure/Layouts/Assets/LayoutEditor",
     "lint:fix": "biome check --write --config-path=biome.json ../../src/core/Meloberry.Infrastructure/WebApp/RuntimeAssets ../../src/core/Meloberry.Infrastructure/Layouts/Assets/LayoutEditor",
+    "test": "node --test tests/*.test.mjs",
     "build": "node build-assets.mjs --out ../../artifacts/web-min-check"
   },
   "devDependencies": {

@@ -141,6 +141,9 @@ jobs:
       - name: Run Biome lint
         run: npm --prefix tools/frontend run lint
 
+      - name: Run frontend JS unit tests
+        run: npm --prefix tools/frontend test
+
   build-and-test:
     name: Build & Test (.NET 10 Windows)
     runs-on: windows-latest

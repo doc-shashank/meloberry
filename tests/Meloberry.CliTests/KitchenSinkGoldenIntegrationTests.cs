@@ -32,7 +32,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task KitchenSink_All19Specs_BuildVerifyPackageRoundTrip_And_UiBuilders_HoldGoldenInvariants()
+    public async Task KitchenSink_All18Specs_BuildVerifyPackageRoundTrip_And_UiBuilders_HoldGoldenInvariants()
     {
         var ws = _fx.SubDir("kitchen_ws");
         await SeedKitchenSinkWorkspaceAsync(ws);
