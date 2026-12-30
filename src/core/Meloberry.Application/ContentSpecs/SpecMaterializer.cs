@@ -90,7 +90,15 @@ public static class SpecMaterializer
         return await LoadRelabelBoxesFromFileAsync(sidecarRes.Value, rawMasksPath, include, fileReader, cancellationToken);
     }
 
-    private static async Task<Result<IReadOnlyList<DiagramHotspot>>> LoadDiagramHotspotsFromFileAsync(
+    private sealed record ResolvedDiagramSidecar(
+        IReadOnlyList<DiagramHotspot> Hotspots,
+        IReadOnlyList<IReadOnlyList<double>>? AvoidRects);
+
+    private sealed record ResolvedRelabelSidecar(
+        IReadOnlyList<RelabelBox> Boxes,
+        IReadOnlyList<IReadOnlyList<double>>? AvoidRects);
+
+    private static async Task<Result<ResolvedDiagramSidecar>> LoadDiagramSidecarWithAvoidAsync(
         string sidecarFullPath,
         IReadOnlyList<DiagramHotspot>? rawHotspots,
         ISidecarFileReader fileReader,
@@ -106,7 +114,51 @@ public static class SpecMaterializer
             .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty, h.Masks))
             .ToList();
 
-        return PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
+        var resolved = PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
+        if (!resolved.IsSuccess)
+            return resolved.Error!;
+
+        var avoid = PayloadRules.ComputeUnmaskedAvoidRects(
+            boxesRes.Value,
+            resolved.Value.SelectMany(h => h.EffectiveRects));
+        return new ResolvedDiagramSidecar(resolved.Value, avoid);
+    }
+
+    private static async Task<Result<IReadOnlyList<DiagramHotspot>>> LoadDiagramHotspotsFromFileAsync(
+        string sidecarFullPath,
+        IReadOnlyList<DiagramHotspot>? rawHotspots,
+        ISidecarFileReader fileReader,
+        CancellationToken cancellationToken)
+    {
+        var res = await LoadDiagramSidecarWithAvoidAsync(sidecarFullPath, rawHotspots, fileReader, cancellationToken);
+        return res.IsSuccess ? Result<IReadOnlyList<DiagramHotspot>>.Success(res.Value.Hotspots) : res.Error!;
+    }
+
+    private static async Task<Result<ResolvedRelabelSidecar>> LoadRelabelSidecarWithAvoidAsync(
+        string sidecarFullPath,
+        string rawMasksPath,
+        IReadOnlyList<RelabelIncludeEntry>? include,
+        ISidecarFileReader fileReader,
+        CancellationToken cancellationToken)
+    {
+        var rawSidecar = await fileReader.ReadAllTextAsync(sidecarFullPath, cancellationToken);
+        var allBoxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar);
+        if (!allBoxesRes.IsSuccess)
+            return allBoxesRes.Error!;
+
+        var boxesRes = include is { Count: > 0 }
+            ? PayloadRules.ParseMaskSidecarJson(rawSidecar, include)
+            : allBoxesRes;
+        if (!boxesRes.IsSuccess)
+            return boxesRes.Error!;
+
+        if (include is { Count: > 0 } && boxesRes.Value.Count == 0)
+            return new Error("Relabel.IncludeMatchedNoBoxes", $"Relabel 'include' filter matched 0 boxes in sidecar '{rawMasksPath}'.", ErrorType.Validation);
+
+        var avoid = PayloadRules.ComputeUnmaskedAvoidRects(
+            allBoxesRes.Value,
+            boxesRes.Value.SelectMany(b => b.EffectiveRects));
+        return new ResolvedRelabelSidecar(boxesRes.Value, avoid);
     }
 
     private static async Task<Result<IReadOnlyList<RelabelBox>>> LoadRelabelBoxesFromFileAsync(
@@ -116,15 +168,8 @@ public static class SpecMaterializer
         ISidecarFileReader fileReader,
         CancellationToken cancellationToken)
     {
-        var rawSidecar = await fileReader.ReadAllTextAsync(sidecarFullPath, cancellationToken);
-        var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar, include);
-        if (!boxesRes.IsSuccess)
-            return boxesRes.Error!;
-
-        if (include is { Count: > 0 } && boxesRes.Value.Count == 0)
-            return new Error("Relabel.IncludeMatchedNoBoxes", $"Relabel 'include' filter matched 0 boxes in sidecar '{rawMasksPath}'.", ErrorType.Validation);
-
-        return Result<IReadOnlyList<RelabelBox>>.Success(boxesRes.Value);
+        var res = await LoadRelabelSidecarWithAvoidAsync(sidecarFullPath, rawMasksPath, include, fileReader, cancellationToken);
+        return res.IsSuccess ? Result<IReadOnlyList<RelabelBox>>.Success(res.Value.Boxes) : res.Error!;
     }
 
     public static async Task CollectInMemoryEntitiesAsync(
@@ -202,13 +247,19 @@ public static class SpecMaterializer
                                     "Extract or copy the .meta.json file into ./assets/."));
                                 continue;
                             }
-                            var resolved = await LoadDiagramHotspotsFromFileAsync(sidecarFull, parsedDiag.Hotspots, fileReader, cancellationToken);
+                            var resolved = await LoadDiagramSidecarWithAvoidAsync(sidecarFull, parsedDiag.Hotspots, fileReader, cancellationToken);
                             if (!resolved.IsSuccess)
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, resolved.Error!.Code, resolved.Error!.Description, resolved.Error!.Hint));
                                 continue;
                             }
-                            payloadJson = PayloadCodec.Serialize(parsedDiag with { ImagePath = imgPath ?? string.Empty, Hotspots = resolved.Value, MasksPath = null });
+                            payloadJson = PayloadCodec.Serialize(parsedDiag with
+                            {
+                                ImagePath = imgPath ?? string.Empty,
+                                Hotspots = resolved.Value.Hotspots,
+                                MasksPath = null,
+                                AvoidRects = resolved.Value.AvoidRects
+                            });
                         }
                         else if (parsedDiag.Hotspots is { Count: > 0 } &&
                                  parsedDiag.Hotspots.Any(h => h is not null && h.Rects is { Count: > 0 } && (h.Rect is null || h.Rect.Count != 4)))
@@ -329,7 +380,7 @@ public static class SpecMaterializer
             return null;
         }
 
-        var boxesRes = await LoadRelabelBoxesFromFileAsync(sidecarFull, parsedRel.MasksPath, parsedRel.Include, fileReader, cancellationToken);
+        var boxesRes = await LoadRelabelSidecarWithAvoidAsync(sidecarFull, parsedRel.MasksPath, parsedRel.Include, fileReader, cancellationToken);
         if (!boxesRes.IsSuccess)
         {
             issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
@@ -340,9 +391,10 @@ public static class SpecMaterializer
         return PayloadCodec.Serialize(parsedRel with
         {
             ImagePath = imgPath,
-            Boxes = boxesRes.Value,
+            Boxes = boxesRes.Value.Boxes,
             MasksPath = null,
-            Include = null
+            Include = null,
+            AvoidRects = boxesRes.Value.AvoidRects
         });
     }
 
@@ -493,17 +545,21 @@ public static class SpecMaterializer
         CancellationToken cancellationToken = default)
     {
         IReadOnlyList<DiagramHotspot> hotspots = parsed.Hotspots ?? [];
+        IReadOnlyList<IReadOnlyList<double>>? avoidRects = parsed.AvoidRects;
         if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
         {
-            var resolvedHotspots = await ResolveDiagramHotspotsFromSidecarAsync(
+            var sidecarRes = ResolveConfinedSidecarFile(
                 parsed.MasksPath,
-                hotspots,
                 componentAssetDirectory,
                 sidecarFileReader,
                 specRootDirectory,
-                cancellationToken: cancellationToken);
-            if (!resolvedHotspots.IsSuccess) return resolvedHotspots.Error!;
-            hotspots = resolvedHotspots.Value;
+                specLabel: "Diagram-explore",
+                errorPrefix: "DiagramExplore");
+            if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
+            var resolvedSidecar = await LoadDiagramSidecarWithAvoidAsync(sidecarRes.Value, hotspots, sidecarFileReader, cancellationToken);
+            if (!resolvedSidecar.IsSuccess) return resolvedSidecar.Error!;
+            hotspots = resolvedSidecar.Value.Hotspots;
+            avoidRects = resolvedSidecar.Value.AvoidRects;
         }
         else
         {
@@ -527,7 +583,8 @@ public static class SpecMaterializer
             string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
             string.IsNullOrWhiteSpace(parsed.Caption) ? null : parsed.Caption.Trim(),
             hotspots,
-            MasksPath: null));
+            MasksPath: null,
+            AvoidRects: avoidRects));
     }
 
     /// <summary>
@@ -804,17 +861,26 @@ public static class SpecMaterializer
             }
 
             IReadOnlyList<RelabelBox> resolvedBoxes;
+            IReadOnlyList<IReadOnlyList<double>>? avoidRects = parsed.AvoidRects;
             if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
             {
-                var boxesRes = await ResolveRelabelBoxesFromSidecarAsync(
+                var sidecarRes = ResolveConfinedSidecarFile(
                     parsed.MasksPath,
-                    parsed.Include,
                     componentAssetDirectory,
                     sidecarFileReader,
                     specRootDirectory,
-                    cancellationToken: cancellationToken);
+                    specLabel: "Relabel",
+                    errorPrefix: "Relabel");
+                if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
+                var boxesRes = await LoadRelabelSidecarWithAvoidAsync(
+                    sidecarRes.Value,
+                    parsed.MasksPath,
+                    parsed.Include,
+                    sidecarFileReader,
+                    cancellationToken);
                 if (!boxesRes.IsSuccess) return boxesRes.Error!;
-                resolvedBoxes = boxesRes.Value;
+                resolvedBoxes = boxesRes.Value.Boxes;
+                avoidRects = boxesRes.Value.AvoidRects;
             }
             else
             {
@@ -852,7 +918,8 @@ public static class SpecMaterializer
                 parsed.CaseSensitive,
                 string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
                 MasksPath: null,
-                Include: null));
+                Include: null,
+                AvoidRects: avoidRects));
         }
 
         if (qType == QuestionType.Classify)

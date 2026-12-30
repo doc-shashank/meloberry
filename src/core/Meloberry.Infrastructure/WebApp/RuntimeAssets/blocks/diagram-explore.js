@@ -66,7 +66,7 @@
       stage.appendChild(badgeEl);
       return { id: idx, rects, rectEls, badgeEl };
     });
-    callout = MBY.helpers.createCalloutOverlay(stage, frame, img, overlayItems);
+    callout = MBY.helpers.createCalloutOverlay(stage, frame, img, overlayItems, { avoidRects: diag.avoidRects || [] });
     wrap.appendChild(stage);
 
     if (diag.captionHtml) {

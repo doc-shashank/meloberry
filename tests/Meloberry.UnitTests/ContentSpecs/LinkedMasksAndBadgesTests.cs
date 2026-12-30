@@ -159,4 +159,21 @@ public sealed class LinkedMasksAndBadgesTests
         Assert.NotNull(slide.Relabel.Boxes[1].Rects);
         Assert.Equal(2, slide.Relabel.Boxes[1].Rects!.Count);
     }
+
+    [Fact]
+    public void ComputeUnmaskedAvoidRects_ReturnsOnlyUnselectedSidecarTextBoxes()
+    {
+        var allBoxes = PayloadRules.ParseMaskSidecarJson(VirchowSidecarJson).Value;
+        var selected = PayloadRules.ParseMaskSidecarJson(
+            VirchowSidecarJson,
+            [new RelabelIncludeEntry("Stasis", ["Stasis", "(e.g., atrial fibrilation, bed rest)"])]).Value;
+
+        var avoid = PayloadRules.ComputeUnmaskedAvoidRects(
+            allBoxes,
+            selected.SelectMany(b => b.EffectiveRects));
+
+        Assert.NotNull(avoid);
+        // 5 total boxes in VirchowSidecarJson minus 2 used by Stasis = 3 unmasked text boxes to avoid
+        Assert.Equal(3, avoid!.Count);
+    }
 }

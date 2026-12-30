@@ -118,7 +118,8 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         bool CaseSensitive,
         string? Explanation,
         string? MasksPath = null,
-        IReadOnlyList<RelabelIncludeEntry>? Include = null);
+        IReadOnlyList<RelabelIncludeEntry>? Include = null,
+        IReadOnlyList<IReadOnlyList<double>>? AvoidRects = null);
 
     public static partial class PayloadRules
     {
@@ -159,6 +160,30 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             box is not null &&
             !string.IsNullOrWhiteSpace(box.Label) &&
             HasValidRelabelBoxBounds(box);
+
+        public static IReadOnlyList<IReadOnlyList<double>>? ComputeUnmaskedAvoidRects(
+            IReadOnlyList<RelabelBox> allSidecarBoxes,
+            IEnumerable<IReadOnlyList<double>> activeRects)
+        {
+            if (allSidecarBoxes.Count == 0)
+                return null;
+
+            var active = activeRects.Where(r => r is { Count: 4 }).ToList();
+            var avoid = new List<IReadOnlyList<double>>();
+            foreach (var box in allSidecarBoxes)
+            {
+                if (box.Rect is not { Count: 4 })
+                    continue;
+                bool isUsed = active.Any(a =>
+                    Math.Abs(a[0] - box.Rect[0]) < 1e-4 &&
+                    Math.Abs(a[1] - box.Rect[1]) < 1e-4 &&
+                    Math.Abs(a[2] - box.Rect[2]) < 1e-4 &&
+                    Math.Abs(a[3] - box.Rect[3]) < 1e-4);
+                if (!isUsed)
+                    avoid.Add(box.Rect);
+            }
+            return avoid.Count > 0 ? avoid : null;
+        }
 
         public static Result<IReadOnlyList<RelabelBox>> ParseMaskSidecarJson(
             string rawJson,

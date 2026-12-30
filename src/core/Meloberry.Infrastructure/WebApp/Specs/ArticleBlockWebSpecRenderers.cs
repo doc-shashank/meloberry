@@ -136,13 +136,17 @@ internal sealed class DiagramExploreWebSpecRenderer : IWebSpecRenderer
                         ? h.Rects.Where(r => r is { Count: 4 }).Select(r => r.ToList()).ToList()
                         : null))
                 .ToList();
+            var avoidRects = dp.AvoidRects is { Count: > 0 }
+                ? dp.AvoidRects.Where(r => r is { Count: 4 }).Select(r => r.ToList()).ToList()
+                : null;
             diagModel = new DiagramExploreRenderModel(
                 imgPath,
                 dp.Title,
                 ctx.RenderOptionalTitleHtml(dp.Title),
                 !string.IsNullOrWhiteSpace(dp.Caption) ? ctx.RenderSafeMarkdownHtml(dp.Caption) : null,
                 b.Alt,
-                hotspots);
+                hotspots,
+                avoidRects is { Count: > 0 } ? avoidRects : null);
         }
         return new ArticleBlockRenderModel(
             b.Id, "diagram-explore", null, ctx.EncodeAssetPath(b.ImagePath),

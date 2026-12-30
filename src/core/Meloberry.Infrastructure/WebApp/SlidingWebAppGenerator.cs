@@ -1404,7 +1404,8 @@ public sealed partial class SlidingWebAppGenerator(
         bool CaseSensitive,
         List<RelabelBoxRenderModel> Boxes,
         List<string> Distractors,
-        string? ExplanationHtml);
+        string? ExplanationHtml,
+        List<List<double>>? AvoidRects = null);
     internal sealed record DiagramHotspotRenderModel(
         int Index,
         string Label,
@@ -1414,7 +1415,14 @@ public sealed partial class SlidingWebAppGenerator(
         double W,
         double H,
         List<List<double>>? Rects = null);
-    internal sealed record DiagramExploreRenderModel(string ImagePath, string? Title, string? TitleHtml, string? CaptionHtml, string? Alt, List<DiagramHotspotRenderModel> Hotspots);
+    internal sealed record DiagramExploreRenderModel(
+        string ImagePath,
+        string? Title,
+        string? TitleHtml,
+        string? CaptionHtml,
+        string? Alt,
+        List<DiagramHotspotRenderModel> Hotspots,
+        List<List<double>>? AvoidRects = null);
     internal sealed record RevealStepRenderModel(int Index, string HeadingHtml, string BodyHtml);
     internal sealed record RevealBlockRenderModel(string? Title, string? TitleHtml, bool ShowFirst, List<RevealStepRenderModel> Steps);
     internal sealed record ClassifyBucketRenderModel(int BucketId, string NameHtml);

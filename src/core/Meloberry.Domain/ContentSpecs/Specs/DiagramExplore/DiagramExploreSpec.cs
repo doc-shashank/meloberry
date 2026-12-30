@@ -26,7 +26,8 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string? Title,
         string? Caption,
         IReadOnlyList<DiagramHotspot> Hotspots,
-        string? MasksPath = null);
+        string? MasksPath = null,
+        IReadOnlyList<IReadOnlyList<double>>? AvoidRects = null);
 
     public sealed record DiagramHotspotAnnotation(
         string Label,

@@ -203,6 +203,9 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
             .ToList();
         var promptHtml = !string.IsNullOrWhiteSpace(rel.Prompt) ? ctx.RenderSafeMarkdownHtml(rel.Prompt) : null;
         var expHtml = !string.IsNullOrWhiteSpace(rel.Explanation) ? ctx.RenderSafeMarkdownHtml(rel.Explanation) : null;
+        var avoidRects = rel.AvoidRects is { Count: > 0 }
+            ? rel.AvoidRects.Where(r => r is { Count: 4 }).Select(r => r.ToList()).ToList()
+            : null;
         return new SlideRenderModel(question.Id, "relabel", mergedLayout, null, null, null, null,
             Relabel: new RelabelRenderModel(
                 ctx.EncodeAssetPath(rel.ImagePath) ?? string.Empty,
@@ -213,7 +216,8 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
                 rel.CaseSensitive,
                 boxes,
                 (rel.Distractors ?? []).ToList(),
-                expHtml),
+                expHtml,
+                avoidRects is { Count: > 0 } ? avoidRects : null),
             RefKey: question.RefKey);
     }
 

@@ -126,7 +126,7 @@
       return { id: b.index, rects, rectEls, badgeEl };
     });
 
-    callout = MBY.helpers.createCalloutOverlay(stage, frame, img, overlayItems);
+    callout = MBY.helpers.createCalloutOverlay(stage, frame, img, overlayItems, { avoidRects: rel.avoidRects || [] });
 
     if (mode === 'reveal') {
       const revAllBtn = mk('button', 'mby-relabel-tool-btn', 'Reveal All'); revAllBtn.type = 'button';
