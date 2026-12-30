@@ -17,14 +17,16 @@ public sealed class PresetCliCommand : CliCommand
         {
             ["list"] = new(
                 Usage: "preset list",
-                Description: "Lists built-in and custom workflow presets (compact metadata unless --verbose).",
+                Summary: "List built-in and custom workflow presets.",
+                Description: "Lists available built-in and custom study workflow presets.\nReturns compact metadata (ID, name, counts, topics) by default, or full blueprints with --verbose.",
                 Examples: ["mby preset list --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet,
                 MaxArgs: 0),
             ["show"] = new(
                 Usage: "preset show <presetId>",
-                Description: "Prints the full component/spec blueprint for a single preset.",
+                Summary: "Print the full component and item blueprint for a preset.",
+                Description: "Outputs the complete component and content-type structure for a single preset ID.",
                 Examples: ["mby preset show session-standard-study --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet,
@@ -32,12 +34,13 @@ public sealed class PresetCliCommand : CliCommand
                 MaxArgs: 1),
             ["apply"] = new(
                 Usage: "preset apply (<presetId> | --file <file.mbypreset>) [sessionId] [--comp <componentId>] [--force]",
-                Description: "Replaces items in scope with empty PendingSpecs placeholders (destructive on authored content; requires --force, else exit 4).",
-                OptionsHelp:
+                Summary: "Apply a preset blueprint to a session or component (destructive with --force).",
+                Description: "Replaces items in the target session (or component with --comp) with empty starter placeholders from the preset.\nOverwriting existing authored content is destructive and requires --force (otherwise exits 4).",
+                Options:
                 [
-                    "--file <path>  Apply a '.mbypreset' file instead of a library preset ID.",
-                    "--comp <id>    Target component ID for a component-scoped '.mbypreset'.",
-                    "--force        Overwrite existing authored content (destructive)."
+                    new("--file <path>", "Apply a '.mbypreset' file instead of a library preset ID."),
+                    new("--comp <id>", "Target component ID when applying a component-scoped '.mbypreset'."),
+                    new("--force", "Allow destructive overwrite of existing authored content.")
                 ],
                 Examples:
                 [
@@ -50,17 +53,17 @@ public sealed class PresetCliCommand : CliCommand
                 MaxArgs: 2),
             ["import"] = new(
                 Usage: "preset import (<file.mbypreset|-> | --from-session <sessionId>) [--name <name>] [--desc <desc>]",
-                Description: "Validates and imports a workflow preset into the library from a file, stdin ('-'), or an existing session.",
-                OptionsHelp:
+                Summary: "Import a workflow preset from a file, stdin, or an existing session.",
+                Description: "Validates and saves a workflow preset into the library from a '.mbypreset' file, stdin ('-'), or an existing session's structure.\nReturns the saved preset ID and summary.",
+                Options:
                 [
-                    "--from-session <id>  Extract a structural blueprint from an existing session (strips authored content).",
-                    "--name <text>        Override preset display name (max 120 chars).",
-                    "--desc <text>        Override preset description (pass empty string to clear)."
+                    new("--from-session <id>", "Extract a structural blueprint from an existing session without copying authored text."),
+                    new("--name <text>", "Override the preset display name (max 120 characters)."),
+                    new("--desc <text>", "Override the preset description (pass an empty string to clear).")
                 ],
                 Examples:
                 [
                     "mby preset import ./blueprint.mbypreset --json",
-                    "mby preset import - --json",
                     "mby preset import --from-session Session_2026... --name \"Cardiology Blueprint\" --json"
                 ],
                 AllowedFlagOptions: EmptySet,
@@ -70,14 +73,15 @@ public sealed class PresetCliCommand : CliCommand
                 MaxArgs: 1),
             ["export"] = new(
                 Usage: "preset export [sessionId] -o, --out <file.mbypreset> [--comp <componentId>] [--name <name>] [--desc <desc>] [--save]",
-                Description: "Exports a session (or single component with --comp) as a '.mbypreset' blueprint.",
-                OptionsHelp:
+                Summary: "Export a session or component structure as a .mbypreset file.",
+                Description: "Exports a saved session (or a single component with --comp) as a reusable '.mbypreset' blueprint file.\nReturns the written file path and preset summary.",
+                Options:
                 [
-                    "-o, --out <path>  Output '.mbypreset' file path (required).",
-                    "--comp <id>       Export a single component preset instead of a full workflow preset.",
-                    "--name <text>     Override exported preset name.",
-                    "--desc <text>     Override exported preset description.",
-                    "--save            Also save the exported workflow preset into the local library."
+                    new("-o, --out <path>", "Destination '.mbypreset' file path (required)."),
+                    new("--comp <id>", "Export only the specified component as a component preset."),
+                    new("--name <text>", "Override the exported preset display name."),
+                    new("--desc <text>", "Override the exported preset description."),
+                    new("--save", "Also save the exported workflow preset into the local preset library.")
                 ],
                 Examples:
                 [
@@ -91,7 +95,8 @@ public sealed class PresetCliCommand : CliCommand
                 MaxArgs: 1),
             ["rm"] = new(
                 Usage: "preset rm <presetId>",
-                Description: "Deletes a custom preset from the local library (built-in presets are protected).",
+                Summary: "Delete a custom preset from the library.",
+                Description: "Removes a custom preset by ID from the library (built-in presets cannot be deleted).\nReturns the removed preset ID.",
                 Examples: ["mby preset rm custom-cardio-blueprint --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet,
@@ -103,33 +108,12 @@ public sealed class PresetCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "preset",
             Usage: UsageText,
-            Description: "Manages validated workflow and component presets (.mbypreset); 'apply' is destructive on authored content unless --force is passed.",
+            Summary: "List, inspect, import, export, apply, and remove workflow presets.",
+            Description: "Manages reusable study workflow and component blueprints (.mbypreset) for scaffolding sessions.\nBuilt-in presets are read-only; inspect the preset format via 'mby spec preset --json'.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearableDesc,
-            Prerequisites: "Inspect schema via 'mby spec preset --json'. Built-in presets are read-only.",
-            OptionsHelp:
-            [
-                "--file <path>        '.mbypreset' file path for 'apply'.",
-                "--comp <id>          Target component ID for 'apply' or 'export'.",
-                "--force              Allow destructive overwrite of authored content on 'apply'.",
-                "--from-session <id>  Source session ID for 'import'.",
-                "-o, --out <path>     Output '.mbypreset' path for 'export'.",
-                "--name <text>        Preset name override for 'import' or 'export'.",
-                "--desc <text>        Preset description override for 'import' or 'export'.",
-                "--save               Also save exported workflow preset to the library on 'export'."
-            ],
-            Examples:
-            [
-                "mby preset list --json",
-                "mby preset show session-standard-study --json",
-                "mby preset import --from-session Session_2026... --name \"My Blueprint\" --json",
-                "mby preset import ./blueprint.mbypreset --json",
-                "mby preset apply session-standard-study Session_2026... --json",
-                "mby preset export Session_2026... -o ./blueprint.mbypreset --json",
-                "mby preset rm custom-my-blueprint --json"
-            ],
             Subcommands: SubcommandDocs))
     {
     }

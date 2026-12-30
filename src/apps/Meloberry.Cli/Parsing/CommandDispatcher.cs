@@ -17,6 +17,20 @@ public sealed class CommandDispatcher(
     private static readonly HashSet<string> GlobalFlagOptionSet = new(GlobalFlagOptions, StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> EmptyOptionSet = new(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly IReadOnlyList<OptionHelp> GlobalOptionsHelp =
+    [
+        new("--json", "Emit structured JSON output."),
+        new("--app-data <dir>", "Use a custom data directory instead of the default location."),
+        new("--app-data-temp <dir>", "Use a temporary data directory while reusing installed PDF models."),
+        new("--quiet", "Emit minimal summary output."),
+        new("--verbose", "Emit expanded detail output."),
+        new("-h, --help", "Show help for mby, a command, or a subcommand."),
+        new("-v, --version", "Show CLI version, runtime, and capabilities.")
+    ];
+
+    private const string RootOverview =
+        "Author, validate, build, package, and review interactive Meloberry study sessions.";
+
     private readonly Dictionary<string, CliCommand> _commands =
         commands.ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
 
@@ -70,7 +84,7 @@ public sealed class CommandDispatcher(
 
             jsonMode = globals.Json;
 
-            if (showVersion && (showHelp || string.Equals(verb, "help", StringComparison.OrdinalIgnoreCase)))
+            if (showVersion && showHelp)
             {
                 return CliResultExtensions.WriteValidationError(
                     console,
@@ -81,82 +95,39 @@ public sealed class CommandDispatcher(
 
             if (showVersion)
             {
-                var versionPositional = new List<string>();
-                if (!string.IsNullOrWhiteSpace(verb) && !string.Equals(verb, "version", StringComparison.OrdinalIgnoreCase))
-                    versionPositional.Add(verb);
-                versionPositional.AddRange(positional);
-
-                var versionCommand = _commands["version"];
-                if (TryValidateCommandOptions(versionCommand, versionPositional, named, console, globals.Json, out var verOptExit))
-                    return verOptExit;
-                return await InvokeCommandAsync(versionCommand, console, globals, versionPositional, named, cancellationToken);
-            }
-
-            if (string.Equals(verb, "help", StringComparison.OrdinalIgnoreCase))
-            {
-                if (named.Count > 0)
-                    return CliResultExtensions.WriteValidationError(console, "Cli.UnsupportedOption", $"Unknown option '--{named.Keys.First()}' for 'help'.", globals.Json);
-                if (positional.Count == 0)
-                {
-                    WriteGlobalHelp(_commands.Values, console, globals.Json);
-                    return ExitCodes.Success;
-                }
-
-                if (!_commands.TryGetValue(positional[0], out var helpTarget))
+                if (!string.IsNullOrWhiteSpace(verb) || positional.Count > 0)
                 {
                     return CliResultExtensions.WriteValidationError(
                         console,
-                        "Cli.UnknownCommand",
-                        $"Unknown command '{positional[0]}'. Run 'mby help' for supported commands.",
+                        "Cli.InvalidArgs",
+                        "Usage: mby -v | --version",
                         globals.Json);
                 }
 
-                if (positional.Count >= 2)
+                if (named.Count > 0)
                 {
-                    var subTokens = positional.Skip(1).ToList();
-                    if (helpTarget.Descriptor.Subcommands is null)
-                    {
-                        return CliResultExtensions.WriteValidationError(
-                            console,
-                            "Cli.InvalidArgs",
-                            $"Command '{helpTarget.Descriptor.Verb}' has no subcommands; unexpected argument '{subTokens[0]}'.",
-                            globals.Json);
-                    }
-
-                    var key = ResolveSubcommandKey(helpTarget.Descriptor.Subcommands, subTokens);
-                    if (key is null)
-                    {
-                        return CliResultExtensions.WriteValidationError(
-                            console,
-                            "Cli.UnknownCommand",
-                            $"Unknown subcommand '{subTokens[0]}' for '{helpTarget.Descriptor.Verb}'. Run 'mby help {helpTarget.Descriptor.Verb}' for supported subcommands.",
-                            globals.Json);
-                    }
-
-                    int keyTokenCount = key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                    if (subTokens.Count > keyTokenCount)
-                    {
-                        if (keyTokenCount == 1 && HasNestedSubcommands(helpTarget.Descriptor.Subcommands, key))
-                        {
-                            return CliResultExtensions.WriteValidationError(
-                                console,
-                                "Cli.UnknownCommand",
-                                $"Unknown subcommand '{subTokens[0]} {subTokens[1]}' for '{helpTarget.Descriptor.Verb}'. Run 'mby help {helpTarget.Descriptor.Verb}' for supported subcommands.",
-                                globals.Json);
-                        }
-
-                        return CliResultExtensions.WriteValidationError(
-                            console,
-                            "Cli.InvalidArgs",
-                            $"Unexpected extra argument '{subTokens[keyTokenCount]}' for 'mby help {helpTarget.Descriptor.Verb} {key}'.",
-                            globals.Json);
-                    }
-
-                    TryWriteSubcommandHelp(helpTarget, key, console, globals.Json);
-                    return ExitCodes.Success;
+                    return CliResultExtensions.WriteValidationError(
+                        console,
+                        "Cli.UnsupportedOption",
+                        $"Option '--{named.Keys.First()}' is not supported with '--version'.",
+                        globals.Json);
                 }
 
-                WriteCommandHelp(helpTarget, console, globals.Json, globals.Verbose);
+                using var scope = scopeFactory.CreateScope();
+                var metadataProvider = scope.ServiceProvider.GetRequiredService<IHostMetadataProvider>();
+                var meta = metadataProvider.GetMetadata();
+                var text = $"{meta.ProductName} ({meta.ExecutableName}) v{meta.Version} | {meta.Runtime}";
+                object payload = globals.Quiet
+                    ? new
+                    {
+                        meta.ProductName,
+                        meta.ExecutableName,
+                        meta.Version,
+                        meta.Runtime
+                    }
+                    : meta;
+                var ctx = new CliInvocationContext(console, globals, positional, named, cancellationToken);
+                CliCommandHelpers.WriteOutput(ctx, payload, text);
                 return ExitCodes.Success;
             }
 
@@ -173,38 +144,56 @@ public sealed class CommandDispatcher(
                 return CliResultExtensions.WriteValidationError(
                     console,
                     "Cli.UnknownCommand",
-                    $"Unknown command '{verb}'. Run 'mby help' for supported commands.",
+                    $"Unknown command '{verb}'. Run 'mby --help' for supported commands.",
                     globals.Json);
             }
 
             if (showHelp)
             {
-                if (positional.Count >= 1 && cliCommand.Descriptor.Subcommands is not null)
+                if (positional.Count >= 1)
                 {
+                    if (cliCommand.Descriptor.Subcommands is null)
+                    {
+                        return CliResultExtensions.WriteValidationError(
+                            console,
+                            "Cli.InvalidArgs",
+                            $"Command '{cliCommand.Descriptor.Verb}' has no subcommands; unexpected argument '{positional[0]}'.",
+                            globals.Json);
+                    }
+
                     var key = ResolveSubcommandKey(cliCommand.Descriptor.Subcommands, positional);
                     if (key is null)
                     {
                         return CliResultExtensions.WriteValidationError(
                             console,
                             "Cli.UnknownCommand",
-                            $"Unknown subcommand '{positional[0]}' for '{cliCommand.Descriptor.Verb}'. Run 'mby help {cliCommand.Descriptor.Verb}' for supported subcommands.",
+                            $"Unknown subcommand '{positional[0]}' for '{cliCommand.Descriptor.Verb}'. Run 'mby {cliCommand.Descriptor.Verb} --help' for supported subcommands.",
                             globals.Json);
                     }
 
                     int keyTokenCount = key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                    if (keyTokenCount == 1 && positional.Count >= 2 && HasNestedSubcommands(cliCommand.Descriptor.Subcommands, key))
+                    if (positional.Count > keyTokenCount)
                     {
+                        if (keyTokenCount == 1 && HasNestedSubcommands(cliCommand.Descriptor.Subcommands, key))
+                        {
+                            return CliResultExtensions.WriteValidationError(
+                                console,
+                                "Cli.UnknownCommand",
+                                $"Unknown subcommand '{positional[0]} {positional[1]}' for '{cliCommand.Descriptor.Verb}'. Run 'mby {cliCommand.Descriptor.Verb} --help' for supported subcommands.",
+                                globals.Json);
+                        }
+
                         return CliResultExtensions.WriteValidationError(
                             console,
-                            "Cli.UnknownCommand",
-                            $"Unknown subcommand '{positional[0]} {positional[1]}' for '{cliCommand.Descriptor.Verb}'. Run 'mby help {cliCommand.Descriptor.Verb}' for supported subcommands.",
+                            "Cli.InvalidArgs",
+                            $"Unexpected extra argument '{positional[keyTokenCount]}' for 'mby {cliCommand.Descriptor.Verb} {key} --help'.",
                             globals.Json);
                     }
 
                     if (TryWriteSubcommandHelp(cliCommand, key, console, globals.Json))
                         return ExitCodes.Success;
                 }
-                WriteCommandHelp(cliCommand, console, globals.Json, globals.Verbose);
+                WriteCommandHelp(cliCommand, console, globals.Json);
                 return ExitCodes.Success;
             }
 
@@ -401,32 +390,48 @@ public sealed class CommandDispatcher(
     private static void WriteGlobalHelp(IEnumerable<CliCommand> commands, IConsole console, bool json)
     {
         var list = commands.ToList();
+        const string usage = "mby <command> [subcommand] [args] [options]";
+        const string hint = "Run 'mby <command> --help' for command details and subcommands.";
+
         if (json)
         {
             var payload = new
             {
-                usage = "mby <command> [args] [options]",
+                description = RootOverview,
+                usage,
                 commands = list.Select(c => new
                 {
                     verb = c.Descriptor.Verb,
-                    usage = c.Descriptor.Usage,
-                    description = c.Descriptor.Description
-                }).ToList()
+                    summary = c.Descriptor.Summary
+                }).ToList(),
+                globalOptions = GlobalOptionsHelp.Select(o => new
+                {
+                    flag = o.Flag,
+                    description = o.Description
+                }).ToList(),
+                hint
             };
             console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
             return;
         }
 
+        int verbWidth = Math.Max(10, list.Max(c => c.Descriptor.Verb.Length) + 2);
+        int optWidth = Math.Max(20, GlobalOptionsHelp.Max(o => o.Flag.Length) + 2);
+
         var sb = new StringBuilder();
-        sb.AppendLine("mby <command> [args] [options]");
+        sb.AppendLine($"Meloberry CLI (mby) — {RootOverview}");
         sb.AppendLine();
-        sb.AppendLine("Global flags: --json | --app-data <dir> | --app-data-temp <dir> | --quiet | --verbose | -h, --help | -v, --version");
+        sb.AppendLine($"Usage: {usage}");
         sb.AppendLine();
-        sb.AppendLine($"Cmds ({list.Count}):");
+        sb.AppendLine("Commands:");
         foreach (var cmd in list)
-            sb.AppendLine($"  {cmd.Descriptor.Usage}");
+            sb.AppendLine($"  {cmd.Descriptor.Verb.PadRight(verbWidth)}{cmd.Descriptor.Summary}");
         sb.AppendLine();
-        sb.AppendLine("Run 'mby help <command>' or 'mby <command> --help' for command details.");
+        sb.AppendLine("Global options:");
+        foreach (var opt in GlobalOptionsHelp)
+            sb.AppendLine($"  {opt.Flag.PadRight(optWidth)}{opt.Description}");
+        sb.AppendLine();
+        sb.AppendLine(hint);
         console.Out.WriteLine(sb.ToString().TrimEnd());
     }
 
@@ -455,6 +460,49 @@ public sealed class CommandDispatcher(
         if (entry.Key is null) return false;
 
         var s = entry.Value;
+        var prefix = entry.Key + " ";
+        var nestedChildren = subs
+            .Where(kv => kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(kv => (Name: kv.Key[prefix.Length..], Sub: kv.Value))
+            .ToList();
+
+        if (nestedChildren.Count > 0)
+        {
+            var groupHint = $"Run 'mby {command.Descriptor.Verb} {entry.Key} <subcommand> --help' for flags and usage.";
+            if (json)
+            {
+                var payload = new
+                {
+                    verb = command.Descriptor.Verb,
+                    subcommand = entry.Key,
+                    usage = s.Usage,
+                    description = s.Description,
+                    subcommands = nestedChildren.Select(c => new
+                    {
+                        name = c.Name,
+                        summary = c.Sub.Summary
+                    }).ToList(),
+                    hint = groupHint
+                };
+                console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
+                return true;
+            }
+
+            int childWidth = Math.Max(12, nestedChildren.Max(c => c.Name.Length) + 2);
+            var gsb = new StringBuilder();
+            gsb.AppendLine($"Usage: mby {s.Usage}");
+            gsb.AppendLine();
+            gsb.AppendLine(s.Description);
+            gsb.AppendLine();
+            gsb.AppendLine("Subcommands:");
+            foreach (var child in nestedChildren)
+                gsb.AppendLine($"  {child.Name.PadRight(childWidth)}{child.Sub.Summary}");
+            gsb.AppendLine();
+            gsb.AppendLine(groupHint);
+            console.Out.WriteLine(gsb.ToString().TrimEnd());
+            return true;
+        }
+
         if (json)
         {
             var payload = new
@@ -463,7 +511,7 @@ public sealed class CommandDispatcher(
                 subcommand = entry.Key,
                 usage = s.Usage,
                 description = s.Description,
-                options = s.OptionsHelp,
+                options = s.Options?.Select(o => new { flag = o.Flag, description = o.Description }).ToList(),
                 examples = s.Examples
             };
             console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
@@ -471,107 +519,102 @@ public sealed class CommandDispatcher(
         }
 
         var sb = new StringBuilder();
-        sb.AppendLine($"mby {s.Usage}");
+        sb.AppendLine($"Usage: mby {s.Usage}");
         sb.AppendLine();
         sb.AppendLine(s.Description);
-        if (s.OptionsHelp is { Count: > 0 })
-        {
-            sb.AppendLine();
-            sb.AppendLine("Options:");
-            foreach (var opt in s.OptionsHelp)
-                sb.AppendLine($"  {opt}");
-        }
-        if (s.Examples is { Count: > 0 })
-        {
-            sb.AppendLine();
-            sb.AppendLine("Examples:");
-            foreach (var ex in s.Examples)
-                sb.AppendLine($"  {ex}");
-        }
+        AppendOptionsBlock(sb, s.Options);
+        AppendExamplesBlock(sb, s.Examples);
         console.Out.WriteLine(sb.ToString().TrimEnd());
         return true;
     }
 
-    private static void WriteCommandHelp(CliCommand command, IConsole console, bool json, bool verbose)
+    private static void WriteCommandHelp(CliCommand command, IConsole console, bool json)
     {
         var d = command.Descriptor;
-        if (json)
+        var visibleSubcommands = d.Subcommands?
+            .Where(kv => kv.Value.ShowInParentList)
+            .ToList();
+
+        if (visibleSubcommands is { Count: > 0 })
         {
-            if (d.Subcommands is { Count: > 0 } && !verbose)
+            var hint = $"Run 'mby {d.Verb} <subcommand> --help' for flags and usage.";
+            if (json)
             {
-                var compactPayload = new
+                var payload = new
                 {
                     verb = d.Verb,
                     usage = d.Usage,
                     description = d.Description,
-                    prerequisites = d.Prerequisites,
-                    subcommands = d.Subcommands
-                        .Where(kv => !kv.Key.Contains(' '))
-                        .Select(kv => new
-                        {
-                            name = kv.Key,
-                            usage = kv.Value.Usage,
-                            description = kv.Value.Description
-                        }).ToList(),
-                    hint = $"Run 'mby {d.Verb} <subcommand> --help --json' for subcommand options, or pass '--verbose' for all options."
+                    subcommands = visibleSubcommands.Select(kv => new
+                    {
+                        name = kv.Key,
+                        summary = kv.Value.Summary
+                    }).ToList(),
+                    hint
                 };
-                console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = compactPayload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
+                console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
                 return;
             }
 
+            int nameWidth = Math.Max(14, visibleSubcommands.Max(kv => kv.Key.Length) + 2);
+            var sb = new StringBuilder();
+            sb.AppendLine($"Usage: mby {d.Usage}");
+            sb.AppendLine();
+            sb.AppendLine(d.Description);
+            sb.AppendLine();
+            sb.AppendLine("Subcommands:");
+            foreach (var (name, sub) in visibleSubcommands)
+                sb.AppendLine($"  {name.PadRight(nameWidth)}{sub.Summary}");
+            sb.AppendLine();
+            sb.AppendLine(hint);
+            console.Out.WriteLine(sb.ToString().TrimEnd());
+            return;
+        }
+
+        if (json)
+        {
             var payload = new
             {
                 verb = d.Verb,
                 usage = d.Usage,
                 description = d.Description,
-                prerequisites = d.Prerequisites,
-                subcommands = d.Subcommands?.Select(kv => new
-                {
-                    name = kv.Key,
-                    usage = kv.Value.Usage,
-                    description = kv.Value.Description
-                }).ToList(),
-                options = d.OptionsHelp,
+                options = d.Options?.Select(o => new { flag = o.Flag, description = o.Description }).ToList(),
                 examples = d.Examples
             };
             console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
             return;
         }
 
-        var sb = new StringBuilder();
-        sb.AppendLine($"mby {d.Usage}");
+        var leafSb = new StringBuilder();
+        leafSb.AppendLine($"Usage: mby {d.Usage}");
+        leafSb.AppendLine();
+        leafSb.AppendLine(d.Description);
+        AppendOptionsBlock(leafSb, d.Options);
+        AppendExamplesBlock(leafSb, d.Examples);
+        console.Out.WriteLine(leafSb.ToString().TrimEnd());
+    }
+
+    private static void AppendOptionsBlock(StringBuilder sb, IReadOnlyList<OptionHelp>? options)
+    {
+        if (options is not { Count: > 0 })
+            return;
+
+        int flagWidth = Math.Max(18, options.Max(o => o.Flag.Length) + 2);
         sb.AppendLine();
-        sb.AppendLine(d.Description);
-        if (!string.IsNullOrWhiteSpace(d.Prerequisites))
-        {
-            sb.AppendLine();
-            sb.AppendLine("Prerequisites:");
-            sb.AppendLine($"  {d.Prerequisites}");
-        }
-        if (d.Subcommands is { Count: > 0 })
-        {
-            sb.AppendLine();
-            sb.AppendLine("Subcommands:");
-            foreach (var (name, sub) in d.Subcommands)
-                sb.AppendLine($"  {name,-18} {sub.Description}");
-            sb.AppendLine();
-            sb.AppendLine($"Run 'mby {d.Verb} <subcommand> --help' for subcommand options and examples.");
-        }
-        if (d.OptionsHelp is { Count: > 0 })
-        {
-            sb.AppendLine();
-            sb.AppendLine("Options:");
-            foreach (var opt in d.OptionsHelp)
-                sb.AppendLine($"  {opt}");
-        }
-        if (d.Examples is { Count: > 0 })
-        {
-            sb.AppendLine();
-            sb.AppendLine("Examples:");
-            foreach (var ex in d.Examples)
-                sb.AppendLine($"  {ex}");
-        }
-        console.Out.WriteLine(sb.ToString().TrimEnd());
+        sb.AppendLine("Options:");
+        foreach (var opt in options)
+            sb.AppendLine($"  {opt.Flag.PadRight(flagWidth)}{opt.Description}");
+    }
+
+    private static void AppendExamplesBlock(StringBuilder sb, IReadOnlyList<string>? examples)
+    {
+        if (examples is not { Count: > 0 })
+            return;
+
+        sb.AppendLine();
+        sb.AppendLine("Examples:");
+        foreach (var ex in examples)
+            sb.AppendLine($"  {ex}");
     }
 
     private async Task<int> InvokeCommandAsync(
@@ -944,7 +987,7 @@ public sealed class CommandDispatcher(
         if (string.IsNullOrWhiteSpace(rawPositionals[0]))
         {
             errorCode = "Cli.InvalidArgs";
-            errorMessage = "Command name cannot be empty or whitespace. Run 'mby help' for supported commands.";
+            errorMessage = "Command name cannot be empty or whitespace. Run 'mby --help' for supported commands.";
             return false;
         }
 

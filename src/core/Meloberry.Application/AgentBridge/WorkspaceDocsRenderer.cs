@@ -90,12 +90,12 @@ public static class WorkspaceDocsRenderer
         sb.AppendLine();
         sb.AppendLine("## End-to-End Authoring Workflow");
         sb.AppendLine();
-        sb.AppendLine($"1. **Inspect sessions / presets**: `{cmd} session list --json` (or `{cmd} session info --json` inside a checked-out workbench) and `{cmd} preset list --json` for validated starter scaffolds.");
-        sb.AppendLine($"2. **Unpack or extract PDF sources (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/<slug>/` with a compact manifest. For targeted figures or pages, run `{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json` (add `--emit-boxes-json --for relabel` for interactive diagram specs) or `{cmd} pdf render <pdf> --pages 1-3 --json`.");
+        sb.AppendLine($"1. **Inspect sessions / presets**: `{cmd} session list --json` (or `{cmd} session info --json` inside a checked-out workbench) and `{cmd} preset list --json` for starter blueprints.");
+        sb.AppendLine($"2. **Unpack or extract PDF sources (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract section Markdown and figure images (returns a manifest of output paths). For targeted figures or pages, run `{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json` (add `--emit-boxes-json --for relabel` for interactive diagram specs) or `{cmd} pdf render <pdf> --pages 1-3 --json`.");
         sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, emitting `./session.json`.");
-        sb.AppendLine($"4. **Validate (`check`)**: `{cmd} check ./session.json --json` (strict exit-2 gate covering schema, cross-spec links, and full content lint).");
-        sb.AppendLine($"5. **Save (`session save`)**: `{cmd} session save ./session.json --json` (saves the session, updating the checked-out session in place if `--session <id>` or a linked workbench is present).");
-        sb.AppendLine($"6. **Build & Package**: `{cmd} build <sessionId> -o ./dist_web --all-themes --verify --json` (headless verify also captures `diagram-explore`/`relabel` overlay screenshots in `./dist_web/reports/overlays/`) and `{cmd} pkg export <sessionId> -o ./study.mbypkg --include-layout --json`.");
+        sb.AppendLine($"4. **Validate (`check`)**: `{cmd} check ./session.json --json` (strict exit-2 gate validating schema, cross-item links, and content rules).");
+        sb.AppendLine($"5. **Save (`session save`)**: `{cmd} session save ./session.json --json` (saves the session, updating the target session in place when `--session <id>` or a linked workbench is present).");
+        sb.AppendLine($"6. **Build & Package**: `{cmd} build <sessionId> -o ./dist_web --all-themes --verify --json` (compiles the WebApp and runs automated verification) and `{cmd} pkg export <sessionId> -o ./study.mbypkg --include-layout --json`.");
         sb.AppendLine();
         sb.AppendLine("## Modes & External Content Mapping");
         sb.AppendLine();
@@ -138,7 +138,7 @@ public static class WorkspaceDocsRenderer
             if (ContentTopicCatalog.SupportsBodyFile(def.Topic))
                 sb.AppendLine("- **`bodyFile`**: Supported (mutually exclusive with inline body content).");
             if (module.SupportsImage)
-                sb.AppendLine("- **Assets**: Accepts any workspace-relative image path (`assets/...` or `.meloberry/sources/<slug>/...`); only referenced images are bundled.");
+                sb.AppendLine("- **Assets**: Accepts any workspace-relative image path (such as `assets/...` or paths returned by `mby pdf unpack` / `mby pdf extract`); only referenced images are bundled.");
 
             var dataFields = def.Fields
                 .Where(f => !string.Equals(f.Name, "topic", StringComparison.OrdinalIgnoreCase) &&
@@ -268,7 +268,7 @@ public static class WorkspaceDocsRenderer
         ## Preset Blueprint Helpers
         - `s.to_preset_dict(name=..., description=...)` — Exports this session's component/spec blueprint as an `.mbypreset` v0 dict (strips all authored content).
         - `s.save_preset(name=..., mby="{{cmd}}")` — Pipes the blueprint JSON via stdin into `{{cmd}} preset import - --json` (strictly validated).
-        - `Session.apply_preset(preset_id_or_file, session_id=..., comp=..., is_file=False, force=False, mby="{{cmd}}")` — Applies a library preset ID or `.mbypreset` file. **WARNING (DESTRUCTIVE):** Replaces all existing components, blocks, questions, and link cards in scope with empty `PendingSpecs` placeholders. Overwriting authored content requires `force=True` and may lead to unintended outcomes.
+        - `Session.apply_preset(preset_id_or_file, session_id=..., comp=..., is_file=False, force=False, mby="{{cmd}}")` — Applies a library preset ID or `.mbypreset` file. **WARNING (DESTRUCTIVE):** Replaces all existing components, blocks, questions, and link cards in scope with empty starter placeholders. Overwriting authored content requires `force=True` and may lead to unintended outcomes.
         """;
     }
 }

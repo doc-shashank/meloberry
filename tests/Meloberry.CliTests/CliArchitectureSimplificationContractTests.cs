@@ -143,14 +143,14 @@ public sealed class CliArchitectureSimplificationContractTests : IDisposable
     }
 
     [Fact]
-    public void Streamlined10VerbSurface_RegistersAgenticAuthoringReviewAndPresetDescriptors()
+    public void Streamlined9VerbSurface_RegistersAgenticAuthoringReviewAndPresetDescriptors()
     {
         using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
         var commands = sp.GetServices<CliCommand>()
             .ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
 
-        Assert.Equal(10, commands.Count);
-        foreach (var removed in new[] { "draft", "taxonomy", "layout", "analyze", "media", "verify" })
+        Assert.Equal(9, commands.Count);
+        foreach (var removed in new[] { "draft", "taxonomy", "layout", "analyze", "media", "verify", "help", "version" })
             Assert.DoesNotContain(removed, commands.Keys);
 
         var sessionSubs = commands["session"].Descriptor.Subcommands!;

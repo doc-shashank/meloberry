@@ -20,10 +20,10 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
         // VER-07: --app-data "" / --app-data-temp "" must fail rc=2 without touching LocalAppData
         foreach (var argv in new[]
         {
-            new[] { "--app-data", "", "version", "--json" },
-            new[] { "--app-data", "   ", "version", "--json" },
-            new[] { "--app-data=", "version", "--json" },
-            new[] { "--app-data-temp", "", "version", "--json" }
+            new[] { "--app-data", "", "--version", "--json" },
+            new[] { "--app-data", "   ", "--version", "--json" },
+            new[] { "--app-data=", "--version", "--json" },
+            new[] { "--app-data-temp", "", "--version", "--json" }
         })
         {
             var c = new TestConsole();
@@ -41,13 +41,13 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             Environment.SetEnvironmentVariable("MBY_APP_DATA_TEMP", _fx.SubDir("env_temp"));
 
             var cConflict = new TestConsole();
-            var exitConflict = await CliApplicationRunner.ExecuteAsync(["version", "--json"], cConflict);
+            var exitConflict = await CliApplicationRunner.ExecuteAsync(["--version", "--json"], cConflict);
             Assert.Equal(ExitCodes.ValidationError, exitConflict);
             Assert.Contains("Cli.InvalidArgs", cConflict.StandardError);
 
             // Explicit CLI override still resolves the dual-env conflict cleanly
             var cOverride = new TestConsole();
-            var exitOverride = await CliApplicationRunner.ExecuteAsync(["--app-data", _fx.AppDataDir, "version", "--json"], cOverride);
+            var exitOverride = await CliApplicationRunner.ExecuteAsync(["--app-data", _fx.AppDataDir, "--version", "--json"], cOverride);
             Assert.Equal(ExitCodes.Success, exitOverride);
         }
         finally
@@ -105,9 +105,9 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
         // VER-58: global flags with '=' return Cli.ParseError (not Cli.UnsupportedOption)
         foreach (var argv in new[]
         {
-            new[] { "version", "--json=true" },
-            new[] { "version", "--quiet=1", "--json" },
-            new[] { "version", "--verbose=true", "--json" }
+            new[] { "--version", "--json=true" },
+            new[] { "--version", "--quiet=1", "--json" },
+            new[] { "--version", "--verbose=true", "--json" }
         })
         {
             var c = new TestConsole();
@@ -120,26 +120,26 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["spec", "--quiet", "--verbose", "--json"], qvC, _fx.AppDataDir));
         Assert.Contains("Cli.InvalidArgs", qvC.StandardError);
 
-        // VER-60: -v / --version conflicts with -h / help and rejects extra positionals & unsupported options consistently
+        // VER-60: -v / --version conflicts with -h / --help and rejects extra positionals consistently
         var vhC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["-v", "-h", "--json"], vhC, _fx.AppDataDir));
         Assert.Contains("Cli.InvalidArgs", vhC.StandardError);
 
         var helpVerC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["help", "--version", "--json"], helpVerC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["--help", "--version", "--json"], helpVerC, _fx.AppDataDir));
         Assert.Contains("Cli.InvalidArgs", helpVerC.StandardError);
 
         var verExtraC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["version", "extra", "--json"], verExtraC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["--version", "extra", "--json"], verExtraC, _fx.AppDataDir));
         Assert.Contains("Cli.InvalidArgs", verExtraC.StandardError);
 
         var shortVerExtraC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["-v", "extra", "--json"], shortVerExtraC, _fx.AppDataDir));
         Assert.Contains("Cli.InvalidArgs", shortVerExtraC.StandardError);
 
-        // VER-59: help rejects extra args and <cmd> <unknownSubcmd> --help returns Cli.UnknownCommand
+        // VER-59: --help rejects extra args and <cmd> <unknownSubcmd> --help returns Cli.UnknownCommand
         var helpExtraC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["help", "session", "list", "extra_arg", "--json"], helpExtraC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["session", "list", "extra_arg", "--help", "--json"], helpExtraC, _fx.AppDataDir));
         Assert.Contains("Cli.InvalidArgs", helpExtraC.StandardError);
 
         var unknownSubHelpC = new TestConsole();

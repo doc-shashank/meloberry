@@ -2,6 +2,7 @@ using System.Text.Json;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Meloberry.CliTests;
@@ -23,8 +24,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("build")]
     [InlineData("pkg")]
     [InlineData("review")]
-    [InlineData("version")]
-    public async Task Retained10Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
+    public async Task Retained9Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
     {
         var textC = new TestConsole();
         var textExit = await CliApplicationRunner.ExecuteAsync([verb, "--help"], textC, _fx.AppDataDir);
@@ -50,8 +50,8 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("Cli.UnknownCommand", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
 
-        // Deleted verbs must return Cli.UnknownCommand
-        foreach (var removedVerb in new[] { "draft", "taxonomy", "layout", "analyze", "media", "verify" })
+        // Deleted verbs (including removed 'help' and 'version' verbs) must return Cli.UnknownCommand
+        foreach (var removedVerb in new[] { "draft", "taxonomy", "layout", "analyze", "media", "verify", "help", "version" })
         {
             var remC = new TestConsole();
             var remExit = await CliApplicationRunner.ExecuteAsync([removedVerb, "--json"], remC, _fx.AppDataDir);
@@ -121,7 +121,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(10, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(9, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -140,13 +140,18 @@ public sealed class CliContractAndHelpTests : IDisposable
     }
 
     [Fact]
-    public async Task Version_And_PdfExtractAndRenderHelp_AndPresetApplyHelp_Work()
+    public async Task VersionFlag_And_PdfExtractAndRenderHelp_AndPresetApplyHelp_Work()
     {
         var verC = new TestConsole();
-        var verExit = await CliApplicationRunner.ExecuteAsync(["version", "--json"], verC, _fx.AppDataDir);
+        var verExit = await CliApplicationRunner.ExecuteAsync(["--version", "--json"], verC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, verExit);
         using var doc = JsonDocument.Parse(verC.StandardOutput);
         Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Matches(@"^\d+\.\d+\.\d+", doc.RootElement.GetProperty("data").GetProperty("version").GetString() ?? string.Empty);
+
+        var shortVerC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["-v"], shortVerC, _fx.AppDataDir));
+        Assert.Matches(@"v\d+\.\d+\.\d+", shortVerC.StandardOutput);
 
         var pdfC = new TestConsole();
         var pdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "extract", "--help"], pdfC, _fx.AppDataDir);
@@ -155,14 +160,24 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.DoesNotContain("--emit-boxes-yaml", pdfC.StandardOutput);
         Assert.Contains("--for", pdfC.StandardOutput);
 
-        // Subcommand-scoped --help --json returns compact trimmed 7-leaf pdf surface (retaining render)
+        // Top-level pdf --help --json lists all 7 leaf subcommands directly for minimal-turn discovery
         var pdfJsonC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "--help", "--json"], pdfJsonC, _fx.AppDataDir));
         using (var pdfDoc = JsonDocument.Parse(pdfJsonC.StandardOutput))
         {
             var data = pdfDoc.RootElement.GetProperty("data");
-            Assert.Equal(6, data.GetProperty("subcommands").GetArrayLength()); // runtime, unpack, outline, text, extract, render
-            Assert.False(data.TryGetProperty("options", out _), "Compact top-level --help --json should omit flat options unless --verbose.");
+            Assert.Equal(7, data.GetProperty("subcommands").GetArrayLength()); // runtime status, runtime install, unpack, outline, text, extract, render
+            Assert.False(data.TryGetProperty("options", out _), "Verb-level --help --json should omit flat options.");
+        }
+
+        // Group help for 'pdf runtime --help' also works cleanly
+        var pdfRuntimeC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "runtime", "--help", "--json"], pdfRuntimeC, _fx.AppDataDir));
+        using (var rtDoc = JsonDocument.Parse(pdfRuntimeC.StandardOutput))
+        {
+            var data = rtDoc.RootElement.GetProperty("data");
+            Assert.Equal("runtime", data.GetProperty("subcommand").GetString());
+            Assert.Equal(2, data.GetProperty("subcommands").GetArrayLength());
         }
 
         var renderHelpC = new TestConsole();
@@ -181,27 +196,127 @@ public sealed class CliContractAndHelpTests : IDisposable
     }
 
     [Fact]
-    public async Task BareMby_HelpFlag_AndHelpVerb_PrintCardWithoutWritingFilesToCwd()
+    public async Task BareMby_AndHelpFlag_PrintProgressiveOverviewWithoutWritingFilesToCwd_AndHelpVerbIsRemoved()
     {
         var cleanDir = _fx.SubDir("clean_help_cwd");
         var origCwd = Directory.GetCurrentDirectory();
         Directory.SetCurrentDirectory(cleanDir);
         try
         {
-            foreach (var argv in new[] { Array.Empty<string>(), new[] { "--help" }, new[] { "-h" }, new[] { "help" } })
+            foreach (var argv in new[] { Array.Empty<string>(), new[] { "--help" }, new[] { "-h" } })
             {
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (10):", c.StandardOutput);
+                Assert.Contains("Commands:", c.StandardOutput);
+                Assert.Contains("Run 'mby <command> --help'", c.StandardOutput);
+                Assert.DoesNotContain("mby help", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));
+            }
+
+            // Root --help --json mirrors 9-verb structure with single-line summaries and globalOptions
+            var rootJsonC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["--help", "--json"], rootJsonC, _fx.AppDataDir));
+            using var rootDoc = JsonDocument.Parse(rootJsonC.StandardOutput);
+            var rootData = rootDoc.RootElement.GetProperty("data");
+            Assert.False(string.IsNullOrWhiteSpace(rootData.GetProperty("description").GetString()));
+            Assert.Equal(9, rootData.GetProperty("commands").GetArrayLength());
+            Assert.True(rootData.GetProperty("globalOptions").GetArrayLength() >= 7);
+
+            // 'mby help' and 'mby help session' are removed and return Cli.UnknownCommand
+            foreach (var badHelp in new[] { new[] { "help" }, new[] { "help", "session" }, new[] { "help", "--json" } })
+            {
+                var badC = new TestConsole();
+                Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(badHelp, badC, _fx.AppDataDir));
+                Assert.Contains("Cli.UnknownCommand", badC.StandardError);
             }
         }
         finally
         {
             Directory.SetCurrentDirectory(origCwd);
+        }
+    }
+
+    [Fact]
+    public async Task ProgressiveHelp_AndPrimeDocs_HaveDescriptionsForEveryFlag_AndZeroInternalMachinery()
+    {
+        string[] bannedTerms =
+        [
+            "PendingSpecs",
+            ".meloberry-session",
+            "headless CDP",
+            "mby help",
+            "SRS schedule row",
+            "unindexed PDF",
+            "Session IR v0.0"
+        ];
+
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        foreach (var cmd in sp.GetRequiredService<IEnumerable<CliCommand>>())
+        {
+            var d = cmd.Descriptor;
+            Assert.False(string.IsNullOrWhiteSpace(d.Summary), $"{d.Verb} missing Summary");
+            Assert.DoesNotContain('\n', d.Summary);
+            Assert.True(d.Description.Split('\n').Length <= 3, $"{d.Verb} description exceeds 3 lines");
+
+            var verbTextC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync([d.Verb, "--help"], verbTextC, _fx.AppDataDir));
+            var verbJsonC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync([d.Verb, "--help", "--json"], verbJsonC, _fx.AppDataDir));
+
+            foreach (var banned in bannedTerms)
+            {
+                Assert.DoesNotContain(banned, verbTextC.StandardOutput, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(banned, verbJsonC.StandardOutput, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (d.Subcommands is { Count: > 0 })
+            {
+                // Multi-subcommand verbs must not dump flat Options at verb level
+                Assert.DoesNotContain("\nOptions:\n", verbTextC.StandardOutput);
+                foreach (var (subName, sub) in d.Subcommands)
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(sub.Summary), $"{d.Verb} {subName} missing Summary");
+                    Assert.DoesNotContain('\n', sub.Summary);
+                    Assert.True(sub.Description.Split('\n').Length <= 3, $"{d.Verb} {subName} description exceeds 3 lines");
+
+                    if (sub.Options is not null)
+                    {
+                        foreach (var opt in sub.Options)
+                        {
+                            Assert.False(string.IsNullOrWhiteSpace(opt.Flag), $"{d.Verb} {subName} has empty flag");
+                            Assert.False(string.IsNullOrWhiteSpace(opt.Description), $"{d.Verb} {subName} {opt.Flag} missing description");
+                        }
+                    }
+
+                    var subArgs = subName.Split(' ').Prepend(d.Verb).Append("--help").ToArray();
+                    var subTextC = new TestConsole();
+                    Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(subArgs, subTextC, _fx.AppDataDir));
+                    foreach (var banned in bannedTerms)
+                        Assert.DoesNotContain(banned, subTextC.StandardOutput, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            else if (d.Options is not null)
+            {
+                foreach (var opt in d.Options)
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(opt.Flag), $"{d.Verb} has empty flag");
+                    Assert.False(string.IsNullOrWhiteSpace(opt.Description), $"{d.Verb} {opt.Flag} missing description");
+                }
+            }
+        }
+
+        // Verify mby prime exported docs also contain zero banned internal terms
+        var ws = _fx.SubDir("prime_clean_docs");
+        var primeC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["prime", "--workspace", ws, "--json"], primeC, _fx.AppDataDir));
+        foreach (var relPath in new[] { "AGENTS.md", Path.Combine("docs", "INDEX.md"), Path.Combine("docs", "python-sdk.md") })
+        {
+            var text = await File.ReadAllTextAsync(Path.Combine(ws, relPath));
+            foreach (var banned in bannedTerms)
+                Assert.DoesNotContain(banned, text, StringComparison.OrdinalIgnoreCase);
         }
     }
 

@@ -4,7 +4,7 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 
 ## Docs
 
-- [COMMANDS.md](COMMANDS.md) — Complete reference for all 10 core `mby` commands (`prime`, `spec`, `session`, `preset`, `pdf`, `check`, `build`, `pkg`, `review`, `version`)
+- [COMMANDS.md](COMMANDS.md) — Complete reference for all 9 core `mby` commands (`prime`, `spec`, `session`, `preset`, `pdf`, `check`, `build`, `pkg`, `review`)
 - [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `mby check`, `mby session save`, `mby preset`, `mby pdf`)
 - [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Canonical `session.json` examples, inline syntax, `.mbypreset`, `.mbypkg` v0 & error codes
 - [LAYOUTS_LINT_AND_WEBAPP.md](LAYOUTS_LINT_AND_WEBAPP.md) — Global, base, and 18 per-spec layout profiles, lint codes, WebApp output & verifier
@@ -35,8 +35,8 @@ Commands that inspect or compile persisted workspaces (`check`, `build`, `pkg ex
 | `--app-data <dir>` | Override full AppData directory (including ONNX runtime/models) |
 | `--app-data-temp <dir>` | Shift mutable AppData (`sessions/`, DBs, `uploads/`, `pdf_cache/`, `logs/`) while reusing permanent ONNX runtime/models |
 | `--quiet` / `--verbose` | Minimal summary output vs full lists/reports |
-| `-h`, `--help` | Print global command card, command summary, or subcommand-scoped help (`mby <cmd> <subcmd> --help --json` / `mby help <cmd> <subcmd> --json`) |
-| `-v`, `--version` | Print CLI version and .NET runtime |
+| `-h`, `--help` | Print 3-tier progressive help for `mby`, a command, or a subcommand (`mby --help`, `mby <cmd> --help`, `mby <cmd> <subcmd> --help`) |
+| `-v`, `--version` | Print CLI version, .NET runtime, and active capabilities (in `--json`) |
 | `--` | End of options (required before positional arguments starting with `-`; bare `-` reads `stdin`) |
 | `MBY_AGENT=1` | Implicitly enables `--json` (also accepts `true`) |
 | `MBY_APP_DATA=<dir>` | Default `--app-data` directory |

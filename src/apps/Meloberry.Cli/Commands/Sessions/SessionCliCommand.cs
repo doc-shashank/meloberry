@@ -22,56 +22,74 @@ public sealed class SessionCliCommand : CliCommand
         {
             ["list"] = new(
                 Usage: "session list [--limit 10] [--all]",
-                Description: "Lists recent (or all) managed study sessions.",
-                OptionsHelp:
+                Summary: "List recent or all saved study sessions.",
+                Description: "Lists saved study sessions from the library, ordered by recent activity.\nReturns each session's ID, title, subject, topic, and counts.",
+                Options:
                 [
-                    "--limit <n>   Maximum recent sessions to return (default 10, range 1..500).",
-                    "--all         List all sessions instead of only recent ones."
+                    new("--limit <n>", "Maximum recent sessions to return (default 10, range 1..500)."),
+                    new("--all", "Return all saved sessions instead of only recent ones.")
                 ],
-                Examples: ["mby session list --json", "mby session list --limit 25 --json"],
+                Examples:
+                [
+                    "mby session list --json",
+                    "mby session list --limit 25 --json"
+                ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit" },
                 MutuallyExclusiveOptions: [new OptionExclusion("limit", "all", "Cannot specify both '--limit' and '--all' together.")]),
             ["create"] = new(
                 Usage: "session create --subject <name> --topic <name> [--title text] [--desc text] [--preset id]",
-                Description: "Creates a new managed study session with required Subject and Topic taxonomy.",
-                OptionsHelp:
+                Summary: "Create a new study session with Subject and Topic taxonomy.",
+                Description: "Creates a new study session under the given Subject and Topic, optionally initialized from a workflow preset.\nReturns the new session ID and metadata.",
+                Options:
                 [
-                    "--subject <name>  Required Subject name (run 'mby session taxonomy --json' first to reuse canonical names).",
-                    "--topic <name>    Required Subject-scoped Topic name.",
-                    "--title <text>    Session display title.",
-                    "--desc <text>     Session description.",
-                    "--preset <id>     Optional starter workflow preset ID (manage via 'mby preset list')."
+                    new("--subject <name>", "Required Subject name (run 'mby session taxonomy --json' to reuse existing names)."),
+                    new("--topic <name>", "Required Subject-scoped Topic name."),
+                    new("--title <text>", "Display title for the session."),
+                    new("--desc <text>", "Short description of the session."),
+                    new("--preset <id>", "Starter workflow preset ID (discover via 'mby preset list --json').")
                 ],
-                Examples: ["mby session create --subject \"Cardiology\" --topic \"Cardiac Cycle\" --title \"Systole & Diastole\" --json"],
+                Examples:
+                [
+                    "mby session create --subject \"Cardiology\" --topic \"Cardiac Cycle\" --title \"Systole & Diastole\" --json"
+                ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subject", "topic", "title", "desc", "preset" }),
             ["info"] = new(
                 Usage: "session info [sessionId]",
-                Description: "Inspects session metadata, health diagnostics, pending spec count, and linked uploads.",
-                Examples: ["mby session info Session_2026... --json"],
+                Summary: "Inspect a session's metadata, readiness, and attached files.",
+                Description: "Displays metadata, item counts, readiness diagnostics, and attached source files for a session.\nOmit sessionId inside a checked-out workbench to inspect the linked session.",
+                Examples:
+                [
+                    "mby session info Session_2026... --json"
+                ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["update"] = new(
                 Usage: "session update [sessionId] [--title text] [--desc text] [--subject name] [--topic name]",
-                Description: "Updates a managed session's title, description, or taxonomy (at least one option required).",
-                OptionsHelp:
+                Summary: "Update a session's title, description, Subject, or Topic.",
+                Description: "Updates metadata or taxonomy on an existing session (at least one option is required).\nReturns the updated session metadata.",
+                Options:
                 [
-                    "--title <text>    Updated session title.",
-                    "--desc <text>     Updated description (pass empty string to clear).",
-                    "--subject <name>  Updated Subject name.",
-                    "--topic <name>    Updated Topic name."
+                    new("--title <text>", "New session display title."),
+                    new("--desc <text>", "New session description (pass an empty string to clear)."),
+                    new("--subject <name>", "Updated Subject name."),
+                    new("--topic <name>", "Updated Topic name.")
                 ],
-                Examples: ["mby session update Session_2026... --title \"Renal Physiology\" --json"],
+                Examples:
+                [
+                    "mby session update Session_2026... --title \"Renal Physiology\" --json"
+                ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "subject", "topic" }),
             ["save"] = new(
                 Usage: "session save <session.json|-> [--session id] [--attach-source <file>...]",
-                Description: "Validates and saves session.json into the managed session library (updates in place when --session or a linked workbench is present, or creates a new session).",
-                OptionsHelp:
+                Summary: "Validate and save session.json into the session library.",
+                Description: "Validates a session.json file (or stdin '-') and saves it to the library, updating the target session in place when --session or a linked workbench is present.\nReturns the saved session ID and summary counts.",
+                Options:
                 [
-                    "--session <id>         Target managed session ID to overwrite in place (defaults to checked-out session if linked).",
-                    "--attach-source <file> Attach a source file to this session (repeatable)."
+                    new("--session <id>", "Target session ID to overwrite in place (defaults to the linked workbench session if present)."),
+                    new("--attach-source <file>", "Attach a source file (such as a PDF) to the session (repeatable).")
                 ],
                 Examples:
                 [
@@ -83,24 +101,29 @@ public sealed class SessionCliCommand : CliCommand
                 RepeatableValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "attach-source" }),
             ["export-ir"] = new(
                 Usage: "session export-ir [sessionId] [-o, --out <file>] [--force]",
-                Description: "Exports a saved session to session.json (writes to -o file or stdout).",
-                OptionsHelp:
+                Summary: "Export a saved session to session.json.",
+                Description: "Exports a saved study session as editable session.json to the -o file path or stdout.\nReturns the written path (or JSON content when -o is omitted).",
+                Options:
                 [
-                    "-o, --out <file>  Destination session.json file path.",
-                    "--force           Overwrite an existing output file."
+                    new("-o, --out <file>", "Destination file path for the exported session.json."),
+                    new("--force", "Overwrite the destination file if it already exists.")
                 ],
-                Examples: ["mby session export-ir Session_2026... -o ./session.json --json"],
+                Examples:
+                [
+                    "mby session export-ir Session_2026... -o ./session.json --json"
+                ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" }),
             ["checkout"] = new(
                 Usage: "session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--force]",
-                Description: "Creates an authoring workbench folder linked to a managed session with AGENTS.md, mby_builder.py, docs, and session.json.",
-                OptionsHelp:
+                Summary: "Create a linked authoring workbench folder for a session.",
+                Description: "Creates an authoring folder linked to a saved session containing AGENTS.md, mby_builder.py, ./docs/, session.json, and attached source files.\nReturns the workbench path and list of exported files.",
+                Options:
                 [
-                    "-o, --out <folder>  Destination workbench directory (required).",
-                    "--no-uploads        Skip copying attached source files.",
-                    "--no-session-json   Skip writing ./session.json during workbench checkout.",
-                    "--force             Overwrite existing session.json or AGENTS.md files."
+                    new("-o, --out <folder>", "Destination workbench directory (required)."),
+                    new("--no-uploads", "Skip copying attached source files into the workbench."),
+                    new("--no-session-json", "Skip exporting ./session.json into the workbench."),
+                    new("--force", "Overwrite existing session.json or AGENTS.md files in the destination.")
                 ],
                 Examples:
                 [
@@ -110,13 +133,18 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" }),
             ["taxonomy"] = new(
                 Usage: "session taxonomy [--subject name] [--status active|orphaned]",
-                Description: "Lists canonical Subjects and Subject-scoped Topics with active session counts.",
-                OptionsHelp:
+                Summary: "List canonical Subjects and Topics with session counts.",
+                Description: "Lists all registered Subjects and Subject-scoped Topics along with their active session counts.\nUse this before 'session create' to reuse existing taxonomy names.",
+                Options:
                 [
-                    "--subject <name>           Filter to a specific Subject name.",
-                    "--status <active|orphaned> Filter by Active or Orphaned status."
+                    new("--subject <name>", "Filter results to a single Subject name."),
+                    new("--status <active|orphaned>", "Filter entries by 'active' or 'orphaned' status.")
                 ],
-                Examples: ["mby session taxonomy --json", "mby session taxonomy --subject \"Cardiology\" --json"],
+                Examples:
+                [
+                    "mby session taxonomy --json",
+                    "mby session taxonomy --subject \"Cardiology\" --json"
+                ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subject", "status" },
                 MaxArgs: 0)
@@ -126,38 +154,12 @@ public sealed class SessionCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "session",
             Usage: UsageText,
-            Description: "Manages study sessions, session.json save/export, agent workbenches, and Subject/Topic taxonomy.",
+            Summary: "Create, inspect, update, save, export, and check out study sessions.",
+            Description: "Manages study sessions in the library, saves or exports session.json, checks out authoring workbenches, and lists Subject/Topic taxonomy.\nInside a checked-out workbench folder, [sessionId] may be omitted to target the linked session.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearableDesc,
-            Prerequisites: "Pass a positional [sessionId], or omit it inside a checked-out workbench folder.",
-            OptionsHelp:
-            [
-                "--limit <n>            Maximum recent sessions to show on 'session list' (default 10, range 1..500).",
-                "--all                  List all sessions instead of only recent ones.",
-                "--subject <name>       Subject name for 'create', 'update', or 'taxonomy'.",
-                "--topic <name>         Subject-scoped Topic name for 'create' or 'update'.",
-                "--title <text>         Session title for 'create' or 'update'.",
-                "--desc <text>          Session description for 'create' or 'update'.",
-                "--preset <id>          Starter preset ID for 'create' (manage via 'mby preset list').",
-                "--session <id>         Target managed session ID for 'save'.",
-                "--attach-source <file> Attach source file(s) to the session during 'save' (repeatable).",
-                "-o, --out <path>       Destination folder ('checkout') or file ('export-ir').",
-                "--no-uploads           Skip copying attached source files during 'checkout'.",
-                "--no-session-json      Skip writing ./session.json during 'checkout'.",
-                "--force                Overwrite existing output files.",
-                "--status <state>       Filter 'taxonomy' by 'active' or 'orphaned'."
-            ],
-            Examples:
-            [
-                "mby session list --json",
-                "mby session create --subject \"Cardiology\" --topic \"Cardiac Cycle\" --title \"Systole & Diastole\" --json",
-                "mby session save ./session.json --json",
-                "mby session export-ir Session_2026... -o ./session.json --json",
-                "mby session checkout Session_2026... -o ./agent-work --json",
-                "mby session taxonomy --json"
-            ],
             Subcommands: SubcommandDocs))
     {
     }

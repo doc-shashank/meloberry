@@ -73,10 +73,13 @@ public sealed record OptionExclusion(string OptionA, string OptionB, string? Mes
 
 public sealed record OptionRequirement(string Option, string RequiresOption, string? Message = null);
 
+public sealed record OptionHelp(string Flag, string Description);
+
 public sealed record SubcommandHelp(
     string Usage,
+    string Summary,
     string Description,
-    IReadOnlyList<string>? OptionsHelp = null,
+    IReadOnlyList<OptionHelp>? Options = null,
     IReadOnlyList<string>? Examples = null,
     IReadOnlySet<string>? AllowedFlagOptions = null,
     IReadOnlySet<string>? AllowedValueOptions = null,
@@ -85,17 +88,18 @@ public sealed record SubcommandHelp(
     IReadOnlySet<string>? AllowEmptyValueOptions = null,
     IReadOnlyList<OptionExclusion>? MutuallyExclusiveOptions = null,
     IReadOnlyList<OptionRequirement>? RequiredWithOptions = null,
-    IReadOnlySet<string>? RepeatableValueOptions = null);
+    IReadOnlySet<string>? RepeatableValueOptions = null,
+    bool ShowInParentList = true);
 
 public sealed record CommandDescriptor(
     string Verb,
     string Usage,
+    string Summary,
     string Description,
     Type HandlerType,
     IReadOnlySet<string>? AllowedFlagOptions = null,
     IReadOnlySet<string>? AllowedValueOptions = null,
-    IReadOnlyList<string>? OptionsHelp = null,
-    string? Prerequisites = null,
+    IReadOnlyList<OptionHelp>? Options = null,
     IReadOnlyList<string>? Examples = null,
     IReadOnlyDictionary<string, SubcommandHelp>? Subcommands = null,
     int? MinArgs = null,

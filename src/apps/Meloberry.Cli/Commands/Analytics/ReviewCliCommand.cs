@@ -19,9 +19,13 @@ public sealed class ReviewCliCommand : CliCommand
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
             ["ingest"] = new(
-                "review ingest <file|dir|-> [--update-schedule-on-cram]",
-                "Validates and ingests a report JSON file, stdin ('-'), or folder of *.analysis.json reports into the SRS schedule.",
-                OptionsHelp: ["--update-schedule-on-cram  Also update SRS intervals when ingesting cram-mode telemetry reports."],
+                Usage: "review ingest <file|dir|-> [--update-schedule-on-cram]",
+                Summary: "Import study attempt reports into spaced-repetition history.",
+                Description: "Validates and imports an exported *.analysis.json report file, stdin ('-'), or a directory of reports into your review history.\nReturns counts of ingested reports and updated question states.",
+                Options:
+                [
+                    new("--update-schedule-on-cram", "Also update spaced-repetition intervals when importing cram-mode reports.")
+                ],
                 Examples:
                 [
                     "mby review ingest ./session.analysis.json --json",
@@ -32,44 +36,55 @@ public sealed class ReviewCliCommand : CliCommand
                 MinArgs: 1,
                 MaxArgs: 1),
             ["insights"] = new(
-                "review insights [--workspace id|path] [--limit 15] [--leeches-only] [--prompt]",
-                "Hydrates weak/leech question diagnostics (compact structured items by default; pass --prompt to include Markdown brief in JSON).",
-                OptionsHelp:
+                Usage: "review insights [--workspace id|path] [--limit 15] [--leeches-only] [--prompt]",
+                Summary: "Return weak and repeatedly missed questions for remediation.",
+                Description: "Lists weak or repeatedly missed (leech) questions with prompts, missed sub-items, and recurring wrong answers.\nReturns compact structured items by default; pass --prompt to also include a Markdown remediation brief.",
+                Options:
                 [
-                    "--workspace <id|path>  Filter to a workspace ID or workspace path.",
-                    "--limit <n>            Max weak/leech items to hydrate (default 15, range 1..200).",
-                    "--leeches-only         Restrict to flagged leech cards.",
-                    "--prompt               Include pre-rendered remediationPrompt Markdown inside --json output."
+                    new("--workspace <id|path>", "Filter insights to a single session ID or workbench folder."),
+                    new("--limit <n>", "Maximum weak or leech questions to return (default 15, range 1..200)."),
+                    new("--leeches-only", "Return only questions flagged as leeches."),
+                    new("--prompt", "Include a pre-formatted Markdown remediationPrompt in JSON output.")
                 ],
-                Examples: ["mby review insights --workspace . --limit 15 --json", "mby review insights --workspace . --prompt --json"],
+                Examples:
+                [
+                    "mby review insights --workspace . --limit 15 --json",
+                    "mby review insights --workspace . --prompt --json"
+                ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "leeches-only", "prompt" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "limit" }),
             ["dashboard"] = new(
-                "review dashboard [--workspace id] [--days 30] [--leech-threshold 4]",
-                "Returns SRS analytics KPIs, 14-day forecast, accuracy trend, topic mastery, weak cards, and exam targets.",
-                OptionsHelp:
+                Usage: "review dashboard [--workspace id] [--days 30] [--leech-threshold 4]",
+                Summary: "Return study analytics, forecast, mastery, and weak-card metrics.",
+                Description: "Returns spaced-repetition KPIs, a 14-day review forecast, accuracy trend, topic mastery, weak cards, and exam targets.\nOptionally scope to a single session ID or custom rolling day window.",
+                Options:
                 [
-                    "--workspace <id>       Filter dashboard to one workspace ID.",
-                    "--days <n>             Rolling window in days (default 30, range 1..3650).",
-                    "--leech-threshold <n>  Lapse threshold for leech classification (default 4, range 1..50)."
+                    new("--workspace <id>", "Filter dashboard metrics to one session ID."),
+                    new("--days <n>", "Rolling history window in days (default 30, range 1..3650)."),
+                    new("--leech-threshold <n>", "Lapse count threshold for flagging leech cards (default 4, range 1..50).")
                 ],
-                Examples: ["mby review dashboard --json", "mby review dashboard --workspace Session_2026... --days 14 --json"],
+                Examples:
+                [
+                    "mby review dashboard --json",
+                    "mby review dashboard --workspace Session_2026... --days 14 --json"
+                ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "days", "leech-threshold" }),
             ["build"] = new(
-                "review build [--cram] [options]",
-                "Compiles a spaced-repetition review WebApp (or non-destructive exam cram WebApp with --cram).",
-                OptionsHelp:
+                Usage: "review build [--cram] [options]",
+                Summary: "Compile a due review or cram deck into a standalone WebApp.",
+                Description: "Builds an interactive review WebApp from due spaced-repetition questions (or weakest/leech questions when --cram is set).\nReturns the output WebApp directory and included question count.",
+                Options:
                 [
-                    "--cram             Build a non-destructive exam cram deck from weakest/leech items instead of due SRS items.",
-                    "--limit <n>        Max items included (default 30, range 1..500).",
-                    "--workspace <id>   Restrict to one workspace ID.",
-                    "--kind <type>      Restrict standard review deck to one question kind.",
-                    "--leeches-only     Restrict --cram deck to flagged leeches.",
-                    "--prune-orphans    Remove schedule rows whose source workspace or question no longer exists.",
-                    "-o, --out <dir>    Output WebApp directory.",
-                    "--all-themes       Emit all 4 CSS themes.",
-                    "--theme <name>     Override default theme (berry|light|dark|paper)."
+                    new("--cram", "Build a non-destructive cram deck from weakest/leech items instead of due items."),
+                    new("--limit <n>", "Maximum questions to include (default 30, range 1..500)."),
+                    new("--workspace <id>", "Restrict the deck to one session ID."),
+                    new("--kind <type>", "Restrict a standard review deck to one question type."),
+                    new("--leeches-only", "Restrict a --cram deck to flagged leech questions."),
+                    new("--prune-orphans", "Remove review entries whose source session or question no longer exists."),
+                    new("-o, --out <dir>", "Output directory for the built review WebApp."),
+                    new("--all-themes", "Include all 4 themes (berry, light, dark, paper)."),
+                    new("--theme <name>", "Set the default theme (berry, light, dark, or paper).")
                 ],
                 Examples:
                 [
@@ -82,19 +97,20 @@ public sealed class ReviewCliCommand : CliCommand
                 MutuallyExclusiveOptions: [new("kind", "cram", "Option '--kind' is not supported together with '--cram'.")],
                 RequiredWithOptions: [new("leeches-only", "cram", "Option '--leeches-only' requires '--cram' on 'review build'.")]),
             ["export"] = new(
-                "review export [--cram] [options]",
-                "Exports a due review deck (or cram deck with --cram) as a portable .mbypkg archive.",
-                OptionsHelp:
+                Usage: "review export [--cram] [options]",
+                Summary: "Export a due review or cram deck as a portable .mbypkg archive.",
+                Description: "Packages due spaced-repetition questions (or weakest/leech questions with --cram) into a portable .mbypkg file for desktop or Android.\nReturns the exported package path and included question count.",
+                Options:
                 [
-                    "--platform <p>     Target platform: 'desktop' (default) or 'android'.",
-                    "--cram             Export a cram deck from weakest/leech items instead of due SRS items.",
-                    "-o, --out <path>   Output .mbypkg file path or directory.",
-                    "--limit <n>        Max items included (default 30, range 1..500).",
-                    "--workspace <id>   Restrict to one workspace ID.",
-                    "--kind <type>      Restrict standard review deck to one question kind.",
-                    "--leeches-only     Restrict --cram deck to flagged leeches.",
-                    "--prune-orphans    Remove orphaned schedule rows.",
-                    "--include-layout   Bundle non-default layout profiles."
+                    new("--platform <p>", "Target platform: 'desktop' (default) or 'android'."),
+                    new("--cram", "Export a cram deck from weakest/leech items instead of due items."),
+                    new("-o, --out <path>", "Output .mbypkg file path or destination directory."),
+                    new("--limit <n>", "Maximum questions to include (default 30, range 1..500)."),
+                    new("--workspace <id>", "Restrict the deck to one session ID."),
+                    new("--kind <type>", "Restrict a standard review deck to one question type."),
+                    new("--leeches-only", "Restrict a --cram deck to flagged leech questions."),
+                    new("--prune-orphans", "Remove review entries whose source session or question no longer exists."),
+                    new("--include-layout", "Include custom layout styling settings in the exported package.")
                 ],
                 Examples:
                 [
@@ -112,20 +128,11 @@ public sealed class ReviewCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "review",
             Usage: UsageText,
-            Description: "Ingests attempt telemetry, inspects SRS analytics/insights, and builds or exports review/cram decks.",
+            Summary: "Ingest study attempt reports, view analytics, and build or export review decks.",
+            Description: "Imports completed study attempt reports (*.analysis.json), surfaces weak-question insights and analytics KPIs, and generates spaced-repetition or cram decks as WebApps or .mbypkg archives.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
-            Prerequisites: "Use 'review ingest' to import *.analysis.json attempt telemetry from completed WebApps (or study in Meloberry Studio).",
-            Examples:
-            [
-                "mby review ingest ./exported_reports --json",
-                "mby review dashboard --json",
-                "mby review insights --workspace . --limit 15 --json",
-                "mby review build --limit 30 -o ./review_web --all-themes --json",
-                "mby review build --cram --workspace Session_2026... --leeches-only -o ./cram_web --json",
-                "mby review export --platform android -o ./daily_review.mbypkg --limit 30 --json"
-            ],
             Subcommands: SubcommandDocs))
     {
     }

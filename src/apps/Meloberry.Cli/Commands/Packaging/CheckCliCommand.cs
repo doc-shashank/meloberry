@@ -17,21 +17,19 @@ public sealed class CheckCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "check",
             Usage: UsageText,
-            Description: "Validates a managed session (or #sub-entity) or session.json / stdin; exits 2 on errors unless --readiness is set.",
+            Summary: "Validate a study session or session.json and report errors or readiness.",
+            Description: "Validates a saved session (or #component/#item sub-address), a session.json file, or stdin ('-'); omit the target inside a checked-out workbench.\nExits 0 when valid or 2 with structured issue details; pass --readiness to always exit 0 with a completeness summary.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: EmptySet,
-            Prerequisites: "Omit [target] inside a checked-out workbench (.meloberry-session pointer) to check the linked session.",
-            OptionsHelp:
+            Options:
             [
-                "--readiness  Always exit 0 with the structured completeness/readiness report instead of failing with exit 2."
+                new("--readiness", "Always exit 0 and return the structured completeness and readiness report.")
             ],
             Examples:
             [
                 "mby check ./session.json --json",
-                "mby check Session_2026... --quiet --json",
-                "mby check Session_2026...#c1 --json",
-                "mby check Session_2026... --readiness --json"
+                "mby check Session_2026...#c1 --json"
             ],
             MaxArgs: 1))
     {

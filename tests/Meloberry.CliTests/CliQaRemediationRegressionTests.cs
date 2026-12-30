@@ -30,7 +30,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
 
         var c3 = new TestConsole();
         var exit3 = await CliApplicationRunner.ExecuteAsync(
-            ["version", "--app-data", _fx.SubDir("a1"), "--app-data-temp", _fx.SubDir("a2"), "--json"], c3);
+            ["--version", "--app-data", _fx.SubDir("a1"), "--app-data-temp", _fx.SubDir("a2"), "--json"], c3);
         Assert.Equal(ExitCodes.ValidationError, exit3);
         Assert.Contains("Cli.InvalidArgs", c3.StandardError);
     }

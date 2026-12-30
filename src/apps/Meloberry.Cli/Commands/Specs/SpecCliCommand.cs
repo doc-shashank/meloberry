@@ -12,26 +12,23 @@ public sealed class SpecCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "spec",
             Usage: "spec [type|@group...] [--nested] [--templates] [--subtype variant] [--schema]",
-            Description: "Prints compact schemas for implemented specs (Session IR v0.0 & 18 Content Specs) and workflow formats.",
+            Summary: "Print schemas, templates, and field rules for study content and workflows.",
+            Description: "Prints field definitions and starter templates for study content types and workflow formats (preset, pkg, build, review).\nOmit arguments to list all topics, or pass topic names or group selectors (@blocks, @questions) to inspect specific schemas.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "nested", "templates", "schema" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype" },
             MutuallyExclusiveOptions: [new OptionExclusion("subtype", "schema", "Cannot specify both '--subtype' and '--schema' together.")],
-            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, preset, pkg, build, review) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit for a compact index.",
-            OptionsHelp:
+            Options:
             [
-                "--nested             Include machine-readable schemas for nested item types (e.g., mcqOption, relabelBox, linkCard).",
-                "--templates          Include authoringHint and typed JSON starterData templates on content topics.",
-                "--subtype <variant>  Optional variant/mode token(s) for --templates (e.g. 'multi', 'spot-wrong', 'blur recall').",
-                "--schema             Emit strict JSON Schema for session.json."
+                new("--nested", "Include field definitions for nested item types (such as options, mask boxes, or cards)."),
+                new("--templates", "Include authoring hints and ready-to-edit JSON starter templates."),
+                new("--subtype <variant>", "Select a template variant or mode (e.g. 'multi', 'spot-wrong', 'blur recall'); implies --templates."),
+                new("--schema", "Output the machine-readable JSON Schema for session.json.")
             ],
             Examples:
             [
-                "mby spec --schema --json",
                 "mby spec @questions --json",
-                "mby spec mcq --templates --subtype multi --json",
-                "mby spec relabel --nested --json",
-                "mby spec mcq flashcard review --json"
+                "mby spec mcq --templates --subtype multi --json"
             ]))
     {
     }

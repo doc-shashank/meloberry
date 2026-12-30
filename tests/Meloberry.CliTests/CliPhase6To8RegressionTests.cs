@@ -376,19 +376,19 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
 
         // Phase 8 help & error copy checks
         var sessionHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "session", "--json", "--verbose"], sessionHelpC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "--help", "--json"], sessionHelpC, _fx.AppDataDir));
         Assert.DoesNotContain("--dir <folder>", sessionHelpC.StandardOutput);
-        Assert.Contains("session checkout", sessionHelpC.StandardOutput);
+        Assert.Contains("checkout", sessionHelpC.StandardOutput);
 
         var checkHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "check", "--json"], checkHelpC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["check", "--help", "--json"], checkHelpC, _fx.AppDataDir));
         Assert.Contains("#c1", checkHelpC.StandardOutput);
 
-        var presetHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "preset", "--json", "--verbose"], presetHelpC, _fx.AppDataDir));
-        Assert.Contains("preset apply", presetHelpC.StandardOutput);
-        Assert.Contains("--force", presetHelpC.StandardOutput);
-        Assert.Contains("destructive", presetHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
+        var presetApplyHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "apply", "--help", "--json"], presetApplyHelpC, _fx.AppDataDir));
+        Assert.Contains("preset apply", presetApplyHelpC.StandardOutput);
+        Assert.Contains("--force", presetApplyHelpC.StandardOutput);
+        Assert.Contains("destructive", presetApplyHelpC.StandardOutput, StringComparison.OrdinalIgnoreCase);
 
         var presetBadSubC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["preset", "bogus", "--json"], presetBadSubC, _fx.AppDataDir));

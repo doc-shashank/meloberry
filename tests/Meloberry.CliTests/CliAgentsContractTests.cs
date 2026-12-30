@@ -437,17 +437,9 @@ public sealed partial class CliAgentsContractTests : IDisposable
         if (verb.StartsWith('<') && verb.EndsWith('>'))
             return;
 
-        if (string.Equals(verb, "help", StringComparison.OrdinalIgnoreCase))
-        {
-            if (expanded.Count >= 2 &&
-                !expanded[1].StartsWith('-') &&
-                !(expanded[1].StartsWith('<') && expanded[1].EndsWith('>')) &&
-                !commands.ContainsKey(expanded[1]))
-            {
-                violations.Add($"[{sourceName}] Unknown CLI verb '{expanded[1]}' in help example: {commandLine}");
-            }
+        // Root-level global flags like 'mby --help' or 'mby --version'
+        if (verb is "--help" or "-h" or "--version" or "-v")
             return;
-        }
 
         if (!commands.TryGetValue(verb, out var cliCommand))
         {

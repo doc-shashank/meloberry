@@ -11,20 +11,19 @@ public sealed class PrimeCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "prime",
             Usage: UsageText,
-            Description: "Exports full specification docs, mby_builder.py, and AGENTS.md to the active workspace.",
+            Summary: "Export workspace agent guide, Python builder SDK, and spec docs.",
+            Description: "Exports AGENTS.md, mby_builder.py, and ./docs/*.md into the target workspace.\nReturns the written file paths, exported file list, and approximate token count.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "force" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "out" },
-            OptionsHelp:
+            Options:
             [
-                "--workspace <dir>  Optional workspace path recorded in AGENTS.md.",
-                "-o, --out <file>   Optional output file path for generated AGENTS.md.",
-                "--force            Overwrite existing AGENTS.md or documentation files."
+                new("--workspace <dir>", "Target workspace directory for exported files (defaults to current directory)."),
+                new("-o, --out <file>", "Custom output file path for AGENTS.md."),
+                new("--force", "Overwrite existing AGENTS.md, SDK, or documentation files.")
             ],
-            Prerequisites: "Stateless; exports AGENTS.md, mby_builder.py, and ./docs/*.md into the target workspace.",
             Examples:
             [
-                "mby prime",
                 "mby prime --workspace ./my_ws --json",
                 "mby prime --workspace ./my_ws --force --json"
             ],

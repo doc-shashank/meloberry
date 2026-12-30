@@ -1,8 +1,8 @@
-# `mby` CLI Command Reference (10 Core Verbs / 33 Leaves)
+# `mby` CLI Command Reference (9 Core Verbs / 32 Leaves)
 
-`mby` is Meloberry's AI-agent-first 10-verb Author + Attempt-Reviewer CLI. Pass `--json` (or set `MBY_AGENT=1`) for minified single-line JSON envelopes (`{"success":true,"data":...}`). Use `mby help <command> <subcommand> --json` or `mby <command> <subcommand> --help --json` for token-efficient subcommand-scoped help (`--verbose` expands all options on top-level `--help --json`).
+`mby` is Meloberry's AI-agent-first 9-verb Author + Attempt-Reviewer CLI. Pass `--json` (or set `MBY_AGENT=1`) for minified single-line JSON envelopes (`{"success":true,"data":...}`). Use progressive `--help` (`mby --help`, `mby <command> --help`, `mby <command> <subcommand> --help`, with optional `--json`) to discover commands and flags cleanly.
 
-## All 10 Commands
+## All 9 Commands
 
 | Verb | Usage | Notes |
 | :--- | :--- | :--- |
@@ -15,9 +15,8 @@
 | `build` | `build <sessionId\|session.json\|-> [options]` | Compiles standalone offline HTML/CSS/JS Study WebApp (`-o`, `--single-file`, `--all-themes`, `--theme`, `--verify`, `--static-only`, `--timeout`, `--save-session`, `--session`, `--attach-source`, `--skip-invalid`). `session.json` builds are ephemeral unless `--save-session` or `--session <id>` is set |
 | `pkg` | `pkg <export\|open-for-edit> [args...]` | Portable `.mbypkg` v0 export (`export <sessionId...> [--platform desktop\|android] [-o path] [--title t] [--desc d] [--include-layout] [--skip-invalid]`) and unpacking into a managed session or editable folder (`open-for-edit <file.mbypkg> [-o dir] [--activate-bridge]`) |
 | `review` | `review <ingest\|insights\|dashboard\|build\|export> [args...]` | Unified attempt-review & SRS verb: ingests `*.analysis.json` telemetry (`ingest <file\|dir\|-> [--update-schedule-on-cram]`), hydrates weak/leech dossiers (`insights --limit <n> [--prompt]`), reports KPIs/forecast (`dashboard`), and compiles/exports review or cram decks (`build [--cram]` / `export --platform <p> [--cram]`) |
-| `version` | `version [--json]` | CLI version, .NET runtime, and active `data.capabilities` (omitted on `--quiet`) |
 
-*(Session deletion, media Vault hygiene, interactive PDF masks/OCR/LaTeX, `.mbypkg` inspect/import, visual layout editing, live interactive Study Reader preview, and personal exam target/SRS configuration are owned by Meloberry Studio.)*
+*(Version information is printed via `-v` / `--version`; session deletion, media Vault hygiene, interactive PDF masks/OCR/LaTeX, `.mbypkg` inspect/import, visual layout editing, live interactive Study Reader preview, and personal exam target/SRS configuration are owned by Meloberry Studio.)*
 
 ## Global Options
 - `--json`: Minified single-line JSON envelope (`{"success":true,"data":...}`).

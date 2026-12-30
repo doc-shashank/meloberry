@@ -21,8 +21,7 @@ public static class CliServiceRegistration
         new CheckCliCommand(),
         new BuildCliCommand(),
         new PkgCliCommand(),
-        new ReviewCliCommand(),
-        new VersionCliCommand()
+        new ReviewCliCommand()
     ];
 
     public static IServiceCollection AddCli(this IServiceCollection services)

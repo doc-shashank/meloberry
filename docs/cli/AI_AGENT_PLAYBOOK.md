@@ -1,6 +1,6 @@
 # AI Agent Playbook
 
-Minimal-token recipes for AI coding agents authoring study WebApps and reviewing attempt telemetry with the 10-verb `mby` CLI and the workspace Python Builder SDK (`mby_builder.py`).
+Minimal-token recipes for AI coding agents authoring study WebApps and reviewing attempt telemetry with the 9-verb `mby` CLI and the workspace Python Builder SDK (`mby_builder.py`).
 
 ---
 
@@ -20,7 +20,7 @@ Exported files:
 Discover flags on demand without dumping giant help blobs:
 
 ```bash
-mby help preset apply --json
+mby preset apply --help --json
 mby spec preset --json
 mby session save --help --json
 ```

@@ -29,32 +29,31 @@ public sealed partial class BuildCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "build",
             Usage: UsageText,
-            Description: "Lints and builds a study WebApp from a Session_* ID, session.json, or stdin ('-').",
+            Summary: "Compile a study session into a standalone interactive WebApp.",
+            Description: "Validates and compiles a saved session, session.json file, or stdin ('-') into an interactive study WebApp folder or single .html file.\nReturns the output path, build counts, and optional verification results; session.json builds are temporary unless --save-session or --session is set.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
             MutuallyExclusiveOptions: [new OptionExclusion("save-session", "session", "Cannot specify both '--save-session' and '--session' together.")],
             RepeatableValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "attach-source" },
-            Prerequisites: "One-shot session.json builds are ephemeral unless --save-session or --session <id> is specified.",
-            OptionsHelp:
+            Options:
             [
-                "-o, --out <path>       Output WebApp directory (or .html path when --single-file is set).",
-                "--single-file          Compile into a single portable self-contained .html file.",
-                "--all-themes           Emit all 4 CSS themes (berry, light, dark, paper) and enable runtime theme switching.",
-                "--theme <name>         Override default CSS theme: berry, light, dark, or paper.",
-                "--verify               Run automated runtime verification after building (exits 2 on failure).",
-                "--static-only          Run static HTML/JS/CSS/asset integrity verification without launching a browser.",
-                "--timeout <sec>        Headless browser verification timeout in seconds (default 30, range 5..180).",
-                "--save-session         For one-shot session.json builds, save the compiled session to the managed library.",
-                "--session <id>         For session.json builds, update an existing managed session in place.",
-                "--attach-source <file> Attach source file(s) to the target session (repeatable; requires --save-session or --session <id> with session.json).",
-                "--skip-invalid         Opt-in partial build: omit incomplete/lint-failing items and report skippedItems[]."
+                new("-o, --out <path>", "Output WebApp directory (or .html file path when --single-file is set)."),
+                new("--single-file", "Compile into one self-contained portable .html file."),
+                new("--all-themes", "Include all 4 themes (berry, light, dark, paper) with runtime theme switching."),
+                new("--theme <name>", "Set the default theme: berry, light, dark, or paper."),
+                new("--verify", "Run automated post-build verification and exit 2 if any check fails."),
+                new("--static-only", "Run static HTML, script, style, and asset integrity checks without launching a browser."),
+                new("--timeout <sec>", "Verification timeout in seconds (default 30, range 5..180)."),
+                new("--save-session", "Save a session.json build as a new session in the library."),
+                new("--session <id>", "Save a session.json build by updating an existing session ID in place."),
+                new("--attach-source <file>", "Attach a source file to the saved session (repeatable; requires --save-session or --session with session.json)."),
+                new("--skip-invalid", "Omit incomplete or invalid items and report skippedItems[] in the output.")
             ],
             Examples:
             [
-                "mby build ./session.json -o ./study_web --verify --json",
-                "mby build ./session.json --session Session_2026... -o ./study_web --all-themes --verify --json",
-                "mby build Session_2026... -o ./study_web --skip-invalid --json"
+                "mby build ./session.json -o ./study_web --all-themes --verify --json",
+                "mby build Session_2026... -o ./study_web --single-file --json"
             ]))
     {
     }

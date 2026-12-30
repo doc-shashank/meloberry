@@ -13,35 +13,39 @@ public sealed class PkgCliCommand : CliCommand
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
             ["export"] = new(
-                "pkg export <sessionId...> [options]",
-                "Lints and exports one or more sessions into a portable .mbypkg archive.",
-                OptionsHelp:
+                Usage: "pkg export <sessionId...> [options]",
+                Summary: "Export one or more sessions into a portable .mbypkg archive.",
+                Description: "Validates and exports a single session or a multi-session course pack into a portable .mbypkg file.\nReturns the output package path, target platform, and any skipped items when --skip-invalid is set.",
+                Options:
                 [
-                    "--platform <p>    Target platform: 'desktop' (default) or 'android'.",
-                    "-o, --out <path>  Output .mbypkg path or directory.",
-                    "--title <text>    Course pack display title (creates a course pack).",
-                    "--desc <text>     Course pack description.",
-                    "--include-layout  Bundle non-default layout profiles & entity overrides.",
-                    "--skip-invalid    Opt-in partial export: omit incomplete/lint-failing items and report skippedItems[]."
+                    new("--platform <p>", "Target platform: 'desktop' (default) or 'android'."),
+                    new("-o, --out <path>", "Output .mbypkg file path or destination directory."),
+                    new("--title <text>", "Course pack display title (creates a multi-session course pack)."),
+                    new("--desc <text>", "Course pack description."),
+                    new("--include-layout", "Include custom layout styling settings in the exported package."),
+                    new("--skip-invalid", "Omit incomplete or invalid items and report skippedItems[] in the output.")
                 ],
                 Examples:
                 [
                     "mby pkg export Session_2026... --platform android -o ./chapter2.mbypkg --json",
-                    "mby pkg export Session_2026... --skip-invalid -o ./partial.mbypkg --json",
-                    "mby pkg export Session_A Session_B --platform desktop --title \"Cardiology\" -o ./cardiology.mbypkg --json"
+                    "mby pkg export Session_A Session_B --title \"Cardiology\" -o ./cardiology.mbypkg --json"
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-layout", "skip-invalid" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "title", "desc" }),
             ["open-for-edit"] = new(
-                "pkg open-for-edit <file.mbypkg> [-o, --out dir] [--activate-bridge] [--force]",
-                "Unpacks a .mbypkg into a managed session or an editable folder (session.json + assets/).",
-                OptionsHelp:
+                Usage: "pkg open-for-edit <file.mbypkg> [-o, --out dir] [--activate-bridge] [--force]",
+                Summary: "Unpack a .mbypkg archive into an editable folder or library session.",
+                Description: "Unpacks an existing .mbypkg archive into an editable folder (session.json + assets/) when -o is given, or imports it as an editable library session.\nReturns the unpacked folder path or new session ID.",
+                Options:
                 [
-                    "-o, --out <dir>    Target editable folder (emits canonical session.json + assets/; allocates a managed session if omitted).",
-                    "--activate-bridge  Also generate AGENTS.md, mby_builder.py, and ./docs/ inside the unpacked folder.",
-                    "--force            Overwrite an existing session.json in the destination folder."
+                    new("-o, --out <dir>", "Destination folder for editable session.json and assets/ (imports into the library if omitted)."),
+                    new("--activate-bridge", "Also export AGENTS.md, mby_builder.py, and ./docs/ into the unpacked folder."),
+                    new("--force", "Overwrite an existing session.json in the destination folder.")
                 ],
-                Examples: ["mby pkg open-for-edit ./chapter2.mbypkg -o ./edit_ws --activate-bridge --json"],
+                Examples:
+                [
+                    "mby pkg open-for-edit ./chapter2.mbypkg -o ./edit_ws --activate-bridge --json"
+                ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "activate-bridge", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" })
         };
@@ -50,18 +54,12 @@ public sealed class PkgCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "pkg",
             Usage: "pkg <export|open-for-edit> [args...]",
-            Description: "Exports single-session or Course Pack .mbypkg archives, or unpacks a package for editing.",
+            Summary: "Export sessions to portable .mbypkg archives or unpack them for editing.",
+            Description: "Exports validated single-session or multi-session course packs to portable .mbypkg archives for desktop or Android.\nAlso unpacks existing .mbypkg archives into editable folders or library sessions.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearableDesc,
-            Prerequisites: "Runs mandatory lint before export (strict by default; pass --skip-invalid to omit incomplete items).",
-            Examples:
-            [
-                "mby pkg export Session_2026... --platform android -o ./chapter2.mbypkg --json",
-                "mby pkg export Session_A Session_B --title \"Cardiology\" -o ./cardiology.mbypkg --json",
-                "mby pkg open-for-edit ./chapter2.mbypkg -o ./edit_ws --activate-bridge --json"
-            ],
             Subcommands: SubcommandDocs))
     {
     }
