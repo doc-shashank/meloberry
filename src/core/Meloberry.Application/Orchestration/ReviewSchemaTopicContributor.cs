@@ -1,4 +1,5 @@
 using Meloberry.Application.ContentSpecs;
+using Meloberry.Domain.Analytics;
 using Meloberry.Domain.ContentSpecs;
 
 namespace Meloberry.Application.Orchestration;
@@ -19,11 +20,11 @@ public sealed class ReviewSchemaTopicContributor : ISchemaTopicContributor
                 // mby review <insights|dashboard|build|export> [options] [--json]
                 """,
             Command: "mby review <ingest|insights|dashboard|build|export> ...",
-            Summary: "Ingests attempted WebApp telemetry reports (SessionAnalysisReport schemaVersion '1.0'), inspects hydrated remediation insights and SRS dashboard metrics, and compiles or exports review/cram decks.",
+            Summary: $"Ingests attempted WebApp telemetry reports (SessionAnalysisReport schemaVersion '{SessionAnalysisReport.CurrentSchemaVersion}'), inspects hydrated remediation insights and SRS dashboard metrics, and compiles or exports review/cram decks.",
             DisallowUnmappedProperties: false,
             Fields:
             [
-                new("schemaVersion", "string", true, "Must be '1.0'."),
+                new("schemaVersion", "string", true, $"Must be '{SessionAnalysisReport.CurrentSchemaVersion}'."),
                 new("workspaceId", "string", true, "Target Session_* ID that generated this telemetry report."),
                 new("title", "string", true, "Display title of the study session."),
                 new("startedAtUtc", "string", true, "ISO-8601 UTC timestamp when the study session started."),
@@ -36,7 +37,7 @@ public sealed class ReviewSchemaTopicContributor : ISchemaTopicContributor
             ],
             Example: new
             {
-                schemaVersion = "1.0",
+                schemaVersion = SessionAnalysisReport.CurrentSchemaVersion,
                 workspaceId = "Session_20261201_120000_001",
                 title = "Cardiology Review",
                 startedAtUtc = "2026-12-01T12:00:00.0000000+00:00",

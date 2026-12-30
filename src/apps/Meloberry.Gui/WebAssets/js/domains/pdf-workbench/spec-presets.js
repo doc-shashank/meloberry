@@ -53,6 +53,22 @@ export const SPEC_PRESETS = {
   }
 };
 
+export function hydrateSpecPresets(serverPresets) {
+  if (!serverPresets || typeof serverPresets !== "object") return;
+  for (const [key, value] of Object.entries(serverPresets)) {
+    if (!value || typeof value !== "object") continue;
+    const existing = SPEC_PRESETS[key] || SPEC_PRESETS.default;
+    SPEC_PRESETS[key] = {
+      label: typeof value.label === "string" && value.label.trim() ? value.label : existing.label,
+      summary: typeof value.summary === "string" && value.summary.trim() ? value.summary : existing.summary,
+      obfuscateLabels: typeof value.obfuscateLabels === "boolean" ? value.obfuscateLabels : existing.obfuscateLabels,
+      emitCoords: typeof value.emitCoords === "boolean" ? value.emitCoords : existing.emitCoords,
+      includeCaption: typeof value.includeCaption === "boolean" ? value.includeCaption : existing.includeCaption,
+      tableFormat: typeof value.tableFormat === "string" && value.tableFormat.trim() ? value.tableFormat : existing.tableFormat
+    };
+  }
+}
+
 export function getSpecPdfPreset(specTopic) {
   const key = String(specTopic || "").trim().toLowerCase();
   if (key === "question-relabel") return SPEC_PRESETS.relabel;

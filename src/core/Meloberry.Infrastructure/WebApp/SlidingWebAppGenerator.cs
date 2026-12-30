@@ -396,16 +396,7 @@ public sealed partial class SlidingWebAppGenerator(
         if (bytes.Length >= 2 && bytes[0] == (byte)'B' && bytes[1] == (byte)'M')
             return "image/bmp";
 
-        return Path.GetExtension(filePath).ToLowerInvariant() switch
-        {
-            ".svg" => "image/svg+xml",
-            ".png" => "image/png",
-            ".jpg" or ".jpeg" => "image/jpeg",
-            ".gif" => "image/gif",
-            ".webp" => "image/webp",
-            ".bmp" => "image/bmp",
-            _ => "application/octet-stream"
-        };
+        return MediaAssetTypes.GetMimeType(filePath);
     }
 
     private static SlideRenderModel ApplySlideOrigin(

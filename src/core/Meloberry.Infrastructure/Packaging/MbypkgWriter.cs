@@ -13,7 +13,7 @@ namespace Meloberry.Infrastructure.Packaging;
 
 internal static class MbypkgWriter
 {
-    public const string CurrentPackageVersion = "0.0";
+    public const string CurrentPackageVersion = ProtocolVersions.MbypkgPackageVersion;
     public static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.IndentedCamelCase;
 
     public static SessionPackageDto MapSessionToDto(

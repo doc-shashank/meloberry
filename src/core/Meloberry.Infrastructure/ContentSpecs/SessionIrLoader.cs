@@ -179,9 +179,9 @@ public sealed class SessionIrLoader : ISessionIrLoader
 
             CheckAllowedKeys(root, "$", RootKeys, issues, null, null);
 
-            var schemaVersion = GetRequiredString(root, "schemaVersion", "$", issues, null, null, "Session IR requires '\"schemaVersion\": \"0.0\"'.");
-            if (schemaVersion is not null && !string.Equals(schemaVersion, "0.0", StringComparison.Ordinal))
-                issues.Add(new("$.schemaVersion", "Json.UnsupportedSchemaVersion", $"Unsupported schemaVersion '{schemaVersion}'. Expected '0.0'."));
+            var schemaVersion = GetRequiredString(root, "schemaVersion", "$", issues, null, null, $"Session IR requires '\"schemaVersion\": \"{ProtocolVersions.SessionIrSchemaVersion}\"'.");
+            if (schemaVersion is not null && !string.Equals(schemaVersion, ProtocolVersions.SessionIrSchemaVersion, StringComparison.Ordinal))
+                issues.Add(new("$.schemaVersion", "Json.UnsupportedSchemaVersion", $"Unsupported schemaVersion '{schemaVersion}'. Expected '{ProtocolVersions.SessionIrSchemaVersion}'."));
 
             var title = GetRequiredString(root, "title", "$", issues, null, null, "Session IR requires a non-empty 'title'.");
             var description = GetOptionalString(root, "description", "$", issues, null, null);

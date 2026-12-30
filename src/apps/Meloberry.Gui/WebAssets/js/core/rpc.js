@@ -6,7 +6,7 @@ const LONG_RUNNING_RPC_METHODS = new Set([
   "pdf.runtime.install",
   "pdf.model.selectcatalog",
   "pdf.doc.ingest",
-  "pdf.doc.unpacktosession",
+  "pdf.workbench.unpacktosession",
   "pdf.figure.extract",
   "pdf.workbench.batchapplytospec",
   "session.export",

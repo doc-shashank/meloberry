@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
@@ -168,7 +169,30 @@ public sealed class PdfRpcController(
                     cancellationToken));
 
             case "pdf.config.get":
-                return RpcParams.Box(await getDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), cancellationToken));
+            {
+                var defaultsRes = await getDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), cancellationToken);
+                if (!defaultsRes.IsSuccess)
+                    return RpcParams.Box(defaultsRes);
+
+                var payload = JsonSerializer.SerializeToNode(defaultsRes.Value, MeloberryJsonOptions.StrictCamelCase)?.AsObject()
+                    ?? new JsonObject();
+                var presetsObj = new JsonObject();
+                foreach (var (key, preset) in SpecExtractionPreset.GetCanonicalCatalog())
+                {
+                    presetsObj[key] = new JsonObject
+                    {
+                        ["label"] = $"{preset.DisplayName} Preset",
+                        ["summary"] = preset.Summary,
+                        ["obfuscateLabels"] = preset.ObfuscateLabels,
+                        ["emitCoords"] = preset.EmitCoords,
+                        ["includeCaption"] = preset.IncludeCaptionInBitmap,
+                        ["tableFormat"] = preset.TableFormat.ToString().ToLowerInvariant(),
+                        ["preferredTargetField"] = preset.PreferredTargetField
+                    };
+                }
+                payload["specPresets"] = presetsObj;
+                return Result<object?>.Success(payload);
+            }
 
             case "pdf.config.update":
             {

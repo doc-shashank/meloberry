@@ -398,21 +398,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
         });
     }
 
-    private static string GuessContentType(string path) =>
-        Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".png" => "image/png",
-            ".jpg" or ".jpeg" => "image/jpeg",
-            ".webp" => "image/webp",
-            ".gif" => "image/gif",
-            ".svg" => "image/svg+xml",
-            ".bmp" => "image/bmp",
-            ".ico" => "image/x-icon",
-            ".pdf" => "application/pdf",
-            ".md" or ".txt" => "text/plain; charset=utf-8",
-            ".json" => "application/json; charset=utf-8",
-            _ => "application/octet-stream"
-        };
+    private static string GuessContentType(string path) => MediaAssetTypes.GetMimeType(path);
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {

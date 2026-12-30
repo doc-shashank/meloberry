@@ -30,6 +30,17 @@ public sealed record SpecExtractionPreset(
     bool PreserveVectors,
     string PreferredTargetField)
 {
+    public static readonly IReadOnlyList<string> CanonicalPresetKeys =
+        ["relabel", "diagram-explore", "table", "equation", "image", "default"];
+
+    public static IReadOnlyDictionary<string, SpecExtractionPreset> GetCanonicalCatalog()
+    {
+        var map = new Dictionary<string, SpecExtractionPreset>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in CanonicalPresetKeys)
+            map[key] = ForSpecTopic(string.Equals(key, "default", StringComparison.Ordinal) ? null : key);
+        return map;
+    }
+
     public static SpecExtractionPreset ForSpecTopic(string? specTopic)
     {
         var normalized = (specTopic ?? string.Empty).Trim().ToLowerInvariant();
@@ -656,11 +667,9 @@ public sealed class BatchApplyPdfItemsHandler(
     IChainTransactionManager transactionManager,
     IWorkingDirectoryProvider workingDirectoryProvider)
 {
-    private static readonly HashSet<string> QuizTopics = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
-        "diff", "mechanism", "relabel", "question-relabel", "classify", "match", "numeric"
-    };
+    private static readonly HashSet<string> QuizTopics = new(
+        ContentTopicCatalog.QuizTopics.Append("question-relabel"),
+        StringComparer.OrdinalIgnoreCase);
 
     public async Task<Result<BatchApplyPdfItemsResponse>> HandleAsync(
         BatchApplyPdfItemsCommand command,

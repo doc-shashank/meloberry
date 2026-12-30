@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
@@ -116,5 +117,93 @@ public sealed class KernelInfrastructureEdgeTests : IDisposable
         Assert.NotNull(due);
         Assert.Equal(0, due.TotalTrackedCards);
         Assert.Empty(due.DueCards);
+    }
+
+    [Fact]
+    public void OpenSourceNoticeLibraries_VersionsMatchDirectoryPackagesProps()
+    {
+        var repoRoot = LocateRepoRoot();
+        var propsPath = Path.Combine(repoRoot, "src", "Directory.Packages.props");
+        Assert.True(File.Exists(propsPath), $"Missing {propsPath}");
+
+        var propsDoc = XDocument.Load(propsPath);
+        var pinnedVersions = propsDoc.Descendants()
+            .Where(e => e.Name.LocalName == "PackageVersion")
+            .ToDictionary(
+                e => e.Attribute("Include")!.Value,
+                e => e.Attribute("Version")!.Value,
+                StringComparer.OrdinalIgnoreCase);
+
+        var notice = new EmbeddedOpenSourceNoticeProvider().GetNotice();
+        var mismatches = new List<string>();
+        var matchedCount = 0;
+        foreach (var lib in notice.Libraries)
+        {
+            if (pinnedVersions.TryGetValue(lib.Name, out var pinned))
+            {
+                matchedCount++;
+                if (!string.Equals(lib.Version, pinned, StringComparison.OrdinalIgnoreCase))
+                    mismatches.Add($"{lib.Name}: notice={lib.Version}, Directory.Packages.props={pinned}");
+            }
+        }
+
+        Assert.True(matchedCount >= 5, $"Expected at least 5 NuGet libraries matched against Directory.Packages.props, got {matchedCount}.");
+        Assert.True(mismatches.Count == 0, $"OpenSourceNotice version drift: {string.Join("; ", mismatches)}");
+    }
+
+    [Fact]
+    public void InfrastructureEmbeddedResources_AllDeclaredLogicalNamesExistInManifest()
+    {
+        var repoRoot = LocateRepoRoot();
+        var csprojPath = Path.Combine(repoRoot, "src", "core", "Meloberry.Infrastructure", "Meloberry.Infrastructure.csproj");
+        Assert.True(File.Exists(csprojPath), $"Missing {csprojPath}");
+
+        var csprojDoc = XDocument.Load(csprojPath);
+        var allLogicalNames = csprojDoc.Descendants()
+            .Where(e => e.Name.LocalName == "EmbeddedResource")
+            .Select(e => e.Attribute("LogicalName")?.Value.Trim() ?? string.Empty)
+            .Where(v => v.Length > 0)
+            .ToList();
+
+        var logicalNames = allLogicalNames
+            .Where(v => !v.Contains("%(", StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        var wildcardPrefixes = allLogicalNames
+            .Where(v => v.Contains("%(", StringComparison.Ordinal))
+            .Select(v => v[..v.IndexOf("%(", StringComparison.Ordinal)])
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.NotEmpty(logicalNames);
+        Assert.NotEmpty(wildcardPrefixes);
+
+        var infraAsm = typeof(WebHostUtilities).Assembly;
+        var manifestNames = infraAsm.GetManifestResourceNames().ToHashSet(StringComparer.Ordinal);
+        var missing = logicalNames.Where(n => !manifestNames.Contains(n)).ToList();
+        Assert.True(missing.Count == 0, $"Missing embedded resource streams in Meloberry.Infrastructure: {string.Join(", ", missing)}");
+
+        var missingPrefixes = wildcardPrefixes.Where(p => !manifestNames.Any(m => m.StartsWith(p, StringComparison.Ordinal))).ToList();
+        Assert.True(missingPrefixes.Count == 0, $"Missing wildcard embedded resource groups in Meloberry.Infrastructure: {string.Join(", ", missingPrefixes)}");
+
+        foreach (var name in logicalNames)
+        {
+            using var stream = infraAsm.GetManifestResourceStream(name);
+            Assert.NotNull(stream);
+            Assert.True(stream.Length > 0, $"Embedded resource '{name}' is empty.");
+        }
+    }
+
+    private static string LocateRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Meloberry.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("Could not locate Meloberry.sln ancestor directory.");
     }
 }

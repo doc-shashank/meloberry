@@ -6,26 +6,7 @@ namespace Meloberry.Infrastructure.Kernel;
 
 public static class WebHostUtilities
 {
-    private static readonly Dictionary<string, string> MimeTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [".html"] = "text/html; charset=utf-8",
-        [".css"] = "text/css; charset=utf-8",
-        [".js"] = "application/javascript; charset=utf-8",
-        [".json"] = "application/json; charset=utf-8",
-        [".png"] = "image/png",
-        [".jpg"] = "image/jpeg",
-        [".jpeg"] = "image/jpeg",
-        [".gif"] = "image/gif",
-        [".webp"] = "image/webp",
-        [".svg"] = "image/svg+xml",
-        [".bmp"] = "image/bmp",
-        [".woff2"] = "font/woff2",
-        [".woff"] = "font/woff",
-        [".ttf"] = "font/ttf"
-    };
-
-    public static string GetMimeType(string ext) =>
-        MimeTypes.TryGetValue(ext, out var mime) ? mime : "application/octet-stream";
+    public static string GetMimeType(string ext) => MediaAssetTypes.GetMimeType(ext);
 
     public static int FindFreeLoopbackPort()
     {

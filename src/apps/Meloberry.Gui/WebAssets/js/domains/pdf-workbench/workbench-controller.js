@@ -2,7 +2,7 @@ import { rpc, toast, esc } from "../../core/rpc.js";
 import { formatBytes } from "../../core/utils.js";
 import { appState, setState, subscribe } from "../../core/state.js";
 import { hydrateIcons } from "../../core/icons.js";
-import { getSpecPdfPreset, disallowsBakedObfuscation, defaultSpecTopicForCategory, renderLatexPreviewHtml } from "./spec-presets.js";
+import { getSpecPdfPreset, hydrateSpecPresets, disallowsBakedObfuscation, defaultSpecTopicForCategory, renderLatexPreviewHtml } from "./spec-presets.js";
 import { renderOutlineRailHtml } from "./outline-panel.js";
 import { renderBatchTrayHtml } from "./batch-queue.js";
 import { renderPageStageHtml, renderPageInspectorHtml, bindPageBoxInteractions } from "./page-stage.js";
@@ -173,11 +173,14 @@ export function createPdfWorkbenchController(containerEl, { onReturn, onOpenSess
   });
 
   const applyPresetFromContext = async () => {
-    const preset = getSpecPdfPreset(context?.specTopic);
     let defaults = null;
     try {
       defaults = await rpc.call("pdf.config.get");
+      if (defaults?.specPresets) {
+        hydrateSpecPresets(defaults.specPresets);
+      }
     } catch { /* ignore */ }
+    const preset = getSpecPdfPreset(context?.specTopic);
 
     extractOpts = {
       dpi: Number(defaults?.dpi) || 220,

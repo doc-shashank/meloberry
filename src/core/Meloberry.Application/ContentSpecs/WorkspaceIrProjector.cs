@@ -183,7 +183,7 @@ public static class WorkspaceIrProjector
 
         var root = new JsonObject
         {
-            ["schemaVersion"] = "0.0",
+            ["schemaVersion"] = ProtocolVersions.SessionIrSchemaVersion,
             ["title"] = string.IsNullOrWhiteSpace(session.Name) ? "Study Session" : session.Name.Trim()
         };
         if (!string.IsNullOrWhiteSpace(session.Description))

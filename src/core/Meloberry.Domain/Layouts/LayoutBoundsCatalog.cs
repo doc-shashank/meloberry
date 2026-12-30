@@ -36,7 +36,7 @@ public static class LayoutBoundsCatalog
     private static readonly IReadOnlyList<LayoutPropertySpec> AllSpecs =
     [
         // Deck-global settings
-        new("themeMode", "WebApp color theme", LayoutPropertyType.Enum, null, null, ["berry", "light", "dark", "paper"], "berry", [GlobalTarget]),
+        new("themeMode", "WebApp color theme", LayoutPropertyType.Enum, null, null, ThemeTokens.AllowedThemes, ThemeTokens.AllowedThemes[0], [GlobalTarget]),
         new("slideTransitionMs", "Horizontal slide animation duration in milliseconds", LayoutPropertyType.Integer, 100, 1200, [], "380", [GlobalTarget]),
 
         // Existing core & per-spec layout properties

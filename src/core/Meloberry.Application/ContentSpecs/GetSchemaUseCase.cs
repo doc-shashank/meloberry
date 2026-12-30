@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs;
@@ -53,7 +54,7 @@ public sealed record GetSchemaResponse(
     IReadOnlyList<SchemaTopicDefinition> Schemas,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, string>? Icons = null,
-    string SchemaVersion = "0.0",
+    string SchemaVersion = ProtocolVersions.SessionIrSchemaVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? NestedTypes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -276,7 +277,7 @@ public sealed class GetSchemaHandler
                 activeTopics,
                 schemas,
                 icons,
-                SchemaVersion: "0.0",
+                SchemaVersion: ProtocolVersions.SessionIrSchemaVersion,
                 NestedTypes: nestedTypes,
                 SessionIrJsonSchema: sessionIrJsonSchema)));
     }
@@ -368,7 +369,7 @@ public sealed class GetSchemaHandler
                 ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
                 ["kind"] = new JsonObject { ["enum"] = new JsonArray("article", "quiz", "caseStudy") },
                 ["title"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
-                ["quizType"] = new JsonObject { ["enum"] = new JsonArray("mcq", "flashcard", "mixed") },
+                ["quizType"] = new JsonObject { ["enum"] = new JsonArray(Enum.GetNames<QuizType>().Select(static n => (JsonNode)JsonValue.Create(n.ToLowerInvariant())!).ToArray()) },
                 ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" },
                 ["specs"] = new JsonObject
                 {
@@ -501,7 +502,7 @@ public sealed class GetSchemaHandler
             ["required"] = new JsonArray("schemaVersion", "title", "components"),
             ["properties"] = new JsonObject
             {
-                ["schemaVersion"] = new JsonObject { ["const"] = "0.0" },
+                ["schemaVersion"] = new JsonObject { ["const"] = ProtocolVersions.SessionIrSchemaVersion },
                 ["title"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
                 ["description"] = new JsonObject { ["type"] = "string" },
                 ["components"] = new JsonObject
@@ -741,14 +742,14 @@ public sealed class GetSchemaHandler
             DisallowUnmappedProperties: true,
             Fields:
             [
-                new("schemaVersion", "string", true, "Must be '0.0'.", ["0.0"]),
+                new("schemaVersion", "string", true, $"Must be '{ProtocolVersions.SessionIrSchemaVersion}'.", [ProtocolVersions.SessionIrSchemaVersion]),
                 new("title", "string", true, "Non-empty session title."),
                 new("description", "string", false, "Optional session description."),
                 new("components", "array<component>", true, "Non-empty ordered list of article, quiz, or caseStudy components.")
             ],
             Example: new
             {
-                schemaVersion = "0.0",
+                schemaVersion = ProtocolVersions.SessionIrSchemaVersion,
                 title = "Physics: Kinematics",
                 description = "Motion and acceleration",
                 components = new object[]
@@ -803,7 +804,7 @@ public sealed class GetSchemaHandler
                 new("id", "string", false, "Optional slug.", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
                 new("kind", "string", true, "Must be 'quiz'.", ["quiz"]),
                 new("title", "string", true, "Non-empty quiz title."),
-                new("quizType", "string", false, "Quiz mode (default 'mixed').", ["mcq", "flashcard", "mixed"]),
+                new("quizType", "string", false, "Quiz mode (default 'mixed').", Enum.GetNames<QuizType>().Select(static n => n.ToLowerInvariant()).ToArray()),
                 new("layoutOverrides", "object<string,string>", false, "Bounded quiz layout overrides."),
                 new("specs", "array<spec>", true, "Ordered quiz question specs.")
             ],
@@ -832,14 +833,14 @@ public sealed class GetSchemaHandler
             DisallowUnmappedProperties: true,
             Fields:
             [
-                new("schemaVersion", "string", true, "Must be '0.0'.", ["0.0"]),
+                new("schemaVersion", "string", true, $"Must be '{ProtocolVersions.SessionIrSchemaVersion}'.", [ProtocolVersions.SessionIrSchemaVersion]),
                 new("title", "string", true, "Explicit non-empty session title."),
                 new("description", "string", false, "Optional session description."),
                 new("components", "array<component>", true, "Ordered article, quiz, and caseStudy components, each with explicit kind, title, and specs[].")
             ],
             Example: new
             {
-                schemaVersion = "0.0",
+                schemaVersion = ProtocolVersions.SessionIrSchemaVersion,
                 title = "Autonomic Pharmacology",
                 components = new object[]
                 {

@@ -833,4 +833,53 @@ public sealed class CliDispatcherValidationTests : IDisposable
             Assert.Contains("Cli.InvalidArgs", c.StandardError);
         }
     }
+
+    [Fact]
+    public async Task SpecWorkflowTopics_DocumentedSubcommandsAndFlags_MatchLiveCliDescriptors()
+    {
+        // Verify 'mby spec review' and 'mby spec preset' document every live subcommand of 'mby review' and 'mby preset'
+        foreach (var verb in new[] { "review", "preset" })
+        {
+            var helpC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync([verb, "--help", "--json"], helpC, _fx.AppDataDir));
+            using var helpDoc = JsonDocument.Parse(helpC.StandardOutput);
+            var liveSubcommands = helpDoc.RootElement
+                .GetProperty("data")
+                .GetProperty("subcommands")
+                .EnumerateArray()
+                .Select(s => s.GetProperty("name").GetString()!)
+                .ToList();
+            Assert.NotEmpty(liveSubcommands);
+
+            var specC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", verb, "--json"], specC, _fx.AppDataDir));
+            using var specDoc = JsonDocument.Parse(specC.StandardOutput);
+            var schemaText = specDoc.RootElement.GetProperty("data").GetProperty("schemas")[0].GetRawText();
+
+            foreach (var sub in liveSubcommands)
+            {
+                Assert.Contains(sub, schemaText, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // Verify 'mby spec build' documents key live build flags from 'mby build --help --json'
+        var buildHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", "--help", "--json"], buildHelpC, _fx.AppDataDir));
+        using var buildHelpDoc = JsonDocument.Parse(buildHelpC.StandardOutput);
+        var buildFlags = buildHelpDoc.RootElement
+            .GetProperty("data")
+            .GetProperty("options")
+            .EnumerateArray()
+            .Select(o => o.GetProperty("flag").GetString()!)
+            .ToList();
+
+        var buildSpecC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "build", "--json"], buildSpecC, _fx.AppDataDir));
+        var buildSpecText = buildSpecC.StandardOutput;
+        foreach (var flag in new[] { "--verify", "--static-only", "--theme", "--session", "--skip-invalid" })
+        {
+            Assert.Contains(buildFlags, f => f.Contains(flag, StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(flag, buildSpecText, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 }

@@ -1195,7 +1195,7 @@ public sealed class MutateSessionAuthoringHandler(
     IUploadVaultStore? uploadVaultStore = null)
 {
     private static readonly HashSet<string> MarkdownExtensions = new(StringComparer.OrdinalIgnoreCase) { ".md", ".markdown" };
-    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg" };
+    private static readonly IReadOnlySet<string> ImageExtensions = MediaAssetTypes.ImageExtensions;
     private static readonly HashSet<string> BodyFileConflictingDataKeys = new(StringComparer.OrdinalIgnoreCase) { "text", "markdown", "body", "bodyFile", "content" };
 
     public async Task<Result<MutateSessionAuthoringResponse>> HandleAsync(

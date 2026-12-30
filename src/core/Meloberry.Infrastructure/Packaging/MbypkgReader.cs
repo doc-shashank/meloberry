@@ -20,7 +20,7 @@ internal static class MbypkgReader
     private const long MaxTotalBytes = 250L * 1024 * 1024;
     private const long MaxCoverThumbnailBytes = 2L * 1024 * 1024;
     private const int MaxArchiveEntries = 1000;
-    private const string SupportedImportPackageVersion = "0.0";
+    private const string SupportedImportPackageVersion = ProtocolVersions.MbypkgPackageVersion;
 
     private sealed record ValidatedPackageManifest(
         PackageManifest Manifest,
@@ -150,16 +150,7 @@ internal static class MbypkgReader
                 coverBytesRes.Value.Length <= MaxCoverThumbnailBytes &&
                 FileContentInspector.TryDetectImageExtension(coverBytesRes.Value, out var ext))
             {
-                var mime = ext.ToLowerInvariant() switch
-                {
-                    ".png" => "image/png",
-                    ".jpg" or ".jpeg" => "image/jpeg",
-                    ".gif" => "image/gif",
-                    ".webp" => "image/webp",
-                    ".bmp" => "image/bmp",
-                    ".svg" => "image/svg+xml",
-                    _ => "application/octet-stream"
-                };
+                var mime = MediaAssetTypes.GetMimeType(ext);
                 coverDataUri = $"data:{mime};base64,{Convert.ToBase64String(coverBytesRes.Value)}";
             }
         }
