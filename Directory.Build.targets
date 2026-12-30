@@ -1,0 +1,13 @@
+<Project>
+  <!-- Exclude native NuGet debug symbol files (e.g. 80 MB libSkiaSharp.pdb) from build and publish outputs
+       while preserving MSBuild incremental up-to-date tracking. -->
+  <Target Name="StripNativePackageDebugSymbols"
+          AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)"
+                            Condition="'%(Extension)' == '.pdb'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)"
+                                    Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+</Project>

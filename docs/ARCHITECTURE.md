@@ -94,4 +94,4 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 
 ## 7. Solution & Test Suites
 
-* **`Meloberry.sln` (Windows unified monorepo):** Builds all 5 source projects (`Meloberry.Domain`, `Meloberry.Application`, `Meloberry.Infrastructure`, `Meloberry.Cli`, `Meloberry.Gui`) and all 4 test suites: `Meloberry.UnitTests` (including `Pdf/`), `Meloberry.CliTests` (including `Pdf/`), `Meloberry.GuiTests` (`net10.0-windows`), and `Meloberry.ArchitectureTests` (`net10.0-windows10.0.19041.0`).
+* **`Meloberry.sln` (Windows unified monorepo):** Builds all 5 source projects (`Meloberry.Domain`, `Meloberry.Application`, `Meloberry.Infrastructure`, `Meloberry.Cli`, `Meloberry.Gui`) and all 4 test suites: `Meloberry.UnitTests` (including `Pdf/`), `Meloberry.CliTests` (including `Pdf/`), `Meloberry.GuiTests` (`net10.0-windows`), and `Meloberry.ArchitectureTests` (`net10.0-windows`).

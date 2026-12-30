@@ -35,7 +35,8 @@ Meloberry/
 ├── LICENSE.txt                              # GNU AGPL v3 license
 ├── NOTICE.txt                               # Third-party open-source software license attributions (embedded in Meloberry.Application & bundled by installer)
 ├── README.md                                # Project overview, quick start, installer & documentation index
-├── Directory.Build.props                    # Root MSBuild defaults (UseArtifactsOutput=true, NuGetAudit=false)
+├── Directory.Build.props                    # Root MSBuild defaults (UseArtifactsOutput=true, NuGetAudit=false, embedded Debug symbols, zero package PDB/XML copies)
+├── Directory.Build.targets                  # Strips native NuGet .pdb symbols (e.g. libSkiaSharp.pdb) from build/publish outputs
 ├── Meloberry.sln                            # Master solution (5 Core/App src + 4 Meloberry test projects)
 ├── artifacts/                               # (gitignored) Centralized MSBuild bin/obj output
 ├── app/                                     # (gitignored) Published unified payload (app/meloberry/{Meloberry,mby}.exe) + installers/
@@ -70,7 +71,7 @@ Meloberry/
     ├── Meloberry.UnitTests/                 # net10.0 | Domain, Application & Infrastructure unit tests (incl. Pdf/, LanSync/)
     ├── Meloberry.CliTests/                  # net10.0-windows | End-to-end CLI contract, help, Pdf/, wrapper & layout editor tests
     ├── Meloberry.GuiTests/                  # net10.0-windows | Headless RpcRouter & controller tests (incl. PdfRpcController, LanSyncGuiContractTests)
-    └── Meloberry.ArchitectureTests/         # net10.0-windows10.0.19041.0 | Clean Architecture, IL & 12-domain vertical isolation rules
+    └── Meloberry.ArchitectureTests/         # net10.0-windows | Clean Architecture, IL & 12-domain vertical isolation rules
 ```
 
 ---

@@ -22,6 +22,19 @@ tools/frontend/node_modules/
 # Published release binaries & debug symbols
 app/
 
+# Compiled binaries & debug symbols
+*.dll
+*.exe
+*.pdb
+*.so
+*.dylib
+*.msi
+*.msix
+*.appx
+*.lib
+*.exp
+*.ilk
+
 # OS / logs
 .DS_Store
 Thumbs.db

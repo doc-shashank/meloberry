@@ -12,9 +12,6 @@
     <RepositoryUrl>https://github.com/doc-shashank/meloberry/</RepositoryUrl>
     <Description>Local-first .NET 10 desktop studio and CLI for authoring, linting, packaging, and rendering interactive Meloberry study sessions and quizzes.</Description>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <DebugType Condition="'$(Configuration)' != 'Release'">embedded</DebugType>
-    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
-    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="AppName" Value="Meloberry" />
