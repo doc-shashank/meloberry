@@ -254,10 +254,11 @@
         for (const rc of foreignSlotRects) {
           if (px >= rc.x - 3 && px <= rc.x + rc.w + 3 && py >= rc.y - 3 && py <= rc.y + rc.h + 3) { pen += 600; break; }
         }
-        if (ink && px >= padX && px <= padX + frameW && py >= padY && py <= padY + frameH) {
-          const ix = clamp(Math.floor(((px - padX) / frameW) * ink.w), 0, ink.w - 1);
-          const iy = clamp(Math.floor(((py - padY) / frameH) * ink.h), 0, ink.h - 1);
-          pen += ink.data[iy * ink.w + ix] * 45;
+        if (ink && ink.length === INK_GRID_W * INK_GRID_H && px >= padX && px <= padX + frameW && py >= padY && py <= padY + frameH) {
+          const ix = clamp(Math.floor(((px - padX) / frameW) * INK_GRID_W), 0, INK_GRID_W - 1);
+          const iy = clamp(Math.floor(((py - padY) / frameH) * INK_GRID_H), 0, INK_GRID_H - 1);
+          const v = ink[iy * INK_GRID_W + ix];
+          if (Number.isFinite(v)) pen += v * 45;
         }
         cellPenalty[gy * cols + gx] = pen;
       }
