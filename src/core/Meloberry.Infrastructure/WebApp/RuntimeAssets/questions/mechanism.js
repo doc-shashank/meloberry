@@ -35,7 +35,18 @@
         firstRects.set(el.dataset.stepId, el.getBoundingClientRect());
       });
       mutateFn();
+      if (st.checked) {
+        st.checked = false;
+        st.isCorrect = null;
+        slotEntryMap.forEach(({ slot }) => slot.classList.remove('correct', 'wrong', 'distractor-wrong'));
+        canonicalBox.innerHTML = '';
+        canonicalBox.classList.add('hidden');
+        if (explanationBox) explanationBox.classList.add('hidden');
+        retryBtn.classList.add('hidden');
+        feedback.textContent = '';
+      }
       renderZones();
+      ctx.refreshBottomQuestionStrip?.();
       requestAnimationFrame(() => {
         seqEl.querySelectorAll('.mby-mech-slot[data-step-id]').forEach(el => {
           const first = firstRects.get(el.dataset.stepId);
@@ -233,12 +244,15 @@
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
       renderZones();
-      if (m) m.isCorrect = null;
+      if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 
-    checkBtn.addEventListener('click', () => {
+    const runGrade = (deferredAuto = false) => {
+      if (deferredAuto && (st.checked || st.placedIds.length === 0)) return;
       const canonicalSteps = (mech.steps || []).filter(s => !s.isDistractor).slice().sort((a, b) => a.orderGroup - b.orderGroup);
       const expectedGroups = canonicalSteps.map(s => s.orderGroup);
       const placedSteps = st.placedIds.map(id => stepById.get(id)).filter(Boolean);
@@ -284,7 +298,9 @@
       if (explanationBox) explanationBox.classList.remove('hidden');
       if (onAnswered) onAnswered();
       requestAnimationFrame(ctx.updateScrollDownHint);
-    });
+    };
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
 
     MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
     card.appendChild(mk('div', 'mby-card-body', null, [layout, feedback, explanationBox]));

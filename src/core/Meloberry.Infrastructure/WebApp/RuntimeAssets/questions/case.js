@@ -51,6 +51,7 @@
     const renderedSet = new Set();
     questions.forEach(() => {
       const qSlide = mk('div', 'mby-quiz-q-slide');
+      qSlide.addEventListener('scroll', () => ctx.updateScrollDownHint(), { passive: true });
       track.appendChild(qSlide);
       qSlides.push(qSlide);
     });

@@ -25,6 +25,7 @@ internal static class WebAppFeatures
     public const string Case = "case";
     public const string Images = "images";
     public const string NativeLinks = "native-links";
+    public const string Shuffle = "shuffle";
 }
 
 internal sealed class WebAppFeatureSet
@@ -76,6 +77,7 @@ internal sealed class WebAppFeatureSet
     public bool HasBlankInput => HasAny(WebAppFeatures.FillBlank, WebAppFeatures.Diff, WebAppFeatures.Relabel);
     public bool HasNoErrorToggle => HasAny(WebAppFeatures.SpotError, WebAppFeatures.Diff);
     public bool HasDragAndDrop => HasAny(WebAppFeatures.Diff, WebAppFeatures.Mechanism, WebAppFeatures.Relabel, WebAppFeatures.Classify, WebAppFeatures.Match);
+    public bool HasShuffle => HasDragAndDrop || Has(WebAppFeatures.Shuffle);
 
     public static WebAppFeatureSet Analyze(
         IReadOnlyList<SlidingWebAppGenerator.SlideRenderModel> slides,

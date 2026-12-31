@@ -37,6 +37,8 @@ internal sealed class McqWebSpecRenderer : IWebSpecRenderer
         features.Add(WebAppFeatures.Mcq);
         if (s.Mcq is not null)
         {
+            if (s.Mcq.ShuffleOptions)
+                features.Add(WebAppFeatures.Shuffle);
             if (!string.IsNullOrWhiteSpace(s.Mcq.ImagePath) || s.Mcq.Options.Any(o => !string.IsNullOrWhiteSpace(o.ImagePath)))
                 features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.Mcq.PromptHtml);

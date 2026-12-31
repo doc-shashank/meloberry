@@ -1073,4 +1073,141 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var calloutAfterReset = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("callout"))).Value.Properties;
         Assert.Equal("36", calloutAfterReset.First(p => p.Property == "blockSpacingPx").CurrentValue);
     }
+
+    [Fact]
+    public async Task WebAppGenerator_StandaloneMcqWithShuffleOptions_BundlesShuffleArrayHelper()
+    {
+        using var sp = _fx.CreateProvider("appdata_mcq_shuffle_only");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var build = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
+
+        // Standalone MCQ with shuffleOptions=true (no DnD specs) must still bundle MBY.helpers.shuffleArray implementation
+        var mcqApplied = (await apply.HandleAsync(new ApplySpecCommand(null, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Shuffle MCQ Only",
+              "components": [
+                {
+                  "id": "quiz_shuf",
+                  "kind": "quiz",
+                  "title": "Shuffled MCQ",
+                  "specs": [
+                    {
+                      "id": "mcq_shuf_1",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Pick the correct chamber.",
+                        "shuffleOptions": true,
+                        "options": [
+                          { "text": "Left ventricle", "isCorrect": true },
+                          { "text": "Right atrium", "isCorrect": false },
+                          { "text": "Left atrium", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """, _fx.WorkDir))).Value;
+
+        var mcqOut = Path.Combine(_fx.TempRoot, "web_mcq_shuffle_only");
+        var mcqBuilt = await build.HandleAsync(new BuildWebAppCommand(mcqApplied.TargetId, mcqOut, StaticVerifyOnly: true));
+        Assert.True(mcqBuilt.IsSuccess, mcqBuilt.Error?.Description);
+        var allMcqJs = string.Join("\n", Directory.GetFiles(mcqOut, "*.js", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Assert.Contains("MBY.helpers.shuffleArray =", allMcqJs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WebAppGenerator_StandaloneCaseStudy_BundlesQuizTrackScreenCss()
+    {
+        using var sp = _fx.CreateProvider("appdata_case_only_css");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var build = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
+
+        // Standalone caseStudy (no separate quiz bundle) must still bundle screen layout CSS for .mby-quiz-viewport / .mby-quiz-track
+        var caseApplied = (await apply.HandleAsync(new ApplySpecCommand(null, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Standalone Case Study",
+              "components": [
+                {
+                  "id": "case_only",
+                  "kind": "caseStudy",
+                  "title": "Vignette",
+                  "specs": [
+                    { "id": "cv_1", "topic": "text", "data": { "text": "Patient presents with chest pain." } },
+                    {
+                      "id": "cq_1",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Next best step?",
+                        "options": [
+                          { "text": "12-lead ECG", "isCorrect": true },
+                          { "text": "MRI knee", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """, _fx.WorkDir))).Value;
+
+        var caseOut = Path.Combine(_fx.TempRoot, "web_case_only_css");
+        var caseBuilt = await build.HandleAsync(new BuildWebAppCommand(caseApplied.TargetId, caseOut, StaticVerifyOnly: true));
+        Assert.True(caseBuilt.IsSuccess, caseBuilt.Error?.Description);
+        var allCaseCss = string.Join("\n", Directory.GetFiles(caseOut, "*.css", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Assert.Contains(".mby-quiz-viewport { width: 100%; height: 100%;", allCaseCss, StringComparison.Ordinal);
+        Assert.Contains(".mby-quiz-track { display: flex;", allCaseCss, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WebAppGenerator_DiffWithMathOnlyInDistractors_BundlesKatex()
+    {
+        using var sp = _fx.CreateProvider("appdata_diff_dist_math");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var build = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
+
+        // Diff question with LaTeX ONLY inside distractors must bundle KaTeX
+        var diffApplied = (await apply.HandleAsync(new ApplySpecCommand(null, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Diff Distractor Math",
+              "components": [
+                {
+                  "id": "quiz_diff_math",
+                  "kind": "quiz",
+                  "title": "Diff",
+                  "specs": [
+                    {
+                      "id": "diff_m1",
+                      "topic": "diff",
+                      "data": {
+                        "mode": "fill",
+                        "bank": true,
+                        "title": "Compare Reactions",
+                        "headers": ["Feature", "Exergonic", "Endergonic"],
+                        "rows": [
+                          ["Spontaneity", "{{Spontaneous}}", "{{Non-spontaneous}}"]
+                        ],
+                        "distractors": ["$\\Delta G = 0$"]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """, _fx.WorkDir))).Value;
+
+        var diffOut = Path.Combine(_fx.TempRoot, "web_diff_distractor_math");
+        var diffBuilt = await build.HandleAsync(new BuildWebAppCommand(diffApplied.TargetId, diffOut, StaticVerifyOnly: true));
+        Assert.True(diffBuilt.IsSuccess, diffBuilt.Error?.Description);
+        Assert.True(
+            File.Exists(Path.Combine(diffOut, "katex", "katex.min.js")),
+            "KaTeX must be bundled when math appears exclusively inside diff distractors.");
+    }
 }

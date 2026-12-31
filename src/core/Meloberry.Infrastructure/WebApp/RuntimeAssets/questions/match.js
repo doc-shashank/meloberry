@@ -76,8 +76,9 @@
         feedback.textContent = '';
         if (explanationBox) explanationBox.classList.add('hidden');
         renderMatchUi();
+        ctx.refreshBottomQuestionStrip?.();
       };
-      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(wrap, '.mby-match-chip', doMutate);
+      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(wrap, '.mby-match-chip', el => el.dataset.flipKey, doMutate);
       else doMutate();
     }
 
@@ -90,8 +91,10 @@
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
       renderMatchUi();
-      const m = ctx.metricById.get(slide.id); if (m) m.isCorrect = null;
+      const m = ctx.metricById.get(slide.id); if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
     }, st.checked);
 
     const pairEntries = mt.pairs.map(pair => {
@@ -182,7 +185,8 @@
       retryBtn.classList.toggle('hidden', !st.checked);
     }
 
-    checkBtn.addEventListener('click', () => {
+    const runGrade = (deferredAuto = false) => {
+      if (deferredAuto && (st.checked || Object.keys(st.assignments).length === 0)) return;
       const subResults = mt.pairs.map(p => {
         const oid = st.assignments[p.pairId];
         const assigned = oid !== undefined ? optById.get(oid) : null;
@@ -200,7 +204,9 @@
       if (explanationBox) explanationBox.classList.remove('hidden');
       renderMatchUi();
       if (onAnswered) onAnswered();
-    });
+    };
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
 
     renderMatchUi();
     MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });

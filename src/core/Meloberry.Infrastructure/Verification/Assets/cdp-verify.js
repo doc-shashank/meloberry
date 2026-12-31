@@ -157,34 +157,15 @@
       await settle();
     }
 
-    // Exercise Case-Group sub-question tabs if present
-    const caseTabs = card?.querySelectorAll('.mby-case-tab') || [];
-    if (caseTabs.length > 0) {
-      for (let ctIdx = 0; ctIdx < caseTabs.length; ctIdx++) {
-        caseTabs[ctIdx].click();
-        await settle();
-        checkCardOverflow(card, sIdx, `${qLabel} (Case Part ${ctIdx + 1})`);
-        const subCheck = card?.querySelector('.mby-case-subhost .mby-check-btn');
-        if (subCheck) {
-          subCheck.click();
-          await settle();
-          checkCardOverflow(card, sIdx, `${qLabel} (Case Part ${ctIdx + 1} Checked)`);
-        }
-        const subKErrs = scopeEl.querySelectorAll('.katex-error');
-        if (subKErrs.length > 0)
-          out.katexErrors.push(`${subKErrs.length} case sub-question KaTeX error(s) on slide ${sIdx + 1}${qLabel}`);
-      }
-    } else {
-      // Trigger Check Answer for graded questions (with or without explanation) and verify post-check layout
-      const checkBtn = card?.querySelector('.mby-check-btn');
-      if (checkBtn) {
-        checkBtn.click();
-        await settle();
-        checkCardOverflow(card, sIdx, `${qLabel} (Checked)`);
-        const postKErrors = scopeEl.querySelectorAll('.katex-error');
-        if (postKErrors.length > 0)
-          out.katexErrors.push(`${postKErrors.length} post-check KaTeX parse error(s) on slide ${sIdx + 1}${qLabel}`);
-      }
+    // Trigger Check Answer for graded questions (including Case Study sub-questions inside .mby-case-subhost) and verify post-check layout
+    const checkBtn = card?.querySelector('.mby-check-btn');
+    if (checkBtn) {
+      checkBtn.click();
+      await settle();
+      checkCardOverflow(card, sIdx, `${qLabel} (Checked)`);
+      const postKErrors = scopeEl.querySelectorAll('.katex-error');
+      if (postKErrors.length > 0)
+        out.katexErrors.push(`${postKErrors.length} post-check KaTeX parse error(s) on slide ${sIdx + 1}${qLabel}`);
     }
 
     // Exercise Native Table hide/show toggles if present (B-3)
@@ -217,10 +198,10 @@
     out.slidesChecked += 1;
     const slide = DATA.slides[i];
     if ((slide?.kind === 'quiz' || slide?.kind === 'case-study') && Array.isArray(slide.questions) && slide.questions.length > 0) {
-      const stripBoxes = document.querySelectorAll('#playerControls .mby-strip-box');
+      const stripBoxes = document.querySelectorAll('#qStripTrack .mby-q-box');
       if (stripBoxes.length > 0) {
         for (let q = 0; q < slide.questions.length; q++) {
-          const boxBtn = document.querySelector(`#playerControls .mby-strip-box[data-q-idx="${q}"]`);
+          const boxBtn = document.querySelectorAll('#qStripTrack .mby-q-box')[q];
           if (boxBtn) boxBtn.click();
           else if (q > 0) document.getElementById('nextBtn')?.click();
           await settle();

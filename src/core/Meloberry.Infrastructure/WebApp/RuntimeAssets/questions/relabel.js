@@ -176,31 +176,38 @@
 
     if (mode === 'reveal') {
       const feedback = mk('span', 'mby-feedback-inline');
-      const ratingRow = MBY.helpers.createSelfRatingRow(st.rating, ratingKey => {
-        const ok = ratingKey !== 'again';
-        st.rating = ratingKey; st.checked = true; st.isCorrect = ok;
-        MBY.helpers.recordGradeAttempt(m, ok);
-        if (m) m.flashcardRating = ratingKey;
-        if (explanationBox) explanationBox.classList.remove('hidden');
-        retryBtn.classList.remove('hidden');
-        if (onAnswered) onAnswered();
-        requestAnimationFrame(ctx.updateScrollDownHint);
-      });
-      const retryBtn = MBY.helpers.createRetryBtn(() => {
+      let retryBtn = null;
+      const clearRevealState = () => {
         st.rating = null; st.checked = false; st.isCorrect = null;
         st.revealed.clear();
-        ratingRow.clearSelection();
         callout.clearAllStates(['revealed', 'correct', 'wrong']);
         syncBoxVisuals();
         feedback.textContent = '';
         if (explanationBox) explanationBox.classList.add('hidden');
-        retryBtn.classList.add('hidden');
-        if (m) { m.isCorrect = null; m.flashcardRating = null; }
+        retryBtn?.classList.add('hidden');
+        if (m) { m.isCorrect = null; m.flashcardRating = null; m.subItemResults = null; }
         if (onAnswered) onAnswered();
+        ctx.notifyProgressChanged?.();
+        ctx.refreshBottomQuestionStrip?.();
         requestAnimationFrame(ctx.updateScrollDownHint);
+      };
+      const ratingRow = MBY.helpers.createSelfRatingRow(st.rating, ratingKey => {
+        const ok = ratingKey !== 'again' && ratingKey !== 'needsReview';
+        st.rating = ratingKey; st.checked = true; st.isCorrect = ok;
+        MBY.helpers.recordGradeAttempt(m, ok);
+        if (m) m.flashcardRating = ratingKey;
+        if (explanationBox) explanationBox.classList.remove('hidden');
+        retryBtn?.classList.remove('hidden');
+        if (onAnswered) onAnswered();
+        ctx.refreshBottomQuestionStrip?.();
+        requestAnimationFrame(ctx.updateScrollDownHint);
+      }, clearRevealState);
+      retryBtn = MBY.helpers.createRetryBtn(() => {
+        ratingRow.sync(null);
+        clearRevealState();
       }, !!st.rating);
       MBY.helpers.mountCardTopActions(card, { retryBtn });
-      actionRow = mk('div', 'mby-action-row', null, [ratingRow.el, feedback]);
+      actionRow = mk('div', 'mby-action-row', null, [ratingRow.row, feedback]);
     } else if (mode === 'bank') {
       assignListEl = mk('div', 'mby-relabel-assignments');
       bankEl = mk('div', 'mby-relabel-bank');
@@ -224,6 +231,7 @@
         if (nextEmpty) st.activeBoxIdx = nextEmpty.index;
         syncBoxVisuals();
         renderBankUi();
+        ctx.refreshBottomQuestionStrip?.();
       };
 
       const retryBtn = MBY.helpers.createRetryBtn(() => {
@@ -237,8 +245,10 @@
         retryBtn.classList.add('hidden');
         syncBoxVisuals();
         renderBankUi();
-        if (m) m.isCorrect = null;
+        if (m) { m.isCorrect = null; m.subItemResults = null; }
         if (onAnswered) onAnswered();
+        ctx.notifyProgressChanged?.();
+        ctx.refreshBottomQuestionStrip?.();
         requestAnimationFrame(ctx.updateScrollDownHint);
       }, st.checked);
 
@@ -289,7 +299,8 @@
         });
       };
 
-      checkBtn.addEventListener('click', () => {
+      const runGrade = (deferredAuto = false) => {
+        if (deferredAuto && (st.checked || Object.keys(st.assignedChipByBox).length === 0)) return;
         let allOk = true;
         const subResults = [];
         boxes.forEach(b => {
@@ -309,7 +320,9 @@
         if (explanationBox) explanationBox.classList.remove('hidden');
         if (onAnswered) onAnswered();
         requestAnimationFrame(ctx.updateScrollDownHint);
-      });
+      };
+      checkBtn.addEventListener('click', () => runGrade(false));
+      ctx.questionGraders?.set(slide.id, runGrade);
 
       renderBankUi();
       layout.appendChild(assignListEl);
@@ -329,8 +342,8 @@
         inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = 'Label #' + b.index;
         if (st.recallValues[b.index]) inp.value = st.recallValues[b.index];
         inp.addEventListener('focus', () => { st.activeBoxIdx = b.index; syncBoxVisuals(); });
-        inp.addEventListener('input', () => { st.recallValues[b.index] = inp.value; });
-        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+        inp.addEventListener('input', () => { st.recallValues[b.index] = inp.value; ctx.refreshBottomQuestionStrip?.(); });
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
         const expEl = mk('span', 'mby-blank-expected');
         recallInputMap.set(b.index, inp);
         recallExpectedMap.set(b.index, expEl);
@@ -355,12 +368,15 @@
         feedback.textContent = '';
         if (explanationBox) explanationBox.classList.add('hidden');
         retryBtn.classList.add('hidden');
-        if (m) m.isCorrect = null;
+        if (m) { m.isCorrect = null; m.subItemResults = null; }
         if (onAnswered) onAnswered();
+        ctx.notifyProgressChanged?.();
+        ctx.refreshBottomQuestionStrip?.();
         requestAnimationFrame(ctx.updateScrollDownHint);
       }, st.checked);
 
-      checkBtn.addEventListener('click', () => {
+      const runGrade = (deferredAuto = false) => {
+        if (deferredAuto && (st.checked || boxes.every(b => !(recallInputMap.get(b.index)?.value || st.recallValues[b.index] || '').trim()))) return;
         let allOk = true, anyFuzzy = false;
         const subResults = [];
         boxes.forEach(b => {
@@ -389,7 +405,9 @@
         if (explanationBox) explanationBox.classList.remove('hidden');
         if (onAnswered) onAnswered();
         requestAnimationFrame(ctx.updateScrollDownHint);
-      });
+      };
+      checkBtn.addEventListener('click', () => runGrade(false));
+      ctx.questionGraders?.set(slide.id, runGrade);
 
       overrideBtn.addEventListener('click', () => {
         st.isCorrect = true;
@@ -398,12 +416,17 @@
           recallInputMap.get(b.index)?.classList.add('correct');
           callout.setSlotState(b.index, { correct: true, wrong: false });
         });
-        if (m) m.isCorrect = true;
+        if (m) {
+          m.isCorrect = true;
+          if (Array.isArray(m.subItemResults)) m.subItemResults = m.subItemResults.map(r => ({ ...r, passed: true }));
+        }
         feedback.textContent = 'Marked correct (self-override).';
         feedback.style.color = 'var(--ok)';
+        feedback.classList.remove('hidden');
         overrideBtn.classList.add('hidden');
         retryBtn.classList.remove('hidden');
         if (onAnswered) onAnswered();
+        ctx.notifyProgressChanged?.();
       });
 
       layout.appendChild(recallPanel);

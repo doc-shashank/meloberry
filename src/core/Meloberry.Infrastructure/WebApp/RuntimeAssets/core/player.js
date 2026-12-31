@@ -16,7 +16,8 @@ const resumeBanner = $('resumeBanner'), resumeBannerText = $('resumeBannerText')
 const SAVE_ICON_SVG = '<svg class="mby-save-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-save"/></svg>';
 const GITHUB_ICON_SVG = '<svg class="mby-github-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-github"/></svg>';
 
-let currentIndex = 0, isFinished = false, viewingFromSummary = false, sessionStartedAt = new Date(), activeLeafEnterMs = null, lastVisitedLeafId = null, autoSaveSent = false, hasSessionStarted = false;
+let currentIndex = 0, isFinished = false, sessionStartedAt = new Date(), activeLeafEnterMs = null, lastVisitedLeafId = null, autoSaveSent = false, hasSessionStarted = false, hasSubmittedSession = false;
+let _activeExportMenu = null;
 const IDLE_TIMEOUT_MS = 60_000;
 let idlePausedAtMs = null, sessionIdlePausedMs = 0, _idleTimeoutHandle = null, _idleCueHideHandle = null, _lastActivityStamp = 0;
 let _qStripHideTimer = null;
@@ -103,7 +104,7 @@ function resumeActiveTimer() {
   if (hasSessionStarted && !isFinished) {
     activeLeafEnterMs = Date.now();
     scheduleIdleTimeout();
-    showIdleCue('Timer paused', 2200);
+    showIdleCue('Timer resumed', 2200);
   } else {
     idlePauseCue?.classList.add('hidden');
   }
@@ -182,6 +183,7 @@ const ctx = {
   DATA,
   getCurrentIndex: () => currentIndex,
   getGradingMode: () => document.documentElement.dataset.gradingMode || 'immediate',
+  isSessionSubmitted: () => hasSubmittedSession,
   questionGraders,
   setSessionStarted: () => { sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; idlePausedAtMs = null; sessionIdlePausedMs = 0; clearIdleTimer(); idlePauseCue?.classList.add('hidden'); },
   greetingScreen, playerTopbar, playerViewport, playerControls,
@@ -390,11 +392,11 @@ function getSummaryItemStatus(s) {
 }
 
 function openFinishScreen(triggerSave) {
+  hasSubmittedSession = true;
   if ((document.documentElement.dataset.gradingMode || 'immediate') === 'deferred') {
     gradeAllPendingQuestions();
   }
   isFinished = true;
-  viewingFromSummary = false;
   backToSummaryBtn?.classList.add('hidden');
   if (scrollDownBtn) scrollDownBtn.classList.add('hidden');
   playerViewport.classList.add('hidden'); playerControls.classList.add('hidden');
@@ -442,7 +444,6 @@ function openFinishScreen(triggerSave) {
     viewBtn.style.padding = '6px 14px';
     viewBtn.style.fontSize = '12.5px';
     viewBtn.addEventListener('click', () => {
-      viewingFromSummary = true;
       returnToSlides();
       backToSummaryBtn?.classList.remove('hidden');
       goToSlide(tok.slideIdx, tok.qIdx, { scrollToTop: true });
@@ -526,7 +527,7 @@ function openFinishScreen(triggerSave) {
   const exportBtn = mk('button', 'mby-nav-btn primary', 'Export ▾'); exportBtn.type = 'button';
   exportBtn.addEventListener('click', e => { e.stopPropagation(); exportMenu.classList.toggle('hidden'); });
   const exportWrap = mk('div', 'mby-export-wrap', null, [exportBtn, exportMenu]);
-  document.addEventListener('click', () => exportMenu.classList.add('hidden'), { once: false });
+  _activeExportMenu = exportMenu;
 
   const statusEl = mk('div', 'mby-save-status');
   body.appendChild(mk('div', 'mby-export-stack', null, [exportWrap]));
@@ -550,7 +551,6 @@ function returnToGreeting() {
   flushActiveLeafTime();
   clearIdleTimer();
   isFinished = false;
-  viewingFromSummary = false;
   backToSummaryBtn?.classList.add('hidden');
   closeCompSwitcher();
   closeReaderPopover();
@@ -598,6 +598,39 @@ function showQStrip() {
   if (_qStripHideTimer !== null) { clearTimeout(_qStripHideTimer); _qStripHideTimer = null; }
   playerControls?.classList.remove('is-collapsed');
 }
+function hasPendingAnswer(q) {
+  if (!q) return false;
+  if (q.kind === 'mcq') {
+    const st = mcqStateMap.get(q.id);
+    return !!(st && (st.selected?.size > 0 || st.checked));
+  }
+  if (q.kind === 'flashcard') {
+    return !!flashcardStateMap.get(q.id)?.rating;
+  }
+  if (!isGradedKind(q.kind)) return false;
+  const st = gradedStateMap.get(q.id);
+  if (!st) return false;
+  if (st.checked) return true;
+  if (q.kind === 'assertion-reason') return !!st.selectedCode;
+  if (q.kind === 'fill-blank') return Array.isArray(st.values) && st.values.some(v => String(v || '').trim().length > 0);
+  if (q.kind === 'spot-error') return !!st.pickedNoError || (st.selectedSpans?.size > 0);
+  if (q.kind === 'numeric') return String(st.value || '').trim().length > 0;
+  if (q.kind === 'classify') return Object.keys(st.placements || {}).length > 0;
+  if (q.kind === 'match') return Object.keys(st.assignments || {}).length > 0;
+  if (q.kind === 'mechanism') return Array.isArray(st.placedIds) && st.placedIds.length > 0;
+  if (q.kind === 'diff') {
+    return Object.values(st.values || {}).some(v => String(v || '').trim().length > 0)
+      || !!st.pickedNoError
+      || (st.selectedCells?.size > 0)
+      || !!st.touched;
+  }
+  if (q.kind === 'relabel') {
+    return !!st.rating
+      || Object.keys(st.assignedChipByBox || {}).length > 0
+      || Object.values(st.recallValues || {}).some(v => String(v || '').trim().length > 0);
+  }
+  return false;
+}
 function refreshBottomQuestionStrip() {
   if (!playerControls || !qStripTrack) return;
   const slide = DATA.slides[currentIndex];
@@ -616,9 +649,7 @@ function refreshBottomQuestionStrip() {
     if (idx === activeQIdx) extraCls = ' active';
     else if (m?.isCorrect === true) extraCls = ' correct';
     else if (m?.isCorrect === false) extraCls = ' wrong';
-    else if ((q.kind === 'mcq' && (mcqStateMap.get(q.id)?.selected?.size > 0 || mcqStateMap.get(q.id)?.checked)) ||
-             (q.kind === 'flashcard' && !!flashcardStateMap.get(q.id)?.rating) ||
-             (isGradedKind(q.kind) && q.kind !== 'mcq' && gradedStateMap.get(q.id)?.checked)) {
+    else if (hasPendingAnswer(q)) {
       extraCls = ' answered';
     }
     const box = mk('button', 'mby-q-box' + extraCls, String(idx + 1));
@@ -805,12 +836,13 @@ function renderSlides() {
 
 startSessionBtn.addEventListener('click', () => {
   hasSessionStarted = true;
+  hasSubmittedSession = false;
   greetingScreen.classList.add('hidden'); playerTopbar.classList.remove('hidden'); playerViewport.classList.remove('hidden');
   sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; goToSlide(0);
   saveProgressNow();
 });
 backToSlidesBtn.addEventListener('click', returnToSlides);
-backToSummaryBtn?.addEventListener('click', () => { viewingFromSummary = false; backToSummaryBtn.classList.add('hidden'); openFinishScreen(false); });
+backToSummaryBtn?.addEventListener('click', () => { backToSummaryBtn.classList.add('hidden'); openFinishScreen(false); });
 topbarTitleBtn?.addEventListener('click', returnToGreeting);
 compSwitcherBtn?.addEventListener('click', e => {
   e.stopPropagation();
@@ -842,7 +874,10 @@ function bindLongPress(btn, opts) {
 bindLongPress(prevBtn, { delayMs: 500, preventContextMenu: true, canTrigger: () => getActiveQuizContext().isQuiz && currentIndex > 0,
   onLongPress: () => { const prevSlide = DATA.slides[currentIndex - 1]; prevCompMenuItem.textContent = 'Previous ' + getComponentDisplayName(prevSlide); prevCompMenu.classList.remove('hidden'); }, onClick: navigatePrevious });
 prevCompMenuItem.addEventListener('click', e => { e.stopPropagation(); closePrevCompMenu(); if (currentIndex > 0) goToSlide(currentIndex - 1); });
-document.addEventListener('click', e => { if (!prevCompMenu.classList.contains('hidden') && !prevCompMenu.contains(e.target) && e.target !== prevBtn) closePrevCompMenu(); });
+document.addEventListener('click', e => {
+  if (!prevCompMenu.classList.contains('hidden') && !prevCompMenu.contains(e.target) && e.target !== prevBtn) closePrevCompMenu();
+  if (_activeExportMenu && !_activeExportMenu.classList.contains('hidden')) _activeExportMenu.classList.add('hidden');
+});
 bindLongPress(nextBtn, { delayMs: 550, preventContextMenu: false, canTrigger: () => !isAtFinalSaveStep(), onLongPress: () => earlyFinishModal.classList.remove('hidden'), onClick: navigateNext });
 continueSessionBtn.addEventListener('click', () => earlyFinishModal.classList.add('hidden'));
 finishBtn.addEventListener('click', () => { earlyFinishModal.classList.add('hidden'); openFinishScreen(true); });
@@ -1375,7 +1410,8 @@ function buildProgressSnapshot() {
       kind: 'mcq',
       selected: Array.from(st.selected || []).sort((a, b) => a - b),
       checked: Boolean(st.checked),
-      isCorrect: st.isCorrect ?? null
+      isCorrect: st.isCorrect ?? null,
+      ...(Array.isArray(st.order) && st.order.length > 0 ? { order: st.order.slice() } : {})
     };
   });
   slideTelemetry.forEach(m => {
@@ -1444,7 +1480,9 @@ function tryRestoreSavedProgress() {
         const m = metricById.get(id);
         if (entry.kind === 'mcq') {
           const sel = new Set(Array.isArray(entry.selected) ? entry.selected : []);
-          mcqStateMap.set(id, { selected: sel, checked: Boolean(entry.checked), isCorrect: entry.isCorrect ?? null });
+          const restoredMcq = { selected: sel, checked: Boolean(entry.checked), isCorrect: entry.isCorrect ?? null };
+          if (Array.isArray(entry.order) && entry.order.length > 0) restoredMcq.order = entry.order.slice();
+          mcqStateMap.set(id, restoredMcq);
           if (m && entry.checked) {
             m.selectedOptionIndices = Array.from(sel).sort((a, b) => a - b);
             m.isCorrect = entry.isCorrect ?? null;
@@ -1497,7 +1535,9 @@ function resetProgress() {
     revealStateMap.clear();
     activeQuizQuestionIdx.clear();
     quizControllers.clear();
+    questionGraders.clear();
     hydratedSlides.clear();
+    hasSubmittedSession = false;
     sessionIdlePausedMs = 0;
     idlePausedAtMs = null;
     clearIdleTimer();
@@ -1563,7 +1603,10 @@ function summarizeQuestionAnswer(q) {
   }
   if (q.kind === 'classify' && q.classify) {
     const bMap = new Map((q.classify.buckets || []).map(b => [b.bucketId, htmlToPlainText(b.nameHtml)]));
-    const items = (q.classify.items || []).map(it => `${htmlToPlainText(it.html)} → ${bMap.get(it.bucketId) || ''}`);
+    const items = (q.classify.items || []).map(it => {
+      const isDist = it.isDistractor || it.bucketId === null || it.bucketId === undefined;
+      return `${htmlToPlainText(it.html)} → ${isDist ? 'Distractor' : (bMap.get(it.bucketId) || '')}`;
+    });
     return { answer: items.join('; '), explanationHtml: q.classify.explanationHtml || '' };
   }
   if (q.kind === 'match' && q.match) {

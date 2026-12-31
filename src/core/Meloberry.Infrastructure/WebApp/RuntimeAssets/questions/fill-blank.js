@@ -22,7 +22,7 @@
     const expectedEls = Array.from(promptEl.querySelectorAll('.mby-blank-expected'));
     inputs.forEach((inp, idx) => {
       if (st.values[idx]) inp.value = st.values[idx];
-      inp.addEventListener('input', () => { st.values[idx] = inp.value; });
+      inp.addEventListener('input', () => { st.values[idx] = inp.value; ctx.refreshBottomQuestionStrip?.(); });
       inp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
     });
 
@@ -44,6 +44,8 @@
       retryBtn.classList.add('hidden');
       if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 

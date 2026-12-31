@@ -149,6 +149,8 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
                 features.InspectHtml(sc.PrimaryAnswerHtml);
                 features.InspectHtml(sc.PrimaryCorrectionHtml);
             }
+            foreach (var dh in s.Differentiation.DistractorsHtml ?? [])
+                features.InspectHtml(dh);
         }
     }
 }

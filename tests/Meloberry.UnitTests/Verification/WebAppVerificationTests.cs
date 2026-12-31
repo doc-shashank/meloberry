@@ -198,4 +198,18 @@ public sealed class WebAppVerificationTests : IDisposable
             Environment.SetEnvironmentVariable("MBY_BROWSER_PATH", prev);
         }
     }
+
+    [Fact]
+    public void CdpVerifyScript_TargetsCurrentQuestionStripAndCaseStudyDom()
+    {
+        var asm = typeof(CdpHeadlessWebAppVerifier).Assembly;
+        using var stream = asm.GetManifestResourceStream("Meloberry.Infrastructure.Verification.Assets.cdp-verify.js");
+        Assert.NotNull(stream);
+        using var reader = new StreamReader(stream!);
+        var script = reader.ReadToEnd();
+
+        Assert.Contains(".mby-q-box", script, StringComparison.Ordinal);
+        Assert.DoesNotContain(".mby-strip-box", script, StringComparison.Ordinal);
+        Assert.DoesNotContain(".mby-case-tab", script, StringComparison.Ordinal);
+    }
 }

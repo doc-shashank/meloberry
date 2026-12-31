@@ -36,6 +36,7 @@
         st.selectedCode = wasSelected ? null : opt.code;
         optBtns.forEach(b => b.classList.remove('selected'));
         if (!wasSelected) btn.classList.add('selected');
+        ctx.refreshBottomQuestionStrip?.();
       });
       grid.appendChild(btn);
       return btn;
@@ -52,6 +53,8 @@
       retryBtn.classList.add('hidden');
       if (m) m.isCorrect = null;
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 

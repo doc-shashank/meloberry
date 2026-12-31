@@ -23,8 +23,8 @@
         const inp = mk('input', 'mby-fix-input');
         inp.type = 'text'; inp.autocomplete = 'off'; inp.placeholder = 'Type the corrected wording...';
         if (st.fixes[spanIdx]) inp.value = st.fixes[spanIdx];
-        inp.addEventListener('input', () => { st.fixes[spanIdx] = inp.value; });
-        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+        inp.addEventListener('input', () => { st.fixes[spanIdx] = inp.value; ctx.refreshBottomQuestionStrip?.(); });
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
         fixRow.appendChild(label); fixRow.appendChild(inp);
       });
     }
@@ -46,6 +46,7 @@
         if (st.selectedSpans.has(seg.spanIndex)) { st.selectedSpans.delete(seg.spanIndex); chip.classList.remove('selected'); }
         else { st.selectedSpans.add(seg.spanIndex); chip.classList.add('selected'); }
         rebuildFixInputs();
+        ctx.refreshBottomQuestionStrip?.();
       });
       chipWrap.appendChild(chip);
       chipByIdx.set(seg.spanIndex, { chip, seg });
@@ -63,6 +64,7 @@
           chipByIdx.forEach(({ chip }) => chip.classList.remove('selected'));
         }
         rebuildFixInputs();
+        ctx.refreshBottomQuestionStrip?.();
       });
     }
 
@@ -84,6 +86,8 @@
       retryBtn.classList.add('hidden');
       if (m) m.isCorrect = null;
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 

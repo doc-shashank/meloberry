@@ -849,4 +849,63 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         Assert.NotNull(await repo.FindSessionAsync(s1Applied.TargetId));
         Assert.NotNull(await repo.FindSessionAsync(s2Applied.TargetId));
     }
+
+    [Fact]
+    public async Task ExportSession_McqOptionExplanationMarkdownImage_IsCollectedAndPackedIntoMbypkg()
+    {
+        using var sp = _fx.CreateProvider("appdata_mcq_opt_exp_asset");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var exportPkg = scope.ServiceProvider.GetRequiredService<ExportPackageHandler>();
+        var inspect = scope.ServiceProvider.GetRequiredService<InspectPackageHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+
+        var srcDir = _fx.SubDir("mcq_opt_exp_src");
+        var srcAssetPath = Path.Combine(srcDir, "assets", "opt_rationale.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(srcAssetPath)!);
+        await TestAssets.WritePngAsync(srcAssetPath);
+        var irPath = Path.Combine(srcDir, "session.json");
+        await File.WriteAllTextAsync(irPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "MCQ Option Explanation Asset",
+              "components": [
+                {
+                  "id": "quiz_opt_exp",
+                  "kind": "quiz",
+                  "title": "Check",
+                  "specs": [
+                    {
+                      "id": "mcq_opt_exp_1",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Which structure is shown in the option rationale?",
+                        "options": [
+                          { "text": "Option A", "isCorrect": true, "explanation": "See diagram: ![Rationale Fig](assets/opt_rationale.png)" },
+                          { "text": "Option B", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var applied = await apply.HandleAsync(new ApplySpecCommand(irPath, WorkingDirectory: _fx.WorkDir));
+        Assert.True(applied.IsSuccess, applied.Error?.Description);
+
+        var found = await repo.FindSessionAsync(applied.Value.TargetId);
+        Assert.NotNull(found);
+
+        var outPkg = Path.Combine(_fx.TempRoot, "mcq_opt_exp.mbypkg");
+        var expRes = await exportPkg.HandleAsync(new ExportPackageCommand(applied.Value.TargetId, outPkg));
+        Assert.True(expRes.IsSuccess, expRes.Error?.Description);
+
+        var inspRes = await inspect.HandleAsync(new InspectPackageQuery(outPkg));
+        Assert.True(inspRes.IsSuccess, inspRes.Error?.Description);
+        Assert.Contains(
+            inspRes.Value.Assets,
+            a => a.EndsWith("opt_rationale.png", StringComparison.OrdinalIgnoreCase));
+    }
 }

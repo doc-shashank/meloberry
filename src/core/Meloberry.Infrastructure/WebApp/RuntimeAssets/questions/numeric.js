@@ -65,13 +65,17 @@
       syncVisual();
       const m = ctx.metricById.get(slide.id); if (m) m.isCorrect = null;
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
     }, st.checked);
 
     input.addEventListener('input', () => {
       st.value = input.value;
       if (st.checked) { st.checked = false; st.isCorrect = null; syncVisual(); }
+      ctx.refreshBottomQuestionStrip?.();
     });
-    function gradeNumeric() {
+    function runGrade(deferredAuto = false) {
+      if (deferredAuto && (st.checked || !(st.value || '').trim())) return;
       let cleaned = (st.value || '').trim().replace(/,/g, '');
       const allUnits = [num.unit, ...(Array.isArray(num.unitAliases) ? num.unitAliases : [])]
         .filter(u => typeof u === 'string' && u.trim().length > 0)
@@ -94,8 +98,9 @@
       syncVisual();
       if (onAnswered) onAnswered();
     }
-    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); gradeNumeric(); } });
-    checkBtn.addEventListener('click', gradeNumeric);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); runGrade(false); } });
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
 
     syncVisual();
     MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });

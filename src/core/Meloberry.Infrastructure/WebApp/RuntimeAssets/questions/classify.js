@@ -40,8 +40,9 @@
         feedback.textContent = '';
         if (explanationBox) explanationBox.classList.add('hidden');
         renderClassifyUi();
+        ctx.refreshBottomQuestionStrip?.();
       };
-      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(classifyWrap, '.mby-classify-chip', doMutate);
+      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(classifyWrap, '.mby-classify-chip', el => el.dataset.flipKey, doMutate);
       else doMutate();
     }
 
@@ -55,8 +56,10 @@
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
       renderClassifyUi();
-      const m = ctx.metricById.get(slide.id); if (m) m.isCorrect = null;
+      const m = ctx.metricById.get(slide.id); if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
     }, st.checked);
 
     const hasDistractors = cl.items.some(it => it.isDistractor || it.bucketId === null || it.bucketId === undefined);
@@ -154,7 +157,8 @@
       retryBtn.classList.toggle('hidden', !st.checked);
     }
 
-    checkBtn.addEventListener('click', () => {
+    const runGrade = (deferredAuto = false) => {
+      if (deferredAuto && (st.checked || Object.keys(st.placements).length === 0)) return;
       const subResults = cl.items.map(it => {
         const placedBucketId = st.placements[it.itemId];
         const passed = isItemCorrect(it);
@@ -171,7 +175,9 @@
       if (explanationBox) explanationBox.classList.remove('hidden');
       renderClassifyUi();
       if (onAnswered) onAnswered();
-    });
+    };
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
 
     renderClassifyUi();
     MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });

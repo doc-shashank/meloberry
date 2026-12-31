@@ -13,8 +13,13 @@
       ctx.mcqStateMap.set(slide.id, { selected: new Set(), checked: false, isCorrect: null, order });
     }
     const st = ctx.mcqStateMap.get(slide.id);
+    if (!Array.isArray(st.order) || st.order.length === 0) {
+      st.order = MBY.helpers.shuffleArray
+        ? MBY.helpers.shuffleArray(mcq.options, !!mcq.shuffleOptions, o => String(o.index)).map(o => o.index)
+        : mcq.options.map(o => o.index);
+    }
     const optByIdx = new Map(mcq.options.map(o => [o.index, o]));
-    const orderedOpts = (st.order || mcq.options.map(o => o.index)).map(i => optByIdx.get(i)).filter(Boolean);
+    const orderedOpts = st.order.map(i => optByIdx.get(i)).filter(Boolean);
 
     const optExpWraps = [];
     const optionBtns = orderedOpts.map(opt => {

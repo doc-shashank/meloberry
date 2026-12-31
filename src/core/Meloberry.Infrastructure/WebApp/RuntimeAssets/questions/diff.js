@@ -16,7 +16,7 @@
       ctx.gradedStateMap.set(slide.id, {
         values: {}, fixValues: {}, bankPickedChipIdx: null, chipBySlot: {},
         selectedCells: new Set(), pickedNoError: false,
-        rearrRows: initRearr, swapSrc: null,
+        rearrRows: initRearr, swapSrc: null, touched: false,
         checked: false, isCorrect: null, overridden: false
       });
     }
@@ -145,6 +145,7 @@
       st.bankPickedChipIdx = null;
       bankChips.forEach(ch => ch.classList.remove('selected'));
       refreshBankUsed();
+      ctx.refreshBottomQuestionStrip?.();
     };
 
     const scroll = mk('div', 'mby-diff-scroll');
@@ -196,9 +197,11 @@
       } else {
         performSwap();
       }
+      st.touched = true;
       st.swapSrc = null;
       rearrButtons.forEach(b => b.classList.remove('swap-selected'));
       setActiveRearrRow(null);
+      ctx.refreshBottomQuestionStrip?.();
     };
 
     const renderTableBody = () => {
@@ -237,6 +240,7 @@
                   st.values[sIdx] = inp.value;
                   delete st.chipBySlot[sIdx];
                   refreshBankUsed();
+                  ctx.refreshBottomQuestionStrip?.();
                 });
                 inp.addEventListener('click', () => {
                   if (d.bank && st.bankPickedChipIdx !== null) {
@@ -256,10 +260,11 @@
                       st.values[sIdx] = inp.value;
                       delete st.chipBySlot[sIdx];
                       refreshBankUsed();
+                      ctx.refreshBottomQuestionStrip?.();
                     }
                   });
                 }
-                inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+                inp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
                 blankInputs.set(sIdx, inp);
               }
               if (expEl) expectedEls.set(sIdx, expEl);
@@ -279,8 +284,8 @@
               fixInp.autocomplete = 'off';
               fixInp.spellcheck = false;
               if (st.fixValues[key] !== undefined) fixInp.value = st.fixValues[key];
-              fixInp.addEventListener('input', () => { st.fixValues[key] = fixInp.value; });
-              fixInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+              fixInp.addEventListener('input', () => { st.fixValues[key] = fixInp.value; ctx.refreshBottomQuestionStrip?.(); });
+              fixInp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
               fixInputs.set(key, fixInp);
             }
             btn.addEventListener('click', () => {
@@ -295,6 +300,7 @@
                 btn.classList.add('selected');
                 if (fixInp) { fixInp.classList.remove('hidden'); fixInp.focus(); }
               }
+              ctx.refreshBottomQuestionStrip?.();
             });
             spotButtons.set(key, btn);
             cellWrap.appendChild(btn);
@@ -373,6 +379,7 @@
           spotButtons.forEach(b => b.classList.remove('selected'));
           fixInputs.forEach(inp => inp.classList.add('hidden'));
         }
+        ctx.refreshBottomQuestionStrip?.();
       });
     }
 
@@ -384,6 +391,7 @@
       st.selectedCells.clear();
       st.pickedNoError = false;
       st.swapSrc = null;
+      st.touched = false;
       st.rearrRows = (d.rowsHtml || []).map((row, rIdx) => {
         const cols = row.slice(1).map((html, offset) => ({ colIdx: offset + 1, html, raw: d.rowsRaw?.[rIdx]?.[offset + 1] ?? '' }));
         const shuffled = d.mode === 'rearrange'
@@ -415,12 +423,25 @@
       } else {
         renderTableBody();
       }
-      if (m) m.isCorrect = null;
+      if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
+      ctx.refreshBottomQuestionStrip?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 
-    checkBtn.addEventListener('click', () => {
+    const runGrade = (deferredAuto = false) => {
+      if (deferredAuto && st.checked) return;
+      if (deferredAuto) {
+        if (d.mode === 'fill') {
+          const anyFilled = blankSpecs.some(sc => ((blankInputs.get(sc.slotIndex)?.value ?? st.values[sc.slotIndex] ?? '')).trim().length > 0);
+          if (!anyFilled) return;
+        } else if (d.mode === 'spot-wrong') {
+          if (!st.pickedNoError && st.selectedCells.size === 0) return;
+        } else if (d.mode === 'rearrange') {
+          if (!st.touched) return;
+        }
+      }
       let allOk = true, anyFuzzy = false;
       const subResults = [];
       wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
@@ -547,18 +568,25 @@
       if (explanationBox) explanationBox.classList.remove('hidden');
       if (onAnswered) onAnswered();
       requestAnimationFrame(ctx.updateScrollDownHint);
-    });
+    };
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
 
     overrideBtn.addEventListener('click', () => {
       st.isCorrect = true; st.overridden = true;
       blankInputs.forEach(inp => { inp.classList.remove('wrong'); inp.classList.add('correct'); });
       fixInputs.forEach(inp => { inp.classList.remove('wrong'); inp.classList.add('correct'); });
-      if (m) m.isCorrect = true;
+      if (m) {
+        m.isCorrect = true;
+        if (Array.isArray(m.subItemResults)) m.subItemResults = m.subItemResults.map(r => ({ ...r, passed: true }));
+      }
       feedback.textContent = 'Marked correct (self-override).';
       feedback.style.color = 'var(--ok)';
+      feedback.classList.remove('hidden');
       overrideBtn.classList.add('hidden');
       retryBtn.classList.remove('hidden');
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
     });
 
     MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn, noErrorBtn });

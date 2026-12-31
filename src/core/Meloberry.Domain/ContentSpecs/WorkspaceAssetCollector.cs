@@ -64,7 +64,10 @@ public static class WorkspaceAssetCollector
                 MarkdownAssetReferenceExtractor.ExtractAssetPaths(mcq.Text, assets);
                 MarkdownAssetReferenceExtractor.ExtractAssetPaths(mcq.Explanation, assets);
                 foreach (var opt in mcq.Options)
+                {
                     MarkdownAssetReferenceExtractor.ExtractAssetPaths(opt.Text, assets);
+                    MarkdownAssetReferenceExtractor.ExtractAssetPaths(opt.Explanation, assets);
+                }
                 break;
 
             case FlashcardQuestion fc:
