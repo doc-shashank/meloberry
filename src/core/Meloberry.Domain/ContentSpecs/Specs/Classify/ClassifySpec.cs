@@ -12,14 +12,17 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
     public sealed record ClassifyItem(
         int ItemId,
-        int BucketId,
-        string Text);
+        int? BucketId,
+        string? Text,
+        string? ImagePath = null,
+        bool IsDistractor = false);
 
     public sealed record ClassifyPayload(
         string? Title,
         IReadOnlyList<ClassifyBucket> Buckets,
         IReadOnlyList<ClassifyItem> Items,
-        string? Explanation);
+        string? Explanation,
+        bool ShuffleBank = true);
 
     public static partial class PayloadRules
     {
@@ -39,6 +42,17 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Classify
         public string DisplayName => "Classification";
         public QuestionType? QuestionType => Ir.QuestionType.Classify;
         public bool IsCompositeQuestion => true;
+
+        public void CollectQuestionAssets(Question question, List<string> assets)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<ClassifyPayload>(pq.PayloadJson, out var cl) ||
+                cl?.Items is null)
+                return;
+            foreach (var it in cl.Items)
+                if (!string.IsNullOrWhiteSpace(it?.ImagePath))
+                    assets.Add(it.ImagePath);
+        }
 
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
@@ -85,16 +99,20 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Classify
 
             var obj = new JsonObject();
             if (!string.IsNullOrWhiteSpace(cl.Title)) obj["title"] = cl.Title;
+            if (!cl.ShuffleBank) obj["shuffleBank"] = false;
             var bucketById = (cl.Buckets ?? []).ToDictionary(b => b.BucketId, b => b.Name);
             obj["buckets"] = new JsonArray((cl.Buckets ?? []).Select(b => (JsonNode)b.Name).ToArray());
             var items = new JsonArray();
             foreach (var it in cl.Items ?? [])
             {
-                items.Add(new JsonObject
-                {
-                    ["bucket"] = bucketById.TryGetValue(it.BucketId, out var bn) ? bn : string.Empty,
-                    ["text"] = it.Text
-                });
+                var itemObj = new JsonObject();
+                if (it.IsDistractor)
+                    itemObj["isDistractor"] = true;
+                else if (it.BucketId.HasValue)
+                    itemObj["bucket"] = bucketById.TryGetValue(it.BucketId.Value, out var bn) ? bn : string.Empty;
+                if (!string.IsNullOrWhiteSpace(it.Text)) itemObj["text"] = it.Text;
+                if (!string.IsNullOrWhiteSpace(it.ImagePath)) itemObj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(it.ImagePath);
+                items.Add(itemObj);
             }
             obj["items"] = items;
             if (!string.IsNullOrWhiteSpace(cl.Explanation)) obj["explanation"] = cl.Explanation;
@@ -108,7 +126,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Classify
             cl is not null &&
             cl.Buckets is { Count: >= 2 } &&
             cl.Buckets.All(b => b is not null && !string.IsNullOrWhiteSpace(b.Name)) &&
-            cl.Items is { Count: >= 2 } &&
-            cl.Items.All(it => it is not null && !string.IsNullOrWhiteSpace(it.Text));
+            cl.Items is { Count: >= 1 } &&
+            cl.Items.All(it => it is not null && (!string.IsNullOrWhiteSpace(it.Text) || !string.IsNullOrWhiteSpace(it.ImagePath)) && isSafeRelativeAssetPath(it.ImagePath));
     }
 }

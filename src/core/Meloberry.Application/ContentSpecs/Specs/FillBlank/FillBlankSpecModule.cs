@@ -24,17 +24,18 @@ public sealed class FillBlankSpecModule : IContentSpecModule
         new(
             Topic: "fill-blank",
             CompactSignature: """
-                // Quiz spec: fill-blank (free recall with {{primary | alias}} slots)
-                { id?:string, topic:"fill-blank", data:{ text:string, fuzzy?:bool, caseSensitive?:bool, placeholder?:string, explanation?:string }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: fill-blank (free recall with {{primary | alias}} slots and optional prompt imagePath)
+                { id?:string, topic:"fill-blank", data:{ text:string, imagePath?:string, fuzzy?:bool, caseSensitive?:bool, placeholder?:string, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "Free-recall fill-in-the-blank question with aliases, Greek/fuzzy tolerance, and self-grade override.",
+            Summary: "Free-recall fill-in-the-blank question with optional image, aliases, Greek/fuzzy tolerance, and self-grade override.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 SpecModuleHelpers.RefField,
                 SpecModuleHelpers.TopicField("fill-blank"),
                 new("text", "string", true, "Prompt containing >=1 '{{primary | alias}}' blank slot."),
+                new("imagePath", "string", false, "Optional prompt diagram image path."),
                 new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 for answers >= 6 chars (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact letter case match (default false)."),
                 new("placeholder", "string", false, "Optional blank input placeholder text."),
@@ -51,14 +52,16 @@ public sealed class FillBlankSpecModule : IContentSpecModule
             Scope: "content",
             Category: "question");
 
-    public Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
+    public async Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {
-        if (question is not PayloadQuestion pq) return Task.CompletedTask;
-        if (!SpecModuleHelpers.TryDeserializePayload<FillBlankPayload>(pq, "Fill-in-the-blank", context, out var p)) return Task.CompletedTask;
+        if (question is not PayloadQuestion pq) return;
+        if (!SpecModuleHelpers.TryDeserializePayload<FillBlankPayload>(pq, "Fill-in-the-blank", context, out var p)) return;
+        if (!string.IsNullOrWhiteSpace(p.ImagePath))
+            await context.CheckImageAssetAsync(p.ImagePath, $"{pq.Id}:image", ct);
         if (string.IsNullOrWhiteSpace(p.Text))
         {
             context.AddError("Lint.EmptyQuestionPrompt", pq.Id, "Fill-in-the-blank prompt text is missing.");
-            return Task.CompletedTask;
+            return;
         }
         var parsed = PayloadRules.ParseFillBlankTemplate(p.Text);
         if (!parsed.IsSuccess)
@@ -78,6 +81,5 @@ public sealed class FillBlankSpecModule : IContentSpecModule
         {
             context.AddError("Lint.InvalidQuestionPayload", pq.Id, "Fill-in-the-blank question has missing or out-of-sync blanks array in payload JSON.");
         }
-        return Task.CompletedTask;
     }
 }

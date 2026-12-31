@@ -46,7 +46,6 @@ public static class LayoutBoundsCatalog
         new("bodyFontSizePx", "Body / option font size in pixels", LayoutPropertyType.Integer, 12, 28, [], "16", ProfileTargets),
         new("imageMaxHeightPx", "Maximum rendered image height in pixels", LayoutPropertyType.Integer, 120, 800, [], "360", ProfileTargets),
         new("contentAlign", "Horizontal text and content alignment", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "left", ProfileTargets),
-        new("optionColumns", "Number of columns for MCQ options", LayoutPropertyType.Integer, 1, 2, [], "1", ["mcq", "assertion-reason"]),
         new("optionGapPx", "Vertical/grid gap between MCQ options in pixels", LayoutPropertyType.Integer, 6, 32, [], "12", ["mcq", "assertion-reason"]),
         new("defaultTextPosition", "Default flashcard text vs image stacking", LayoutPropertyType.Enum, null, null, ["belowImage", "aboveImage"], "belowImage", ["flashcard"]),
         new("flipDurationMs", "Flashcard 3D flip animation duration in milliseconds", LayoutPropertyType.Integer, 150, 1000, [], "450", ["flashcard"]),

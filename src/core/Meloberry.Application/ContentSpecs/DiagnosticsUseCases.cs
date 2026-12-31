@@ -415,6 +415,10 @@ public sealed class LintHandler(
             issues.Add(new LintIssue("Error", "Lint.EmptyComponent", quiz.Id, "Quiz contains 0 questions."));
             return;
         }
+        if (quiz.Questions.Count > Quiz.MaxQuestionsPerQuiz)
+        {
+            issues.Add(new LintIssue("Error", "Lint.TooManyQuestions", quiz.Id, $"Quiz contains {quiz.Questions.Count} questions; maximum allowed is {Quiz.MaxQuestionsPerQuiz}."));
+        }
         foreach (var question in quiz.Questions)
         {
             if ((quiz.Type == QuizType.Mcq && question.Type != QuestionType.Mcq) ||

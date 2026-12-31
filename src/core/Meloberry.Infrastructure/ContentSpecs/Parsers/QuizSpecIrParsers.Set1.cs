@@ -9,9 +9,9 @@ internal sealed class McqSpecIrParser : IQuizSpecIrParser
 {
     public static McqSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
-        { "text", "imagePath", "isMultiCorrect", "maxOptions", "options", "explanation" };
+        { "text", "imagePath", "isMultiCorrect", "shuffleOptions", "maxOptions", "options", "explanation" };
     private static readonly HashSet<string> OptionKeys = new(StringComparer.Ordinal)
-        { "index", "text", "imagePath", "isCorrect" };
+        { "index", "text", "imagePath", "isCorrect", "explanation" };
 
     public string Topic => "mcq";
 
@@ -22,6 +22,7 @@ internal sealed class McqSpecIrParser : IQuizSpecIrParser
         var text = GetOptionalString(d, "text", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var imgPath = GetOptionalString(d, "imagePath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var isMulti = GetOptionalBool(d, "isMultiCorrect", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
+        var shuffleOpts = GetOptionalBool(d, "shuffleOptions", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
         var maxOpts = GetOptionalInt(d, "maxOptions", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(imgPath))
@@ -48,11 +49,12 @@ internal sealed class McqSpecIrParser : IQuizSpecIrParser
             var oText = GetOptionalString(oEl, "text", oPath, ctx.Issues, ctx.CompId, ctx.SpecId);
             var oImg = GetOptionalString(oEl, "imagePath", oPath, ctx.Issues, ctx.CompId, ctx.SpecId);
             var oCorr = GetOptionalBool(oEl, "isCorrect", oPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
-            opts.Add(new JsonMcqOptionSpec(idxVal, oText, oImg, oCorr));
+            var oExp = GetOptionalString(oEl, "explanation", oPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            opts.Add(new JsonMcqOptionSpec(idxVal, oText, oImg, oCorr, oExp));
             oIdx++;
         }
 
-        ctx.Questions.Add(new JsonQuestionSpec("mcq", text, maxOpts, isMulti, opts, null, null, ctx.LayoutOverrides, imgPath, exp, ctx.RefKey));
+        ctx.Questions.Add(new JsonQuestionSpec("mcq", text, maxOpts, isMulti, opts, null, null, ctx.LayoutOverrides, imgPath, exp, ctx.RefKey, ShuffleOptions: shuffleOpts));
     }
 }
 
@@ -92,7 +94,7 @@ internal sealed class FillBlankSpecIrParser : IQuizSpecIrParser
 {
     public static FillBlankSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
-        { "text", "fuzzy", "caseSensitive", "placeholder", "explanation" };
+        { "text", "imagePath", "fuzzy", "caseSensitive", "placeholder", "explanation" };
 
     public string Topic => "fill-blank";
 
@@ -101,6 +103,7 @@ internal sealed class FillBlankSpecIrParser : IQuizSpecIrParser
         var d = ctx.Data;
         CheckAllowedKeys(d, ctx.DataPath, AllowedKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
         var text = GetRequiredString(d, "text", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Fill-blank requires 'text' with '{{answer}}' slots.") ?? string.Empty;
+        var imgPath = GetOptionalString(d, "imagePath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var fuzzy = GetOptionalBool(d, "fuzzy", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var cs = GetOptionalBool(d, "caseSensitive", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
         var ph = GetOptionalString(d, "placeholder", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
@@ -108,7 +111,7 @@ internal sealed class FillBlankSpecIrParser : IQuizSpecIrParser
         var parsedBlanks = PayloadRules.ParseFillBlankTemplate(text);
         if (!parsedBlanks.IsSuccess)
             ctx.Issues.Add(new($"{ctx.DataPath}.text", parsedBlanks.Error!.Code, parsedBlanks.Error.Description, parsedBlanks.Error.Hint, ctx.CompId, ctx.SpecId));
-        var payload = new FillBlankPayload(text, parsedBlanks.IsSuccess ? parsedBlanks.Value : [], fuzzy, cs, exp, ph);
+        var payload = new FillBlankPayload(text, parsedBlanks.IsSuccess ? parsedBlanks.Value : [], fuzzy, cs, exp, ph, imgPath);
         ctx.Questions.Add(new JsonQuestionSpec("fill-blank", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }
@@ -117,7 +120,9 @@ internal sealed class AssertionReasonSpecIrParser : IQuizSpecIrParser
 {
     public static AssertionReasonSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
-        { "assertion", "reason", "answer", "scheme", "explanation" };
+        { "assertion", "reason", "answer", "scheme", "imagePath", "customOptions", "explanation" };
+    private static readonly HashSet<string> CustomOptKeys = new(StringComparer.Ordinal)
+        { "code", "label" };
 
     public string Topic => "assertion-reason";
 
@@ -129,10 +134,39 @@ internal sealed class AssertionReasonSpecIrParser : IQuizSpecIrParser
         var reason = GetRequiredString(d, "reason", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Assertion-Reason requires 'reason'.") ?? string.Empty;
         var answer = GetRequiredString(d, "answer", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Assertion-Reason requires 'answer'.") ?? string.Empty;
         var scheme = GetOptionalString(d, "scheme", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var imgPath = GetOptionalString(d, "imagePath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
-        var normAns = PayloadRules.NormalizeAssertionReasonAnswer(answer);
+        List<AssertionReasonCustomOption>? customOpts = null;
+        if (d.TryGetProperty("customOptions", out var coEl) && coEl.ValueKind != JsonValueKind.Null)
+        {
+            if (coEl.ValueKind != JsonValueKind.Array)
+            {
+                ctx.Issues.Add(new($"{ctx.DataPath}.customOptions", "Json.InvalidType", "Assertion-Reason 'customOptions' must be an array of {code, label}.", null, ctx.CompId, ctx.SpecId));
+            }
+            else
+            {
+                customOpts = [];
+                int idx = 0;
+                foreach (var item in coEl.EnumerateArray())
+                {
+                    var itemPath = $"{ctx.DataPath}.customOptions[{idx}]";
+                    if (item.ValueKind != JsonValueKind.Object)
+                    {
+                        ctx.Issues.Add(new(itemPath, "Json.InvalidQuestion", "Custom option must be a JSON object with 'code' and 'label'.", null, ctx.CompId, ctx.SpecId));
+                        idx++;
+                        continue;
+                    }
+                    CheckAllowedKeys(item, itemPath, CustomOptKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
+                    var code = GetRequiredString(item, "code", itemPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Custom option requires 'code'.") ?? string.Empty;
+                    var label = GetRequiredString(item, "label", itemPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Custom option requires 'label'.") ?? string.Empty;
+                    customOpts.Add(new AssertionReasonCustomOption(code, label));
+                    idx++;
+                }
+            }
+        }
+        var normAns = customOpts is { Count: > 0 } ? answer.Trim() : PayloadRules.NormalizeAssertionReasonAnswer(answer);
         var normScheme = PayloadRules.ResolveAssertionReasonScheme(scheme, normAns);
-        var payload = new AssertionReasonPayload(assertion, reason, normAns, normScheme, exp);
+        var payload = new AssertionReasonPayload(assertion, reason, normAns, normScheme, exp, imgPath, customOpts);
         ctx.Questions.Add(new JsonQuestionSpec("assertion-reason", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }
@@ -167,7 +201,7 @@ internal sealed class DiffSpecIrParser : IQuizSpecIrParser
 {
     public static DiffSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
-        { "mode", "title", "bank", "fuzzy", "caseSensitive", "allowNoError", "placeholder", "headers", "alignments", "rows", "explanation" };
+        { "mode", "title", "bank", "distractors", "requireFix", "shuffleBank", "fuzzy", "caseSensitive", "allowNoError", "placeholder", "headers", "alignments", "rows", "explanation" };
 
     public string Topic => "diff";
 
@@ -179,6 +213,9 @@ internal sealed class DiffSpecIrParser : IQuizSpecIrParser
         var mode = PayloadRules.NormalizeDiffMode(modeRaw);
         var title = GetOptionalString(d, "title", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var bank = GetOptionalBool(d, "bank", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
+        var distractors = GetOptionalStringArray(d, "distractors", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var requireFix = GetOptionalBool(d, "requireFix", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
+        var shuffleBank = GetOptionalBool(d, "shuffleBank", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var fuzzy = GetOptionalBool(d, "fuzzy", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var cs = GetOptionalBool(d, "caseSensitive", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
         var allowNoError = GetOptionalBool(d, "allowNoError", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
@@ -214,7 +251,7 @@ internal sealed class DiffSpecIrParser : IQuizSpecIrParser
             ctx.Issues.Add(new(ctx.DataPath, parsedCells.Error!.Code, parsedCells.Error.Description, parsedCells.Error.Hint, ctx.CompId, ctx.SpecId));
 
         var payload = new DifferentiationPayload(mode, title, bank, fuzzy, cs, allowNoError, headers, alignments, rows,
-            parsedCells.IsSuccess ? parsedCells.Value : [], exp, ph);
+            parsedCells.IsSuccess ? parsedCells.Value : [], exp, ph, distractors, requireFix, shuffleBank);
         ctx.Questions.Add(new JsonQuestionSpec("diff", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }

@@ -12,12 +12,23 @@
 .mby-diff-bank-chip:hover { border-color: var(--select); }
 .mby-diff-bank-chip.selected { border-color: var(--select); background: var(--select-soft); color: var(--select); }
 .mby-diff-bank-chip.used { opacity: 0.45; border-style: dashed; }
-.mby-diff-cell-btn { width: 100%; text-align: inherit; padding: 7px 10px; border-radius: var(--diff-cell-radius, 9px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.mby-diff-cell-btn { width: 100%; text-align: inherit; padding: 7px 10px; border-radius: var(--diff-cell-radius, 9px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, opacity 160ms ease, transform 160ms ease; display: flex; align-items: center; gap: 6px; }
 .mby-diff-cell-btn:hover { border-color: var(--select); }
 .mby-diff-cell-btn.selected, .mby-diff-cell-btn.swap-selected { border-color: var(--select); background: var(--select-soft); color: var(--select); font-weight: 650; }
 .mby-diff-cell-btn.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
 .mby-diff-cell-btn.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); color: var(--bad); }
 .mby-diff-cell-btn.missed-error { border-color: var(--bad); border-style: dashed; background: rgba(220, 53, 69, 0.08); }
+.mby-rearr-grip { flex: 0 0 auto; font-size: 12px; opacity: 0.48; letter-spacing: -1px; user-select: none; }
+.mby-rearr-label { flex: 1 1 auto; min-width: 0; }
+.mby-diff-table tbody.is-rearr-active tr { opacity: 0.42; transition: opacity 160ms ease; }
+.mby-diff-table tbody.is-rearr-active tr.is-active-row { opacity: 1; }
+.mby-diff-table tbody.is-rearr-active tr.is-active-row .mby-diff-cell-btn:not(.swap-selected) { border-color: var(--select); border-style: dashed; }
+.mby-diff-fix-input { width: 100%; margin-top: 6px; padding: 5px 8px; border-radius: 7px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 0.9em; outline: none; transition: border-color 140ms ease; }
+.mby-diff-fix-input:focus { border-color: var(--select); }
+.mby-diff-fix-input.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.1); }
+.mby-diff-fix-input.fuzzy-ok { border-color: var(--warn, #d97706); background: rgba(217, 119, 6, 0.1); }
+.mby-diff-fix-input.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.1); }
+.mby-diff-fix-badge { margin-top: 5px; font-size: 0.86em; font-weight: 700; color: var(--ok); }
 .mby-diff-corrections { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--ok); background: var(--bg); font-size: 0.94em; }
 .mby-diff-corrections-title { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ok); margin-bottom: 6px; }
 .mby-diff-correction-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

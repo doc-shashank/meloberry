@@ -16,29 +16,34 @@ public sealed class MatchSpecModule : IContentSpecModule
         {
             ["matchPair"] =
             [
-                new("left", "string", true, "Left-column prompt item."),
-                new("right", "string", true, "Right-column matching item.")
+                new("left", "string", false, "Left-column prompt text (left or leftImagePath required)."),
+                new("leftImagePath", "string", false, "Optional left-column image path."),
+                new("right", "string", false, "Right-column matching text (right or rightImagePath required)."),
+                new("rightImagePath", "string", false, "Optional right-column image path.")
             ]
         };
-    public string AuthoringHint => "Provide >=2 pairs [{left, right}] with optional distractors[], title, and explanation.";
+    public string AuthoringHint => "Provide >=2 pairs [{left?, leftImagePath?, right?, rightImagePath?}] with optional leftHeader, rightHeader, distractors[], shuffleBank, title, and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "match",
             CompactSignature: """
-                // Quiz spec: match (two-column pairing with optional distractor decoys)
-                { id?:string, topic:"match", data:{ title?:string, pairs:[{left:string,right:string}], distractors?:string[], explanation?:string }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: match (two-column text/image pairing with optional column headers & distractors)
+                { id?:string, topic:"match", data:{ title?:string, leftHeader?:string, rightHeader?:string, pairs:[{left?:string,leftImagePath?:string,right?:string,rightImagePath?:string}], distractors?:(string|{text?:string,imagePath?:string})[], shuffleBank?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "Two-column matching question with optional unmatched distractors.",
+            Summary: "Two-column matching question supporting text, image-to-text, and image-to-image pairs, column headers, and distractors.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 SpecModuleHelpers.RefField,
                 SpecModuleHelpers.TopicField("match"),
                 new("title", "string", false, "Optional prompt/heading."),
-                new("pairs", "array<matchPair>", true, "At least 2 {left, right} pairs."),
-                new("distractors", "array<string>", false, "Optional right-column decoy choices."),
+                new("leftHeader", "string", false, "Optional header for the left column."),
+                new("rightHeader", "string", false, "Optional header for the right column."),
+                new("pairs", "array<matchPair>", true, "At least 2 pairs."),
+                new("distractors", "array<string|{text?,imagePath?}>", false, "Optional right-column decoy choices (text or image)."),
+                new("shuffleBank", "boolean", false, "Shuffle right-side choice bank on each WebApp opening (default true)."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
@@ -69,25 +74,33 @@ public sealed class MatchSpecModule : IContentSpecModule
         {
             foreach (var pair in p.Pairs)
             {
-                if (pair is null || string.IsNullOrWhiteSpace(pair.Left) || string.IsNullOrWhiteSpace(pair.Right))
+                if (pair is null ||
+                    (string.IsNullOrWhiteSpace(pair.Left) && string.IsNullOrWhiteSpace(pair.LeftImagePath)) ||
+                    (string.IsNullOrWhiteSpace(pair.Right) && string.IsNullOrWhiteSpace(pair.RightImagePath)))
                 {
-                    context.AddError("Lint.EmptyMatchItem", pq.Id, "Match pair must have non-empty left and right text.");
+                    context.AddError("Lint.EmptyMatchItem", pq.Id, "Match pair must have non-empty left (text or image) and right (text or image).");
                     continue;
                 }
-                if (!seenLeft.Add(pair.Left.Trim()))
-                    context.AddError("Lint.DuplicateMatchItem", pq.Id, $"Duplicate left item '{pair.Left.Trim()}' in match question.");
-                if (!seenRight.Add(pair.Right.Trim()))
-                    context.AddError("Lint.DuplicateMatchItem", pq.Id, $"Duplicate right item '{pair.Right.Trim()}' in match question.");
+                var leftKey = $"{pair.Left?.Trim() ?? string.Empty}|{pair.LeftImagePath?.Trim() ?? string.Empty}";
+                var rightKey = $"{pair.Right?.Trim() ?? string.Empty}|{pair.RightImagePath?.Trim() ?? string.Empty}";
+                if (!seenLeft.Add(leftKey))
+                    context.AddError("Lint.DuplicateMatchItem", pq.Id, $"Duplicate left item '{pair.Left?.Trim() ?? pair.LeftImagePath}' in match question.");
+                if (!seenRight.Add(rightKey))
+                    context.AddError("Lint.DuplicateMatchItem", pq.Id, $"Duplicate right item '{pair.Right?.Trim() ?? pair.RightImagePath}' in match question.");
             }
         }
         if (p.Distractors is not null)
         {
             foreach (var d in p.Distractors)
             {
-                if (string.IsNullOrWhiteSpace(d))
+                if (d is null || (string.IsNullOrWhiteSpace(d.Text) && string.IsNullOrWhiteSpace(d.ImagePath)))
                     context.AddError("Lint.EmptyMatchItem", pq.Id, "Match distractor cannot be empty.");
-                else if (!seenRight.Add(d.Trim()))
-                    context.AddError("Lint.DuplicateMatchItem", pq.Id, $"Match distractor '{d.Trim()}' duplicates an existing right-side option.");
+                else
+                {
+                    var dKey = $"{d.Text?.Trim() ?? string.Empty}|{d.ImagePath?.Trim() ?? string.Empty}";
+                    if (!seenRight.Add(dKey))
+                        context.AddError("Lint.DuplicateMatchItem", pq.Id, $"Match distractor '{d.Text?.Trim() ?? d.ImagePath}' duplicates an existing right-side option.");
+                }
             }
             if ((p.Pairs is { Count: > 0 } && p.Distractors.Count > p.Pairs.Count) || p.Distractors.Count > PayloadRules.MaxMatchDistractors)
                 context.AddWarning("Lint.ExcessiveMatchDistractors", pq.Id, $"Match question has {p.Distractors.Count} distractors (recommended max {Math.Min(p.Pairs?.Count ?? PayloadRules.MaxMatchDistractors, PayloadRules.MaxMatchDistractors)}).");

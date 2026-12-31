@@ -47,10 +47,10 @@ internal static class MbypkgWriter
             return q switch
             {
                 McqQuestion m => new QuestionPackageDto(m.Id, m.Index, Question.ToWireString(m.Type), m.Text, m.MaxOptions, m.IsMultiCorrect,
-                    m.Options.Select(o => new OptionPackageDto(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
+                    m.Options.Select(o => new OptionPackageDto(o.Index, o.Text, o.ImagePath, o.IsCorrect, o.Explanation)).ToList(),
                     null, null, includeLayouts ? m.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
                     m.ImagePath, m.Explanation, m.RefKey, m.PayloadJson,
-                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey, m.StageIndex),
+                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey, m.StageIndex, m.ShuffleOptions),
                 FlashcardQuestion f => new QuestionPackageDto(f.Id, f.Index, Question.ToWireString(f.Type), null, 0, false, [],
                     new SidePackageDto(f.Front.Text, f.Front.ImagePath, f.Front.Position.ToString(), f.Front.IsPositionExplicit),
                     new SidePackageDto(f.Back.Text, f.Back.ImagePath, f.Back.Position.ToString(), f.Back.IsPositionExplicit),

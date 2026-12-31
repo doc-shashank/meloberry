@@ -19,12 +19,14 @@ public sealed class McqQuestion : Question
         Dictionary<string, string>? layoutOverrides,
         string? imagePath,
         string? explanation,
-        string? refKey = null)
+        string? refKey = null,
+        bool shuffleOptions = false)
         : base(id, containerId, index, QuestionType.Mcq, layoutOverrides, refKey)
     {
         Text = text;
         MaxOptions = maxOptions;
         IsMultiCorrect = isMultiCorrect;
+        ShuffleOptions = shuffleOptions;
         _options = options;
         _options.Sort((a, b) => a.Index.CompareTo(b.Index));
         ImagePath = string.IsNullOrWhiteSpace(imagePath) ? null : imagePath;
@@ -34,6 +36,7 @@ public sealed class McqQuestion : Question
     public string Text { get; private set; }
     public int MaxOptions { get; private set; }
     public bool IsMultiCorrect { get; private set; }
+    public bool ShuffleOptions { get; private set; }
     public string? ImagePath { get; private set; }
     public string? Explanation { get; private set; }
     public IReadOnlyList<McqOption> Options => _options;
@@ -52,8 +55,9 @@ public sealed class McqQuestion : Question
         Dictionary<string, string>? layoutOverrides = null,
         string? imagePath = null,
         string? explanation = null,
-        string? refKey = null) =>
-        new(id, containerId, index, text, maxOptions, isMultiCorrect, [.. options], layoutOverrides, imagePath, explanation, refKey);
+        string? refKey = null,
+        bool shuffleOptions = false) =>
+        new(id, containerId, index, text, maxOptions, isMultiCorrect, [.. options], layoutOverrides, imagePath, explanation, refKey, shuffleOptions);
 
     public Result SetText(string text)
     {
@@ -85,7 +89,13 @@ public sealed class McqQuestion : Question
 
     public void ClearOptions() => _options.Clear();
 
-    public Result SetOption(int index, string? text, string? imagePath)
+    public Result SetShuffleOptions(bool shuffleOptions)
+    {
+        ShuffleOptions = shuffleOptions;
+        return Result.Success();
+    }
+
+    public Result SetOption(int index, string? text, string? imagePath, string? explanation = null)
     {
         if (index < 1 || index > MaxOptions) return IndexErrors.OutOfIndexBounds(index, 1, MaxOptions);
         var normalizedText = string.IsNullOrWhiteSpace(text) ? null : text;
@@ -94,10 +104,10 @@ public sealed class McqQuestion : Question
 
         var existing = _options.FirstOrDefault(o => o.Index == index);
         if (existing is not null)
-            existing.UpdateContent(normalizedText, normalizedImage);
+            existing.UpdateContent(normalizedText, normalizedImage, explanation);
         else
         {
-            _options.Add(McqOption.Create(index, normalizedText, normalizedImage));
+            _options.Add(McqOption.Create(index, normalizedText, normalizedImage, false, explanation));
             _options.Sort((a, b) => a.Index.CompareTo(b.Index));
         }
 
@@ -137,11 +147,12 @@ public sealed class McqQuestion : Question
             Text,
             MaxOptions,
             IsMultiCorrect,
-            _options.Select(o => McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect)),
+            _options.Select(o => McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect, o.Explanation)),
             CloneLayoutOverrides(),
             ImagePath,
             Explanation,
-            newRefKey);
+            newRefKey,
+            ShuffleOptions);
         clone.SetSourceCitation(SourceCitation);
         clone.SetStageIndex(StageIndex);
         return clone;

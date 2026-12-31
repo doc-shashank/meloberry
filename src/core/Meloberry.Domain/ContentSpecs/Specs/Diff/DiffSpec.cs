@@ -16,7 +16,8 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<string>? BlankAnswers,
         bool IsError,
         string? WrongText,
-        IReadOnlyList<string>? Corrections);
+        IReadOnlyList<string>? Corrections,
+        IReadOnlyList<FillBlankSlot>? BlankSlots = null);
 
     public sealed record DifferentiationPayload(
         string Mode,
@@ -30,7 +31,10 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<IReadOnlyList<string>> Rows,
         IReadOnlyList<DiffCellSpec> SpecialCells,
         string? Explanation,
-        string? Placeholder = null);
+        string? Placeholder = null,
+        IReadOnlyList<string>? Distractors = null,
+        bool RequireFix = false,
+        bool ShuffleBank = true);
 
     public static partial class PayloadRules
     {
@@ -90,9 +94,6 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                         if (spansRes.Value.Count == 0)
                             continue;
 
-                        if (spansRes.Value.Count > 1)
-                            return new Error("Diff.MalformedBlankCell", $"Cell at row {r + 1}, column {c + 1} contains multiple '{{{{...}}}}' blanks; use at most one blank per table cell.", ErrorType.Validation);
-
                         var slotRes = PayloadRules.ParseFillBlankTemplate(cell);
                         if (!slotRes.IsSuccess)
                             return new Error("Diff.MalformedBlankCell", $"Invalid blank cell at row {r + 1}, column {c + 1}: {slotRes.Error!.Description}", ErrorType.Validation);
@@ -103,7 +104,8 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                             BlankAnswers: slotRes.Value[0].Answers,
                             IsError: false,
                             WrongText: null,
-                            Corrections: null));
+                            Corrections: null,
+                            BlankSlots: slotRes.Value));
                     }
                 }
                 return specialCells;
@@ -246,7 +248,10 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Diff
             obj["fuzzy"] = dp.Fuzzy;
             if (dp.CaseSensitive) obj["caseSensitive"] = true;
             if (dp.AllowNoError) obj["allowNoError"] = true;
+            if (dp.RequireFix) obj["requireFix"] = true;
+            if (!dp.ShuffleBank) obj["shuffleBank"] = false;
             if (!string.IsNullOrWhiteSpace(dp.Placeholder)) obj["placeholder"] = dp.Placeholder;
+            if (dp.Distractors is { Count: > 0 }) obj["distractors"] = new JsonArray(dp.Distractors.Select(d => (JsonNode)d).ToArray());
             obj["headers"] = new JsonArray((dp.Headers ?? []).Select(h => (JsonNode)h).ToArray());
             if (dp.Alignments is { Count: > 0 }) obj["alignments"] = new JsonArray(dp.Alignments.Select(a => (JsonNode)a).ToArray());
             obj["rows"] = new JsonArray((dp.Rows ?? []).Select(r => (JsonNode)new JsonArray(r.Select(c => (JsonNode)c).ToArray())).ToArray());

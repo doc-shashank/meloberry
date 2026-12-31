@@ -1062,13 +1062,13 @@ public sealed partial class SlidingWebAppGenerator(
     <div class="mby-zoom-topbar">
       <span id="zoomPercentBadge" class="mby-zoom-pill">100%</span>
       <div class="mby-zoom-actions">
+        <button id="zoomResetBtn" class="mby-zoom-btn hidden" type="button">Reset</button>
         <button id="zoomOutBtn" class="mby-zoom-btn" type="button">−</button>
         <button id="zoomInBtn" class="mby-zoom-btn" type="button">+</button>
-        <button id="zoomResetBtn" class="mby-zoom-btn hidden" type="button">Reset</button>
         <button id="zoomCloseBtn" class="mby-zoom-btn" type="button" aria-label="Close zoom view">✕</button>
       </div>
     </div>
-    <div id="zoomStage" class="mby-zoom-stage"><img id="zoomTargetImg" class="mby-zoom-img" alt="Zoomed diagram" draggable="false" /></div>
+    <div id="zoomStage" class="mby-zoom-stage"><div id="zoomTargetWrap" class="mby-zoom-target-wrap"><img id="zoomTargetImg" class="mby-zoom-img" alt="Zoomed diagram" draggable="false" /><div id="zoomOverlayHost" class="mby-zoom-overlay-host"></div></div></div>
   </div>
 
 """
@@ -1107,6 +1107,13 @@ public sealed partial class SlidingWebAppGenerator(
           <h1 id="greetingTitle" class="mby-greeting-title">{{WebUtility.HtmlEncode(title)}}</h1>
           <p id="greetingDesc" class="mby-greeting-desc">{{WebUtility.HtmlEncode(description ?? string.Empty)}}</p>
           <div id="greetingMeta" class="mby-greeting-meta"></div>
+          <div class="mby-greeting-grading">
+            <span class="mby-reader-label">Question Grading</span>
+            <div class="mby-width-group">
+              <button class="mby-width-btn active" type="button" data-reader-grading-mode="immediate">Immediate</button>
+              <button class="mby-width-btn" type="button" data-reader-grading-mode="deferred">After Completing All</button>
+            </div>
+          </div>
           <div class="mby-greeting-actions">
             <button id="startSessionBtn" class="mby-nav-btn primary mby-start-btn" type="button">Start Session →</button>
             <button id="greetingSearchBtn" class="mby-nav-btn mby-start-search-btn" type="button" title="Search study materials (Ctrl+K)">🔍 Search</button>
@@ -1120,14 +1127,43 @@ public sealed partial class SlidingWebAppGenerator(
         <button id="backToSlidesBtn" class="mby-icon-btn hidden" type="button" title="Back to slides" aria-label="Back to slides">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
         </button>
-        <div class="mby-brand-wrap"><div id="topbarTitle" class="mby-brand">{{WebUtility.HtmlEncode(title)}}</div></div>
+        <div class="mby-brand-shell">
+          <div class="mby-brand-mark" aria-hidden="true">M</div>
+          <div class="mby-brand-stack">
+            <button id="topbarTitleBtn" class="mby-brand-back-btn" type="button" title="Back to greeting screen">
+              <span class="mby-brand-back-ico" aria-hidden="true">←</span>
+              <span id="topbarTitle" class="mby-brand">{{WebUtility.HtmlEncode(title)}}</span>
+            </button>
+            <div class="mby-comp-switcher-wrap">
+              <button id="compSwitcherBtn" class="mby-comp-switcher-btn" type="button" aria-expanded="false" aria-controls="compSwitcherMenu">
+                <span class="mby-comp-caret" aria-hidden="true">›</span>
+                <span id="compSwitcherLabel" class="mby-comp-label"></span>
+              </button>
+              <div id="compSwitcherMenu" class="mby-dropdown-menu hidden" role="menu"></div>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="mby-topbar-actions">
-        <button id="topbarSearchBtn" class="mby-search-trigger" type="button" title="Search (Ctrl+K or /)">🔍 Search <kbd>Ctrl+K</kbd></button>
-        <button id="printSheetBtn" class="mby-topbar-tool-btn" type="button" title="Print or save PDF study sheet">Print / PDF</button>
+        <span id="idlePauseCue" class="mby-idle-cue hidden" aria-live="polite">Timer paused</span>
+        <span id="topbarModeHint" class="mby-mode-hint"></span>
+        <div class="mby-prev-wrap">
+          <div id="prevCompMenu" class="mby-prev-menu hidden" role="menu">
+            <button id="prevCompMenuItem" class="mby-prev-menu-item" type="button" role="menuitem">Previous Article</button>
+          </div>
+          <button id="prevBtn" class="mby-icon-btn" type="button" title="Previous (hold for previous section)" aria-label="Previous">&lt;</button>
+        </div>
+        <button id="nextBtn" class="mby-icon-btn primary" type="button" title="Next (hold to finish early)" aria-label="Next">&gt;</button>
         <div class="mby-reader-wrap">
-          <button id="readerControlsBtn" class="mby-topbar-tool-btn" type="button" aria-expanded="false" aria-controls="readerControlsPopover" title="Reader display controls">Aa Reader</button>
-          <div id="readerControlsPopover" class="mby-reader-popover hidden" role="dialog" aria-label="Reader controls">
+          <button id="readerControlsBtn" class="mby-icon-btn" type="button" aria-expanded="false" aria-controls="readerControlsPopover" title="Menu &amp; Reader Settings" aria-label="Settings">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <div id="readerControlsPopover" class="mby-reader-popover hidden" role="dialog" aria-label="Settings and reader controls">
+            <div class="mby-settings-quick-actions">
+              <button id="topbarSearchBtn" class="mby-dropdown-item" type="button" title="Search (Ctrl+K or /)"><span>🔍 Search</span><kbd>Ctrl+K</kbd></button>
+              <button id="printSheetBtn" class="mby-dropdown-item" type="button" title="Print or save PDF study sheet"><span>🖨 Print / PDF</span></button>
+            </div>
+            <hr class="mby-popover-sep" />
             <div class="mby-reader-section">
               <span class="mby-reader-label">Theme</span>
               <div class="mby-theme-swatches">
@@ -1154,7 +1190,14 @@ public sealed partial class SlidingWebAppGenerator(
               </div>
             </div>
             <div class="mby-reader-section">
-              <span class="mby-reader-label">Flashcard Rating</span>
+              <span class="mby-reader-label">Question Grading</span>
+              <div class="mby-width-group">
+                <button class="mby-width-btn" type="button" data-reader-grading-mode="immediate">Immediate</button>
+                <button class="mby-width-btn" type="button" data-reader-grading-mode="deferred">At End</button>
+              </div>
+            </div>
+            <div class="mby-reader-section">
+              <span class="mby-reader-label">Flashcard / SRS Rating</span>
               <div class="mby-width-group">
                 <button class="mby-width-btn" type="button" data-reader-fc-mode="4-tier">4-Tier</button>
                 <button class="mby-width-btn" type="button" data-reader-fc-mode="2-state">2-State</button>
@@ -1165,11 +1208,10 @@ public sealed partial class SlidingWebAppGenerator(
             </div>
           </div>
         </div>
-        <span id="idlePauseCue" class="mby-idle-cue hidden" aria-live="polite">Timer paused</span>
-        <span id="topbarModeHint" class="mby-mode-hint"></span>
       </div>
     </header>
     <main id="playerViewport" class="mby-viewport hidden">
+      <button id="backToSummaryBtn" class="mby-back-summary-btn hidden" type="button">← Back to Session Summary</button>
       <div id="slidesTrack" class="mby-slides-track"></div>
       <section id="printAnswerKey" class="mby-print-answer-key" aria-label="Printable Answer Key"></section>
       <button id="scrollDownBtn" class="mby-scroll-down-btn hidden" type="button" title="Scroll down" aria-label="Scroll down">
@@ -1177,15 +1219,14 @@ public sealed partial class SlidingWebAppGenerator(
       </button>
     </main>
     <main id="finishScreen" class="mby-finish-viewport hidden"></main>
-    <footer id="playerControls" class="mby-controls hidden">
-      <div class="mby-prev-wrap">
-        <div id="prevCompMenu" class="mby-prev-menu hidden" role="menu">
-          <button id="prevCompMenuItem" class="mby-prev-menu-item" type="button" role="menuitem">Previous Article</button>
-        </div>
-        <button id="prevBtn" class="mby-nav-btn" type="button">← Previous</button>
+    <footer id="playerControls" class="mby-controls mby-qstrip-dock hidden" aria-label="Question selector">
+      <div id="qStripHoverEdge" class="mby-qstrip-edge" aria-hidden="true"></div>
+      <div class="mby-qstrip-inner">
+        <button id="qStripLeftBtn" class="mby-qstrip-arrow hidden" type="button" aria-label="Scroll questions left">&lt;</button>
+        <div id="qStripTrack" class="mby-qstrip-track"></div>
+        <button id="qStripRightBtn" class="mby-qstrip-arrow hidden" type="button" aria-label="Scroll questions right">&gt;</button>
       </div>
-      <div id="dotsNav" class="mby-dots"></div>
-      <button id="nextBtn" class="mby-nav-btn primary" type="button">Next →</button>
+      <div id="dotsNav" class="mby-dots hidden"></div>
     </footer>
   </div>
   <div id="resumeBanner" class="mby-resume-banner hidden" role="status" aria-live="polite">
@@ -1350,13 +1391,14 @@ public sealed partial class SlidingWebAppGenerator(
         List<List<string>> RowsHtml,
         string? FootnoteHtml,
         string? TitleHtml = null);
-    internal sealed record McqRenderModel(string PromptHtml, bool IsMultiCorrect, List<McqOptionRenderModel> Options, string? ImagePath = null, string? ExplanationHtml = null);
-    internal sealed record McqOptionRenderModel(int Index, string? TextHtml, string? ImagePath, bool IsCorrect);
+    internal sealed record McqRenderModel(string PromptHtml, bool IsMultiCorrect, List<McqOptionRenderModel> Options, string? ImagePath = null, string? ExplanationHtml = null, bool ShuffleOptions = false);
+    internal sealed record McqOptionRenderModel(int Index, string? TextHtml, string? ImagePath, bool IsCorrect, string? ExplanationHtml = null);
     internal sealed record FlashcardRenderModel(FlashcardSideRenderModel Front, FlashcardSideRenderModel Back);
     internal sealed record FlashcardSideRenderModel(string? TextHtml, string? ImagePath, string Position);
     internal sealed record FillBlankSlotRenderModel(int Index, List<string> Answers, string? PrimaryAnswerHtml = null);
-    internal sealed record FillBlankRenderModel(string PromptHtml, List<FillBlankSlotRenderModel> Blanks, bool Fuzzy, bool CaseSensitive, string? ExplanationHtml, string? Placeholder = null);
-    internal sealed record AssertionReasonRenderModel(string AssertionHtml, string ReasonHtml, string Answer, string Scheme, string? ExplanationHtml);
+    internal sealed record FillBlankRenderModel(string PromptHtml, List<FillBlankSlotRenderModel> Blanks, bool Fuzzy, bool CaseSensitive, string? ExplanationHtml, string? Placeholder = null, string? ImagePath = null);
+    internal sealed record AssertionReasonCustomOptionRenderModel(string Code, string LabelHtml);
+    internal sealed record AssertionReasonRenderModel(string AssertionHtml, string ReasonHtml, string Answer, string Scheme, string? ExplanationHtml, string? ImagePath = null, List<AssertionReasonCustomOptionRenderModel>? CustomOptions = null);
     internal sealed record SpotErrorSegmentRenderModel(int? SpanIndex, string Html, bool IsCandidate, bool IsError, List<string>? Corrections, string? PrimaryCorrectionHtml = null);
     internal sealed record SpotErrorRenderModel(List<SpotErrorSegmentRenderModel> Segments, bool RequireFix, bool AllowNoError, bool NoError, string? ExplanationHtml, string? ImagePath = null);
     internal sealed record DiffCellRenderModel(
@@ -1383,9 +1425,13 @@ public sealed partial class SlidingWebAppGenerator(
         List<List<string>>? RowsRaw,
         List<DiffCellRenderModel> SpecialCells,
         string? ExplanationHtml,
-        string? Placeholder = null);
+        string? Placeholder = null,
+        List<string>? DistractorsHtml = null,
+        List<string>? DistractorsRaw = null,
+        bool RequireFix = false,
+        bool ShuffleBank = true);
     internal sealed record MechanismStepRenderModel(int StepId, int OrderGroup, string Html, bool IsDistractor);
-    internal sealed record MechanismRenderModel(string? Title, string? TitleHtml, List<MechanismStepRenderModel> Steps, string? ExplanationHtml);
+    internal sealed record MechanismRenderModel(string? Title, string? TitleHtml, List<MechanismStepRenderModel> Steps, string? ExplanationHtml, string? ImagePath = null, bool ShowTargetCount = false, bool ShuffleBank = true);
     internal sealed record RelabelBoxRenderModel(
         int Index,
         string Label,
@@ -1405,7 +1451,9 @@ public sealed partial class SlidingWebAppGenerator(
         List<RelabelBoxRenderModel> Boxes,
         List<string> Distractors,
         string? ExplanationHtml,
-        List<List<double>>? AvoidRects = null);
+        List<List<double>>? AvoidRects = null,
+        bool UniformMaskWidth = false,
+        bool ShuffleBank = true);
     internal sealed record DiagramHotspotRenderModel(
         int Index,
         string Label,
@@ -1426,10 +1474,10 @@ public sealed partial class SlidingWebAppGenerator(
     internal sealed record RevealStepRenderModel(int Index, string HeadingHtml, string BodyHtml);
     internal sealed record RevealBlockRenderModel(string? Title, string? TitleHtml, bool ShowFirst, List<RevealStepRenderModel> Steps);
     internal sealed record ClassifyBucketRenderModel(int BucketId, string NameHtml);
-    internal sealed record ClassifyItemRenderModel(int ItemId, int BucketId, string Html);
-    internal sealed record ClassifyRenderModel(string? Title, string? TitleHtml, List<ClassifyBucketRenderModel> Buckets, List<ClassifyItemRenderModel> Items, string? ExplanationHtml);
-    internal sealed record MatchPairRenderModel(int PairId, string LeftHtml, string RightHtml);
-    internal sealed record MatchBankOptionRenderModel(int OptionId, string Html, int? CorrectPairId);
-    internal sealed record MatchRenderModel(string? Title, string? TitleHtml, List<MatchPairRenderModel> Pairs, List<MatchBankOptionRenderModel> RightPool, string? ExplanationHtml);
-    internal sealed record NumericRenderModel(string PromptHtml, double Answer, double Tolerance, string ToleranceMode, string? Unit, string? Placeholder, string? ImagePath, string? ExplanationHtml);
+    internal sealed record ClassifyItemRenderModel(int ItemId, int? BucketId, string? Html, string? ImagePath = null, bool IsDistractor = false);
+    internal sealed record ClassifyRenderModel(string? Title, string? TitleHtml, List<ClassifyBucketRenderModel> Buckets, List<ClassifyItemRenderModel> Items, string? ExplanationHtml, bool ShuffleBank = true);
+    internal sealed record MatchPairRenderModel(int PairId, string? LeftHtml, string? RightHtml, string? LeftImagePath = null, string? RightImagePath = null);
+    internal sealed record MatchBankOptionRenderModel(int OptionId, string? Html, int? CorrectPairId, string? ImagePath = null);
+    internal sealed record MatchRenderModel(string? Title, string? TitleHtml, List<MatchPairRenderModel> Pairs, List<MatchBankOptionRenderModel> RightPool, string? ExplanationHtml, string? LeftHeaderHtml = null, string? RightHeaderHtml = null, bool ShuffleBank = true);
+    internal sealed record NumericRenderModel(string PromptHtml, double Answer, double Tolerance, string ToleranceMode, string? Unit, string? Placeholder, string? ImagePath, string? ExplanationHtml, List<string>? UnitAliases = null, string ImagePosition = "above");
 }

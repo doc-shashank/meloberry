@@ -3,21 +3,29 @@
   let zoomScale = 1, zoomTx = 0, zoomTy = 0, isDraggingZoom = false, dragStartX = 0, dragStartY = 0;
 
   function updateZoomTransform() {
-    const zoomTargetImg = document.getElementById('zoomTargetImg');
+    const zoomTargetWrap = document.getElementById('zoomTargetWrap') || document.getElementById('zoomTargetImg');
     const zoomPercentBadge = document.getElementById('zoomPercentBadge');
     const zoomResetBtn = document.getElementById('zoomResetBtn');
     if (zoomScale <= 1) { zoomScale = 1; zoomTx = 0; zoomTy = 0; }
-    if (zoomTargetImg) zoomTargetImg.style.transform = `translate(${zoomTx}px, ${zoomTy}px) scale(${zoomScale})`;
+    if (zoomTargetWrap) zoomTargetWrap.style.transform = `translate(${zoomTx}px, ${zoomTy}px) scale(${zoomScale})`;
     if (zoomPercentBadge) zoomPercentBadge.textContent = `${Math.round(zoomScale * 100)}%`;
     if (zoomResetBtn) zoomResetBtn.classList.toggle('hidden', zoomScale <= 1.01);
   }
 
-  function openZoomLightbox(src, alt) {
+  function openZoomLightbox(src, alt, overlayBuilder = null) {
     const imageZoomModal = document.getElementById('imageZoomModal');
     const zoomTargetImg = document.getElementById('zoomTargetImg');
+    const zoomOverlayHost = document.getElementById('zoomOverlayHost');
     if (!imageZoomModal || !zoomTargetImg) return;
     zoomTargetImg.src = src;
     zoomTargetImg.alt = alt || 'Zoomed diagram';
+    if (zoomOverlayHost) {
+      zoomOverlayHost.innerHTML = '';
+      if (typeof overlayBuilder === 'function') {
+        const node = overlayBuilder();
+        if (node) zoomOverlayHost.appendChild(node);
+      }
+    }
     zoomScale = 1; zoomTx = 0; zoomTy = 0;
     updateZoomTransform();
     imageZoomModal.classList.remove('hidden');

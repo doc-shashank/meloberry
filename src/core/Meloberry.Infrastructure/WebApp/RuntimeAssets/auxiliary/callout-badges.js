@@ -211,7 +211,211 @@
         bestPts = pts;
       }
     }
+
+    // A* grid-avoidance fallback when simple doglegs collide with foreign masks, avoidRects, or dense ink
+    if (bestCost > 450 && frameW > 32 && frameH > 32) {
+      const astarPts = routeAStarLeader(cx, cy, ax, ay, avoidPxRects, foreignSlotRects, ink, padX, padY, frameW, frameH);
+      if (astarPts && astarPts.length >= 2) {
+        const ac = scorePolyline(astarPts, avoidPxRects, foreignSlotRects, ink, padX, padY, frameW, frameH);
+        if (ac < bestCost) {
+          bestPts = astarPts;
+          bestCost = ac;
+        }
+      }
+    }
     return { pts: bestPts, cost: bestCost };
+  }
+
+  function routeAStarLeader(sx, sy, tx, ty, avoidPxRects, foreignSlotRects, ink, padX, padY, frameW, frameH) {
+    const step = 12;
+    const stageW = padX * 2 + frameW;
+    const stageH = padY * 2 + frameH;
+    const cols = Math.max(4, Math.min(72, Math.ceil(stageW / step) + 1));
+    const rows = Math.max(4, Math.min(72, Math.ceil(stageH / step) + 1));
+    const toGx = x => clamp(Math.round(x / step), 0, cols - 1);
+    const toGy = y => clamp(Math.round(y / step), 0, rows - 1);
+    const sGx = toGx(sx), sGy = toGy(sy), tGx = toGx(tx), tGy = toGy(ty);
+    if (sGx === tGx && sGy === tGy) return [{ x: sx, y: sy }, { x: tx, y: ty }];
+
+    const total = cols * rows;
+    const gScore = new Float32Array(total).fill(Infinity);
+    const cameFrom = new Int32Array(total).fill(-1);
+    const closed = new Uint8Array(total);
+    const cellPenalty = new Float32Array(total);
+
+    for (let gy = 0; gy < rows; gy++) {
+      const py = gy * step;
+      for (let gx = 0; gx < cols; gx++) {
+        const px = gx * step;
+        let pen = 0;
+        for (const rc of avoidPxRects) {
+          if (px >= rc.x - 4 && px <= rc.x + rc.w + 4 && py >= rc.y - 4 && py <= rc.y + rc.h + 4) { pen += 800; break; }
+        }
+        for (const rc of foreignSlotRects) {
+          if (px >= rc.x - 3 && px <= rc.x + rc.w + 3 && py >= rc.y - 3 && py <= rc.y + rc.h + 3) { pen += 600; break; }
+        }
+        if (ink && px >= padX && px <= padX + frameW && py >= padY && py <= padY + frameH) {
+          const ix = clamp(Math.floor(((px - padX) / frameW) * ink.w), 0, ink.w - 1);
+          const iy = clamp(Math.floor(((py - padY) / frameH) * ink.h), 0, ink.h - 1);
+          pen += ink.data[iy * ink.w + ix] * 45;
+        }
+        cellPenalty[gy * cols + gx] = pen;
+      }
+    }
+
+    const startIdx = sGy * cols + sGx;
+    const goalIdx = tGy * cols + tGx;
+    gScore[startIdx] = 0;
+    const open = [{ idx: startIdx, f: Math.abs(tGx - sGx) + Math.abs(tGy - sGy) }];
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let steps = 0;
+
+    while (open.length > 0 && steps++ < 900) {
+      let bestI = 0;
+      for (let i = 1; i < open.length; i++) {
+        if (open[i].f < open[bestI].f) bestI = i;
+      }
+      const cur = open.splice(bestI, 1)[0];
+      if (cur.idx === goalIdx) break;
+      if (closed[cur.idx]) continue;
+      closed[cur.idx] = 1;
+      const cx0 = cur.idx % cols, cy0 = Math.floor(cur.idx / cols);
+      const prevIdx = cameFrom[cur.idx];
+      const prevDx = prevIdx >= 0 ? cx0 - (prevIdx % cols) : 0;
+      const prevDy = prevIdx >= 0 ? cy0 - Math.floor(prevIdx / cols) : 0;
+
+      for (const [dx, dy] of dirs) {
+        const nx = cx0 + dx, ny = cy0 + dy;
+        if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+        const nIdx = ny * cols + nx;
+        if (closed[nIdx]) continue;
+        const turnCost = (prevIdx >= 0 && (dx !== prevDx || dy !== prevDy)) ? 4 : 0;
+        const pen = (nIdx === goalIdx) ? 0 : cellPenalty[nIdx];
+        const tentative = gScore[cur.idx] + step + turnCost + pen;
+        if (tentative < gScore[nIdx]) {
+          cameFrom[nIdx] = cur.idx;
+          gScore[nIdx] = tentative;
+          const h = (Math.abs(tGx - nx) + Math.abs(tGy - ny)) * step;
+          open.push({ idx: nIdx, f: tentative + h });
+        }
+      }
+    }
+
+    if (cameFrom[goalIdx] < 0) return null;
+    const raw = [];
+    let cur = goalIdx;
+    while (cur >= 0 && cur !== startIdx) {
+      raw.push({ x: (cur % cols) * step, y: Math.floor(cur / cols) * step });
+      cur = cameFrom[cur];
+    }
+    raw.push({ x: sx, y: sy });
+    raw.reverse();
+    raw[raw.length - 1] = { x: tx, y: ty };
+
+    // Simplify collinear waypoints
+    const simplified = [raw[0]];
+    for (let i = 1; i < raw.length - 1; i++) {
+      const p0 = simplified[simplified.length - 1], p1 = raw[i], p2 = raw[i + 1];
+      if ((p0.x === p1.x && p1.x === p2.x) || (p0.y === p1.y && p1.y === p2.y)) continue;
+      simplified.push(p1);
+    }
+    simplified.push(raw[raw.length - 1]);
+    return simplified;
+  }
+
+  function shortenPolylineEnd(rawPts, shortenPx) {
+    if (!rawPts || rawPts.length < 2) return rawPts;
+    const pts = rawPts.map(p => ({ x: p.x, y: p.y }));
+    const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+    const dx = last.x - prev.x, dy = last.y - prev.y;
+    const len = Math.hypot(dx, dy);
+    if (len > shortenPx + 2) {
+      pts[pts.length - 1] = { x: last.x - (dx / len) * shortenPx, y: last.y - (dy / len) * shortenPx };
+    }
+    return pts;
+  }
+
+  function computeRectUnionSvgPath(rects, scaleX, scaleY) {
+    if (!Array.isArray(rects) || rects.length === 0) return '';
+    const eps = 1e-4;
+    const xs = [], ys = [];
+    for (const r of rects) {
+      const x1 = clamp(r[0], 0, 1), y1 = clamp(r[1], 0, 1);
+      const x2 = clamp(r[0] + r[2], 0, 1), y2 = clamp(r[1] + r[3], 0, 1);
+      if (x2 - x1 <= eps || y2 - y1 <= eps) continue;
+      xs.push(x1, x2);
+      ys.push(y1, y2);
+    }
+    if (xs.length === 0 || ys.length === 0) return '';
+    const dedup = arr => {
+      arr.sort((a, b) => a - b);
+      const out = [arr[0]];
+      for (let i = 1; i < arr.length; i++) if (arr[i] - out[out.length - 1] > eps) out.push(arr[i]);
+      return out;
+    };
+    const ux = dedup(xs), uy = dedup(ys);
+    const nx = ux.length - 1, ny = uy.length - 1;
+    const grid = new Uint8Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) {
+      const cy = (uy[iy] + uy[iy + 1]) * 0.5;
+      for (let ix = 0; ix < nx; ix++) {
+        const cx = (ux[ix] + ux[ix + 1]) * 0.5;
+        for (const r of rects) {
+          if (cx >= r[0] && cx <= r[0] + r[2] && cy >= r[1] && cy <= r[1] + r[3]) {
+            grid[iy * nx + ix] = 1;
+            break;
+          }
+        }
+      }
+    }
+    const isCovered = (ix, iy) => ix >= 0 && ix < nx && iy >= 0 && iy < ny && grid[iy * nx + ix] === 1;
+    const edgeMap = new Map();
+    const addEdge = (x1, y1, x2, y2) => {
+      const k = `${x1},${y1}`;
+      if (!edgeMap.has(k)) edgeMap.set(k, []);
+      edgeMap.get(k).push({ x1, y1, x2, y2, used: false });
+    };
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        if (!isCovered(ix, iy)) continue;
+        if (!isCovered(ix, iy - 1)) addEdge(ix, iy, ix + 1, iy);
+        if (!isCovered(ix + 1, iy)) addEdge(ix + 1, iy, ix + 1, iy + 1);
+        if (!isCovered(ix, iy + 1)) addEdge(ix + 1, iy + 1, ix, iy + 1);
+        if (!isCovered(ix - 1, iy)) addEdge(ix, iy + 1, ix, iy);
+      }
+    }
+    let pathD = '';
+    for (const edges of edgeMap.values()) {
+      for (const start of edges) {
+        if (start.used) continue;
+        const ring = [];
+        let cur = start;
+        while (cur && !cur.used) {
+          cur.used = true;
+          ring.push({ x: ux[cur.x1] * scaleX, y: uy[cur.y1] * scaleY });
+          const nextList = edgeMap.get(`${cur.x2},${cur.y2}`) || [];
+          cur = nextList.find(e => !e.used) || null;
+        }
+        if (ring.length >= 3) {
+          // Simplify collinear ring vertices
+          const simp = [];
+          for (let i = 0; i < ring.length; i++) {
+            const p0 = ring[(i - 1 + ring.length) % ring.length];
+            const p1 = ring[i];
+            const p2 = ring[(i + 1) % ring.length];
+            if ((Math.abs(p0.x - p1.x) < 0.05 && Math.abs(p1.x - p2.x) < 0.05) ||
+                (Math.abs(p0.y - p1.y) < 0.05 && Math.abs(p1.y - p2.y) < 0.05)) continue;
+            simp.push(p1);
+          }
+          if (simp.length >= 3) {
+            pathD += `M ${simp[0].x.toFixed(1)} ${simp[0].y.toFixed(1)}`;
+            for (let i = 1; i < simp.length; i++) pathD += ` L ${simp[i].x.toFixed(1)} ${simp[i].y.toFixed(1)}`;
+            pathD += ' Z ';
+          }
+        }
+      }
+    }
+    return pathD.trim();
   }
 
   function buildRoundedSvgPath(rawPts) {
@@ -290,12 +494,24 @@
       if (item?.badgeEl) targets.push(item.badgeEl);
       if (grp) targets.push(grp);
       if (Array.isArray(item?.rectEls)) targets.push(...item.rectEls);
+      const isExposed = !!(st.revealed || st.correct || st.wrong);
       for (const el of targets) {
         el.classList.toggle('active', !!st.active);
         el.classList.toggle('hover', !!st.hover);
         el.classList.toggle('revealed', !!st.revealed);
         el.classList.toggle('correct', !!st.correct);
         el.classList.toggle('wrong', !!st.wrong);
+      }
+      if (grp) {
+        grp.querySelectorAll('.mby-callout-line').forEach(p => {
+          const d = isExposed ? p.dataset.dShort : p.dataset.dNormal;
+          if (d) p.setAttribute('d', d);
+        });
+        grp.querySelectorAll('.mby-callout-dot').forEach(c => {
+          const cx = isExposed ? c.dataset.cxShort : c.dataset.cxNormal;
+          const cy = isExposed ? c.dataset.cyShort : c.dataset.cyNormal;
+          if (cx && cy) { c.setAttribute('cx', cx); c.setAttribute('cy', cy); }
+        });
       }
     }
 
@@ -471,18 +687,27 @@
         g.setAttribute('class', 'mby-callout-leader-group');
         for (const rc of p.pxRects) {
           const routed = routeLeaderToRect(p.cx, p.cy, rc, avoidPxRects, p.foreignRects, cachedInk, padX, padY, frameW, frameH);
-          const dStr = buildRoundedSvgPath(routed.pts);
-          if (dStr) {
+          const dNormal = buildRoundedSvgPath(routed.pts);
+          const shortPts = shortenPolylineEnd(routed.pts, 6);
+          const dShort = buildRoundedSvgPath(shortPts) || dNormal;
+          if (dNormal) {
             const pathEl = document.createElementNS(SVG_NS, 'path');
             pathEl.setAttribute('class', 'mby-callout-line');
-            pathEl.setAttribute('d', dStr);
+            pathEl.setAttribute('d', dNormal);
+            pathEl.dataset.dNormal = dNormal;
+            pathEl.dataset.dShort = dShort;
             g.appendChild(pathEl);
 
             const endPt = routed.pts[routed.pts.length - 1];
+            const endShort = shortPts[shortPts.length - 1] || endPt;
             const dot = document.createElementNS(SVG_NS, 'circle');
             dot.setAttribute('class', 'mby-callout-dot');
             dot.setAttribute('cx', endPt.x.toFixed(1));
             dot.setAttribute('cy', endPt.y.toFixed(1));
+            dot.dataset.cxNormal = endPt.x.toFixed(1);
+            dot.dataset.cyNormal = endPt.y.toFixed(1);
+            dot.dataset.cxShort = endShort.x.toFixed(1);
+            dot.dataset.cyShort = endShort.y.toFixed(1);
             dot.setAttribute('r', '2.5');
             g.appendChild(dot);
           }
@@ -522,5 +747,6 @@
   }
 
   MBY.helpers.effectiveRectsOf = effectiveRectsOf;
+  MBY.helpers.computeRectUnionSvgPath = computeRectUnionSvgPath;
   MBY.helpers.createCalloutOverlay = createCalloutOverlay;
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

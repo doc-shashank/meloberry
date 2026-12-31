@@ -53,7 +53,7 @@
     });
 
     if (se.allowNoError) {
-      noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No error in this statement');
+      noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No Error');
       noErrorBtn.type = 'button';
       noErrorBtn.addEventListener('click', () => {
         st.pickedNoError = !st.pickedNoError;
@@ -87,7 +87,8 @@
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 
-    checkBtn.addEventListener('click', () => {
+    const runGrade = (deferredAuto = false) => {
+      if (deferredAuto && (st.checked || (!st.pickedNoError && st.selectedSpans.size === 0))) return;
       let allOk = true;
       stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
 
@@ -129,15 +130,16 @@
 
       st.checked = true; st.isCorrect = allOk;
       MBY.helpers.recordGradeAttempt(m, allOk);
-      MBY.helpers.setFeedbackMessage(feedback, allOk ? 'Correct!' : 'Review highlighted segments.', allOk);
       retryBtn.classList.remove('hidden');
       if (explanationBox) explanationBox.classList.remove('hidden');
       if (onAnswered) onAnswered();
       requestAnimationFrame(ctx.updateScrollDownHint);
-    });
+    };
 
-    const actionRowItems = noErrorBtn ? [noErrorBtn, checkBtn, retryBtn, feedback] : [checkBtn, retryBtn, feedback];
-    card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, stmtEl, fixRow, mk('div', 'mby-action-row', null, actionRowItems), explanationBox]));
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
+    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn, noErrorBtn });
+    card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, stmtEl, fixRow, explanationBox]));
     return card;
   }
 

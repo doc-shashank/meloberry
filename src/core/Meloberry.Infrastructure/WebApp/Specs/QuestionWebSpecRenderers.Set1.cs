@@ -20,10 +20,14 @@ internal sealed class McqWebSpecRenderer : IWebSpecRenderer
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var options = mcq.Options.Select(o => new McqOptionRenderModel(
-            o.Index, !string.IsNullOrWhiteSpace(o.Text) ? ctx.RenderSafeMarkdownHtml(o.Text) : null, ctx.EncodeAssetPath(o.ImagePath), o.IsCorrect)).ToList();
+            o.Index,
+            !string.IsNullOrWhiteSpace(o.Text) ? ctx.RenderSafeMarkdownHtml(o.Text) : null,
+            ctx.EncodeAssetPath(o.ImagePath),
+            o.IsCorrect,
+            !string.IsNullOrWhiteSpace(o.Explanation) ? ctx.RenderSafeMarkdownHtml(o.Explanation) : null)).ToList();
         var explanationHtml = !string.IsNullOrWhiteSpace(mcq.Explanation) ? ctx.RenderSafeMarkdownHtml(mcq.Explanation) : null;
         return new SlideRenderModel(mcq.Id, "mcq", mergedLayout,
-            new McqRenderModel(ctx.RenderSafeMarkdownHtml(mcq.Text), mcq.IsMultiCorrect, options, ctx.EncodeAssetPath(mcq.ImagePath), explanationHtml),
+            new McqRenderModel(ctx.RenderSafeMarkdownHtml(mcq.Text), mcq.IsMultiCorrect, options, ctx.EncodeAssetPath(mcq.ImagePath), explanationHtml, mcq.ShuffleOptions),
             null, null, null,
             RefKey: question.RefKey);
     }
@@ -37,7 +41,11 @@ internal sealed class McqWebSpecRenderer : IWebSpecRenderer
                 features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.Mcq.PromptHtml);
             features.InspectHtml(s.Mcq.ExplanationHtml);
-            foreach (var o in s.Mcq.Options) features.InspectHtml(o.TextHtml);
+            foreach (var o in s.Mcq.Options)
+            {
+                features.InspectHtml(o.TextHtml);
+                features.InspectHtml(o.ExplanationHtml);
+            }
         }
     }
 }
@@ -107,7 +115,7 @@ internal sealed class FillBlankWebSpecRenderer : IWebSpecRenderer
         }).ToList();
         var expHtml = !string.IsNullOrWhiteSpace(fb.Explanation) ? ctx.RenderSafeMarkdownHtml(fb.Explanation) : null;
         return new SlideRenderModel(question.Id, "fill-blank", mergedLayout, null, null, null, null,
-            FillBlank: new FillBlankRenderModel(promptHtml, blanks, fb.Fuzzy, fb.CaseSensitive, expHtml, fb.Placeholder),
+            FillBlank: new FillBlankRenderModel(promptHtml, blanks, fb.Fuzzy, fb.CaseSensitive, expHtml, fb.Placeholder, ctx.EncodeAssetPath(fb.ImagePath)),
             RefKey: question.RefKey);
     }
 
@@ -137,6 +145,7 @@ internal sealed class FillBlankWebSpecRenderer : IWebSpecRenderer
         features.Add(WebAppFeatures.FillBlank);
         if (s.FillBlank is not null)
         {
+            if (!string.IsNullOrWhiteSpace(s.FillBlank.ImagePath)) features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.FillBlank.PromptHtml);
             features.InspectHtml(s.FillBlank.ExplanationHtml);
             foreach (var b in s.FillBlank.Blanks) features.InspectHtml(b.PrimaryAnswerHtml);
@@ -158,22 +167,30 @@ internal sealed class AssertionReasonWebSpecRenderer : IWebSpecRenderer
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var expHtml = !string.IsNullOrWhiteSpace(ar.Explanation) ? ctx.RenderSafeMarkdownHtml(ar.Explanation) : null;
+        var customOpts = ar.CustomOptions is { Count: > 0 }
+            ? ar.CustomOptions.Select(o => new AssertionReasonCustomOptionRenderModel(o.Code, ctx.RenderInlineSafeMarkdownHtml(o.Label))).ToList()
+            : null;
         return new SlideRenderModel(question.Id, "assertion-reason", mergedLayout, null, null, null, null,
             AssertionReason: new AssertionReasonRenderModel(
                 ctx.RenderSafeMarkdownHtml(ar.Assertion),
                 ctx.RenderSafeMarkdownHtml(ar.Reason),
                 ar.Answer,
                 ar.Scheme,
-                expHtml),
+                expHtml,
+                ctx.EncodeAssetPath(ar.ImagePath),
+                customOpts),
             RefKey: question.RefKey);
     }
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
         features.Add(WebAppFeatures.AssertionReason);
+        if (!string.IsNullOrWhiteSpace(s.AssertionReason?.ImagePath)) features.Add(WebAppFeatures.Images);
         features.InspectHtml(s.AssertionReason?.AssertionHtml);
         features.InspectHtml(s.AssertionReason?.ReasonHtml);
         features.InspectHtml(s.AssertionReason?.ExplanationHtml);
+        if (s.AssertionReason?.CustomOptions is not null)
+            foreach (var o in s.AssertionReason.CustomOptions) features.InspectHtml(o.LabelHtml);
     }
 }
 
@@ -243,7 +260,12 @@ internal sealed class ClassifyWebSpecRenderer : IWebSpecRenderer
             .ToList();
         var items = (cl.Items ?? [])
             .Where(it => it is not null)
-            .Select(it => new ClassifyItemRenderModel(it.ItemId, it.BucketId, ctx.RenderInlineSafeMarkdownHtml(it.Text)))
+            .Select(it => new ClassifyItemRenderModel(
+                it.ItemId,
+                it.BucketId,
+                !string.IsNullOrWhiteSpace(it.Text) ? ctx.RenderInlineSafeMarkdownHtml(it.Text) : null,
+                ctx.EncodeAssetPath(it.ImagePath),
+                it.IsDistractor))
             .ToList();
         var expHtml = !string.IsNullOrWhiteSpace(cl.Explanation) ? ctx.RenderSafeMarkdownHtml(cl.Explanation) : null;
         return new SlideRenderModel(question.Id, "classify", mergedLayout, null, null, null, null,
@@ -252,7 +274,8 @@ internal sealed class ClassifyWebSpecRenderer : IWebSpecRenderer
                 ctx.RenderOptionalTitleHtml(cl.Title),
                 buckets,
                 items,
-                expHtml),
+                expHtml,
+                cl.ShuffleBank),
             RefKey: question.RefKey);
     }
 
@@ -261,6 +284,7 @@ internal sealed class ClassifyWebSpecRenderer : IWebSpecRenderer
         features.Add(WebAppFeatures.Classify);
         if (s.Classify is not null)
         {
+            if (s.Classify.Items.Any(it => !string.IsNullOrWhiteSpace(it.ImagePath))) features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.Classify.TitleHtml);
             features.InspectHtml(s.Classify.ExplanationHtml);
             foreach (var b in s.Classify.Buckets) features.InspectHtml(b.NameHtml);
@@ -284,12 +308,21 @@ internal sealed class MatchWebSpecRenderer : IWebSpecRenderer
 
         var pairs = (mt.Pairs ?? [])
             .Where(p => p is not null)
-            .Select(p => new MatchPairRenderModel(p.PairId, ctx.RenderInlineSafeMarkdownHtml(p.Left), ctx.RenderInlineSafeMarkdownHtml(p.Right)))
+            .Select(p => new MatchPairRenderModel(
+                p.PairId,
+                !string.IsNullOrWhiteSpace(p.Left) ? ctx.RenderInlineSafeMarkdownHtml(p.Left) : null,
+                !string.IsNullOrWhiteSpace(p.Right) ? ctx.RenderInlineSafeMarkdownHtml(p.Right) : null,
+                ctx.EncodeAssetPath(p.LeftImagePath),
+                ctx.EncodeAssetPath(p.RightImagePath)))
             .ToList();
-        var pool = pairs.Select((p, idx) => new MatchBankOptionRenderModel(idx, p.RightHtml, p.PairId)).ToList();
+        var pool = pairs.Select((p, idx) => new MatchBankOptionRenderModel(idx, p.RightHtml, p.PairId, p.RightImagePath)).ToList();
         int nextOptId = pool.Count;
-        foreach (var dec in (mt.Distractors ?? []).Where(d => !string.IsNullOrWhiteSpace(d)))
-            pool.Add(new MatchBankOptionRenderModel(nextOptId++, ctx.RenderInlineSafeMarkdownHtml(dec), null));
+        foreach (var dec in (mt.Distractors ?? []).Where(d => d is not null && (!string.IsNullOrWhiteSpace(d.Text) || !string.IsNullOrWhiteSpace(d.ImagePath))))
+            pool.Add(new MatchBankOptionRenderModel(
+                nextOptId++,
+                !string.IsNullOrWhiteSpace(dec.Text) ? ctx.RenderInlineSafeMarkdownHtml(dec.Text) : null,
+                null,
+                ctx.EncodeAssetPath(dec.ImagePath)));
         var expHtml = !string.IsNullOrWhiteSpace(mt.Explanation) ? ctx.RenderSafeMarkdownHtml(mt.Explanation) : null;
         return new SlideRenderModel(question.Id, "match", mergedLayout, null, null, null, null,
             Match: new MatchRenderModel(
@@ -297,7 +330,10 @@ internal sealed class MatchWebSpecRenderer : IWebSpecRenderer
                 ctx.RenderOptionalTitleHtml(mt.Title),
                 pairs,
                 pool,
-                expHtml),
+                expHtml,
+                !string.IsNullOrWhiteSpace(mt.LeftHeader) ? ctx.RenderInlineSafeMarkdownHtml(mt.LeftHeader) : null,
+                !string.IsNullOrWhiteSpace(mt.RightHeader) ? ctx.RenderInlineSafeMarkdownHtml(mt.RightHeader) : null,
+                mt.ShuffleBank),
             RefKey: question.RefKey);
     }
 
@@ -306,7 +342,14 @@ internal sealed class MatchWebSpecRenderer : IWebSpecRenderer
         features.Add(WebAppFeatures.Match);
         if (s.Match is not null)
         {
+            if (s.Match.Pairs.Any(p => !string.IsNullOrWhiteSpace(p.LeftImagePath) || !string.IsNullOrWhiteSpace(p.RightImagePath)) ||
+                s.Match.RightPool.Any(r => !string.IsNullOrWhiteSpace(r.ImagePath)))
+            {
+                features.Add(WebAppFeatures.Images);
+            }
             features.InspectHtml(s.Match.TitleHtml);
+            features.InspectHtml(s.Match.LeftHeaderHtml);
+            features.InspectHtml(s.Match.RightHeaderHtml);
             features.InspectHtml(s.Match.ExplanationHtml);
             foreach (var p in s.Match.Pairs)
             {
@@ -341,7 +384,9 @@ internal sealed class NumericWebSpecRenderer : IWebSpecRenderer
                 nm.Unit,
                 nm.Placeholder,
                 ctx.EncodeAssetPath(nm.ImagePath),
-                expHtml),
+                expHtml,
+                nm.UnitAliases?.ToList(),
+                PayloadRules.NormalizeNumericImagePosition(nm.ImagePosition)),
             RefKey: question.RefKey);
     }
 

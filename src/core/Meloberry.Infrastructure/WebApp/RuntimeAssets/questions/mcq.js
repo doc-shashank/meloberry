@@ -6,33 +6,55 @@
     const prompt = mk('div', 'mby-prompt'); prompt.innerHTML = mcq.promptHtml; ctx.renderMathIn(prompt);
     const promptMedia = mcq.imagePath ? mk('div', 'mby-prompt-media', null, [ctx.makeZoomImg(mcq.imagePath)]) : null;
     const grid = mk('div', 'mby-options-grid');
-    if (!ctx.mcqStateMap.has(slide.id)) ctx.mcqStateMap.set(slide.id, { selected: new Set(), checked: false, isCorrect: null });
+    if (!ctx.mcqStateMap.has(slide.id)) {
+      const order = MBY.helpers.shuffleArray
+        ? MBY.helpers.shuffleArray(mcq.options, !!mcq.shuffleOptions, o => String(o.index)).map(o => o.index)
+        : mcq.options.map(o => o.index);
+      ctx.mcqStateMap.set(slide.id, { selected: new Set(), checked: false, isCorrect: null, order });
+    }
     const st = ctx.mcqStateMap.get(slide.id);
+    const optByIdx = new Map(mcq.options.map(o => [o.index, o]));
+    const orderedOpts = (st.order || mcq.options.map(o => o.index)).map(i => optByIdx.get(i)).filter(Boolean);
 
-    const optionBtns = mcq.options.map(opt => {
+    const optExpWraps = [];
+    const optionBtns = orderedOpts.map(opt => {
       const btn = mk('button', 'mby-option-btn'); btn.type = 'button';
       if (st.selected.has(opt.index)) btn.classList.add('selected');
       if (st.checked) btn.classList.add(opt.isCorrect ? 'correct' : (st.selected.has(opt.index) ? 'wrong' : 'x'));
       btn.classList.remove('x');
       if (opt.imagePath) btn.appendChild(mk('div', 'mby-option-media', null, [ctx.makeZoomImg(opt.imagePath)]));
       if (opt.textHtml) { const t = mk('div', 'mby-option-text'); t.innerHTML = opt.textHtml; ctx.renderMathIn(t); btn.appendChild(t); }
+      if (opt.explanationHtml) {
+        const inner = mk('div', 'mby-option-exp-inner');
+        inner.innerHTML = opt.explanationHtml;
+        ctx.renderMathIn(inner);
+        const expWrap = mk('div', 'mby-option-exp-wrap' + (st.checked ? ' is-open' : ''), null, [inner]);
+        optExpWraps.push(expWrap);
+        btn.appendChild(expWrap);
+      }
       btn.addEventListener('click', () => {
-        if (!mcq.isMultiCorrect) { st.selected.clear(); optionBtns.forEach(b => b.classList.remove('selected')); }
-        if (st.selected.has(opt.index)) { st.selected.delete(opt.index); btn.classList.remove('selected'); }
-        else { st.selected.add(opt.index); btn.classList.add('selected'); }
+        const wasSelected = st.selected.has(opt.index);
+        if (!mcq.isMultiCorrect) {
+          st.selected.clear();
+          optionBtns.forEach(b => b.classList.remove('selected'));
+          if (!wasSelected) { st.selected.add(opt.index); btn.classList.add('selected'); }
+        } else {
+          if (wasSelected) { st.selected.delete(opt.index); btn.classList.remove('selected'); }
+          else { st.selected.add(opt.index); btn.classList.add('selected'); }
+        }
+        ctx.refreshBottomQuestionStrip?.();
       });
       grid.appendChild(btn); return btn;
     });
 
-    const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
-    const feedback = mk('span'); if (st.checked) MBY.helpers.renderMcqFeedback(feedback, st.isCorrect);
+    const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
     const explanationBox = MBY.helpers.createExplanationBox(mcq.explanationHtml, st.checked, ctx);
     const retryBtn = MBY.helpers.createRetryBtn(() => {
       st.selected.clear();
       st.checked = false;
       st.isCorrect = null;
       optionBtns.forEach(b => b.classList.remove('selected', 'correct', 'wrong'));
-      feedback.textContent = '';
+      optExpWraps.forEach(w => w.classList.remove('is-open'));
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
       if (m) { m.isCorrect = null; m.selectedDistractors = []; }
@@ -41,15 +63,18 @@
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 
-    checkBtn.addEventListener('click', () => {
+    const runGrade = (deferredAuto = false) => {
+      if (deferredAuto && st.checked) return;
+      if (deferredAuto && st.selected.size === 0) return;
       let allCorrect = true;
       optionBtns.forEach((btn, i) => {
-        const opt = mcq.options[i], picked = st.selected.has(opt.index);
+        const opt = orderedOpts[i], picked = st.selected.has(opt.index);
         btn.classList.remove('correct', 'wrong');
         if (opt.isCorrect) btn.classList.add('correct'); else if (picked) btn.classList.add('wrong');
         if (picked !== opt.isCorrect) allCorrect = false;
       });
       st.checked = true; st.isCorrect = allCorrect;
+      optExpWraps.forEach(w => w.classList.add('is-open'));
       if (m) {
         m.selectedOptionIndices = Array.from(st.selected).sort((a, b) => a - b);
         m.selectedDistractors = mcq.options
@@ -57,15 +82,18 @@
           .map(opt => ctx.htmlToPlainText(opt.textHtml) || `Option ${opt.index}`);
       }
       MBY.helpers.recordGradeAttempt(m, allCorrect);
-      MBY.helpers.renderMcqFeedback(feedback, allCorrect);
       retryBtn.classList.remove('hidden');
       if (explanationBox) explanationBox.classList.remove('hidden');
       if (onAnswered) onAnswered();
       ctx.notifyProgressChanged?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
-    });
+    };
 
-    card.appendChild(mk('div', 'mby-card-body', null, [prompt, promptMedia, grid, mk('div', 'mby-action-row', null, [checkBtn, retryBtn, feedback]), explanationBox]));
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
+    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn });
+
+    card.appendChild(mk('div', 'mby-card-body', null, [prompt, promptMedia, grid, explanationBox]));
     return card;
   }
 
@@ -75,7 +103,10 @@
   MBY.search['mcq'] = (q, parts, ctx) => {
     if (!q.mcq) return;
     parts.push(ctx.htmlToPlainText(q.mcq.promptHtml));
-    q.mcq.options.forEach(o => { if (o.textHtml) parts.push(ctx.htmlToPlainText(o.textHtml)); });
+    q.mcq.options.forEach(o => {
+      if (o.textHtml) parts.push(ctx.htmlToPlainText(o.textHtml));
+      if (o.explanationHtml) parts.push(ctx.htmlToPlainText(o.explanationHtml));
+    });
     if (q.mcq.explanationHtml) parts.push(ctx.htmlToPlainText(q.mcq.explanationHtml));
   };
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

@@ -34,6 +34,8 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
         var rowsRaw = mode == "rearrange" ? new List<List<string>>(rowsList.Count) : null;
         int blankCounter = 0;
 
+        var specialModels = new List<DiffCellRenderModel>();
+
         for (int r = 0; r < rowsList.Count; r++)
         {
             var srcRow = rowsList[r] ?? [];
@@ -47,11 +49,18 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
                 {
                     if (mode == "fill" && spec.IsBlank)
                     {
-                        htmlRow.Add(RenderDiffFillCellHtml(cellText, blankCounter++, ctx));
+                        var cellSlots = spec.BlankSlots is { Count: > 0 }
+                            ? spec.BlankSlots
+                            : (spec.BlankAnswers is { Count: > 0 } ? [new FillBlankSlot(1, spec.BlankAnswers)] : []);
+                        htmlRow.Add(RenderDiffFillCellHtml(cellText, ref blankCounter, cellSlots, r, c, specialModels, ctx));
                         continue;
                     }
                     if (mode == "spot-wrong" && spec.IsError)
                     {
+                        var corrections = spec.Corrections?.ToList();
+                        specialModels.Add(new DiffCellRenderModel(
+                            r, c, -1, false, null, null, true, corrections,
+                            corrections is { Count: > 0 } ? ctx.RenderInlineSafeMarkdownHtml(corrections[0]) : null));
                         htmlRow.Add(ctx.RenderInlineSafeMarkdownHtml(spec.WrongText ?? cellText));
                         continue;
                     }
@@ -62,29 +71,14 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
             rowsRaw?.Add(rawRow!);
         }
 
-        int slotIdx = 0;
-        var specialModels = specials
-            .Where(sc => sc is not null)
-            .Select(sc =>
-            {
-                var answers = sc.BlankAnswers?.ToList();
-                var corrections = sc.Corrections?.ToList();
-                return new DiffCellRenderModel(
-                    sc.RowIndex,
-                    sc.ColIndex,
-                    sc.IsBlank ? slotIdx++ : -1,
-                    sc.IsBlank,
-                    answers,
-                    answers is { Count: > 0 } ? ctx.RenderInlineSafeMarkdownHtml(answers[0]) : null,
-                    sc.IsError,
-                    corrections,
-                    corrections is { Count: > 0 } ? ctx.RenderInlineSafeMarkdownHtml(corrections[0]) : null);
-            }).ToList();
-
         var expHtml = !string.IsNullOrWhiteSpace(dp.Explanation) ? ctx.RenderSafeMarkdownHtml(dp.Explanation) : null;
         var effectiveAlignments = (alignmentsList.Count == 0 || alignmentsList.All(a => string.Equals(a, "left", StringComparison.OrdinalIgnoreCase)))
             ? null
             : alignmentsList.ToList();
+        var distractorsRaw = dp.Distractors is { Count: > 0 } ? dp.Distractors.ToList() : null;
+        var distractorsHtml = distractorsRaw is { Count: > 0 }
+            ? distractorsRaw.Select(d => ctx.RenderInlineSafeMarkdownHtml(d)).ToList()
+            : null;
         return new SlideRenderModel(question.Id, "diff", mergedLayout, null, null, null, null,
             Differentiation: new DifferentiationRenderModel(
                 mode,
@@ -100,21 +94,45 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
                 rowsRaw,
                 specialModels,
                 expHtml,
-                dp.Placeholder),
+                dp.Placeholder,
+                distractorsHtml,
+                distractorsRaw,
+                dp.RequireFix,
+                dp.ShuffleBank),
             RefKey: question.RefKey);
     }
 
-    private static string RenderDiffFillCellHtml(string cellText, int slotIdx, WebSpecRenderContext ctx)
+    private static string RenderDiffFillCellHtml(
+        string cellText,
+        ref int blankCounter,
+        IReadOnlyList<FillBlankSlot> cellSlots,
+        int rowIdx,
+        int colIdx,
+        List<DiffCellRenderModel> specialModels,
+        WebSpecRenderContext ctx)
     {
         var spansRes = PayloadRules.FindFillBlankSpans(cellText);
         if (!spansRes.IsSuccess || spansRes.Value.Count == 0)
             return ctx.RenderInlineSafeMarkdownHtml(cellText);
-        var span = spansRes.Value[0];
-        var replaced = string.Concat(
-            cellText.AsSpan(0, span.OpenIndex),
-            $"MBYDIFFSLOT{slotIdx}END",
-            cellText.AsSpan(span.CloseIndex + 2));
-        return ctx.RenderInlineSafeMarkdownHtml(replaced);
+
+        var sb = new System.Text.StringBuilder();
+        int pos = 0;
+        for (int i = 0; i < spansRes.Value.Count; i++)
+        {
+            var span = spansRes.Value[i];
+            int sIdx = blankCounter++;
+            var answers = i < cellSlots.Count ? cellSlots[i].Answers.ToList() : [];
+            specialModels.Add(new DiffCellRenderModel(
+                rowIdx, colIdx, sIdx, true, answers,
+                answers.Count > 0 ? ctx.RenderInlineSafeMarkdownHtml(answers[0]) : null,
+                false, null, null));
+            sb.Append(cellText, pos, span.OpenIndex - pos);
+            sb.Append($"MBYDIFFSLOT{sIdx}END");
+            pos = span.CloseIndex + 2;
+        }
+        if (pos < cellText.Length)
+            sb.Append(cellText, pos, cellText.Length - pos);
+        return ctx.RenderInlineSafeMarkdownHtml(sb.ToString());
     }
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
@@ -158,7 +176,10 @@ internal sealed class MechanismWebSpecRenderer : IWebSpecRenderer
                 mp.Title,
                 ctx.RenderOptionalTitleHtml(mp.Title),
                 steps,
-                expHtml),
+                expHtml,
+                ctx.EncodeAssetPath(mp.ImagePath),
+                mp.ShowTargetCount,
+                mp.ShuffleBank),
             RefKey: question.RefKey);
     }
 
@@ -167,6 +188,7 @@ internal sealed class MechanismWebSpecRenderer : IWebSpecRenderer
         features.Add(WebAppFeatures.Mechanism);
         if (s.Mechanism is not null)
         {
+            if (!string.IsNullOrWhiteSpace(s.Mechanism.ImagePath)) features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.Mechanism.TitleHtml);
             features.InspectHtml(s.Mechanism.ExplanationHtml);
             foreach (var st in s.Mechanism.Steps) features.InspectHtml(st.Html);
@@ -217,7 +239,9 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
                 boxes,
                 (rel.Distractors ?? []).ToList(),
                 expHtml,
-                avoidRects is { Count: > 0 } ? avoidRects : null),
+                avoidRects is { Count: > 0 } ? avoidRects : null,
+                rel.UniformMaskWidth,
+                rel.ShuffleBank),
             RefKey: question.RefKey);
     }
 

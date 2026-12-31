@@ -37,21 +37,21 @@ public sealed class LayoutAndWebAppTests : IDisposable
         // Atomic failure on mixed valid + out-of-bounds leaves DB unchanged
         var failSave = await saveHandler.HandleAsync(new SaveLayoutProfilesCommand(new Dictionary<string, IReadOnlyDictionary<string, string>>
         {
-            ["mcq"] = new Dictionary<string, string> { ["optionColumns"] = "2", ["cardMaxWidthPx"] = "99999" }
+            ["mcq"] = new Dictionary<string, string> { ["optionGapPx"] = "16", ["cardMaxWidthPx"] = "99999" }
         }));
         Assert.True(failSave.IsSuccess && !failSave.Value.Saved);
-        Assert.Equal("1", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("mcq"))).Value.Properties.First(p => p.Property == "optionColumns").CurrentValue);
+        Assert.Equal("12", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("mcq"))).Value.Properties.First(p => p.Property == "optionGapPx").CurrentValue);
 
         // Valid batch saves atomically across global + component profiles
         var okSave = await saveHandler.HandleAsync(new SaveLayoutProfilesCommand(new Dictionary<string, IReadOnlyDictionary<string, string>>
         {
             ["global"] = new Dictionary<string, string> { ["themeMode"] = "dark", ["slideTransitionMs"] = "375" },
-            ["mcq"] = new Dictionary<string, string> { ["optionColumns"] = "2" },
+            ["mcq"] = new Dictionary<string, string> { ["optionGapPx"] = "16" },
             ["article"] = new Dictionary<string, string> { ["blockSpacingPx"] = "28" }
         }));
         Assert.True(okSave.IsSuccess && okSave.Value.Saved);
         var allProps = (await getBounds.HandleAsync(new GetLayoutBoundsQuery(null))).Value.Properties;
-        Assert.Equal("2", allProps.First(p => p.TargetType == "mcq" && p.Property == "optionColumns").CurrentValue);
+        Assert.Equal("16", allProps.First(p => p.TargetType == "mcq" && p.Property == "optionGapPx").CurrentValue);
         Assert.Equal("28", allProps.First(p => p.TargetType == "article" && p.Property == "blockSpacingPx").CurrentValue);
         Assert.Equal("dark", allProps.First(p => p.TargetType == "global" && p.Property == "themeMode").CurrentValue);
         Assert.Equal("375", allProps.First(p => p.TargetType == "global" && p.Property == "slideTransitionMs").CurrentValue);
@@ -59,9 +59,9 @@ public sealed class LayoutAndWebAppTests : IDisposable
         // Reset guards + scoped reset preserving globals + full global reset
         Assert.Equal("Layout.EmptyResetKeys", (await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", []))).Error!.Code);
         Assert.Equal("Layout.UnknownProperty", (await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", ["notAProperty"]))).Error!.Code);
-        Assert.True((await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", ["optionColumns"]))).IsSuccess);
+        Assert.True((await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", ["optionGapPx"]))).IsSuccess);
         var afterScoped = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("mcq"))).Value.Properties;
-        Assert.Equal("1", afterScoped.First(p => p.Property == "optionColumns").CurrentValue);
+        Assert.Equal("12", afterScoped.First(p => p.Property == "optionGapPx").CurrentValue);
         Assert.Equal("dark", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("global"))).Value.Properties.First(p => p.Property == "themeMode").CurrentValue);
 
         Assert.True((await resetHandler.HandleAsync(new ResetLayoutProfileCommand("global", null))).IsSuccess);
@@ -285,9 +285,9 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var classifyJs = await File.ReadAllTextAsync(Path.Combine(webDir, "components", "questions", "classify.js"));
         var matchJs = await File.ReadAllTextAsync(Path.Combine(webDir, "components", "questions", "match.js"));
         var numericJs = await File.ReadAllTextAsync(Path.Combine(webDir, "components", "questions", "numeric.js"));
-        Assert.Contains("deterministicShuffle", classifyJs);
+        Assert.Contains("shuffleArray", classifyJs);
         Assert.DoesNotContain("Math.random()", classifyJs);
-        Assert.Contains("deterministicShuffle", matchJs);
+        Assert.Contains("shuffleArray", matchJs);
         Assert.DoesNotContain("Math.random()", matchJs);
         Assert.Contains("toPrecision(6)", numericJs);
         Assert.Contains("off by ", numericJs);
@@ -367,7 +367,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("ensureSlideRendered", textJs);
 
         // 1b. Root DATA.profiles deduplicates global profile overrides, static spec fields, & CaseGroup target inheritance
-        Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionColumns", "2"))).IsSuccess);
+        Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionGapPx", "16"))).IsSuccess);
         var dedupRes = await apply.HandleAsync(new ApplySpecCommand(null, """
             {
               "schemaVersion": "0.0",
@@ -460,14 +460,14 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var dedupBuilt = await build.HandleAsync(new BuildWebAppCommand(dedupApplied.TargetId, dedupWeb, StaticVerifyOnly: true));
         Assert.True(dedupBuilt.IsSuccess && dedupBuilt.Value.Verify?.Passed == true);
         var dedupJs = await File.ReadAllTextAsync(Path.Combine(dedupWeb, "app.js"));
-        Assert.Contains("\"optionColumns\":\"2\"", dedupJs);
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(dedupJs, "\"optionColumns\":\"2\""));
+        Assert.Contains("\"optionGapPx\":\"16\"", dedupJs);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(dedupJs, "\"optionGapPx\":\"16\""));
         Assert.Contains("\"layoutOverrides\":{\"cardMaxWidthPx\":\"720\"}", dedupJs);
         Assert.DoesNotContain("\"options\":[{\"code\":", dedupJs);
         Assert.DoesNotContain("\"rowsRaw\":", dedupJs);
         Assert.DoesNotContain("\"alignments\":", dedupJs);
         Assert.DoesNotContain("\"titleHtml\":", dedupJs);
-        Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionColumns", "1"))).IsSuccess);
+        Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionGapPx", "12"))).IsSuccess);
 
         // 2. Standalone imageless MCQ quiz
         var mcqApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
@@ -716,9 +716,9 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var built = await build.HandleAsync(new BuildWebAppCommand(applied.Value.TargetId, webOut, StaticVerifyOnly: true));
         Assert.True(built.IsSuccess && built.Value.Verify?.Passed == true);
 
-        var quizBundleJs = await File.ReadAllTextAsync(Path.Combine(webOut, "components", "auxiliary", "quiz-bundle.js"));
-        Assert.Matches(@"(?:Boolean|!!)\s*\(", quizBundleJs);
-        Assert.Matches(@"classList\.toggle\(\s*['""]answered['""]\s*,", quizBundleJs);
+        var appJs = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));
+        Assert.Matches(@"(?:Boolean|!!)\s*\(", appJs);
+        Assert.Contains("refreshBottomQuestionStrip", appJs);
     }
 
     [Fact]

@@ -664,13 +664,14 @@ public static class SpecMaterializer
                 if (!maxRes.IsSuccess) return maxRes.Error!;
             }
             if (spec.IsMultiCorrect) mcq.ConvertToMultiple();
+            if (spec.ShuffleOptions) mcq.SetShuffleOptions(true);
 
             foreach (var opt in spec.Options)
             {
                 var imgRes = await resolveImageAsync(opt.ImagePath, cancellationToken);
                 if (!imgRes.IsSuccess) return imgRes.Error!;
 
-                var optRes = mcq.SetOption(opt.Index, opt.Text, imgRes.Value);
+                var optRes = mcq.SetOption(opt.Index, opt.Text, imgRes.Value, opt.Explanation);
                 if (!optRes.IsSuccess) return optRes.Error!;
 
                 if (opt.IsCorrect)
@@ -763,16 +764,35 @@ public static class SpecMaterializer
                 return new Error("Json.InvalidQuestion", "Fill-in-the-blank question requires valid 'text' payload data.", ErrorType.Validation);
             var slotsRes = PayloadRules.ParseFillBlankTemplate(parsed.Text);
             var placeholder = string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim();
-            return PayloadCodec.Serialize(parsed with { Blanks = slotsRes.IsSuccess ? slotsRes.Value : [], Placeholder = placeholder });
+            string? storedImg = null;
+            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
+            {
+                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
+                if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                storedImg = imgCopy.Value;
+            }
+            return PayloadCodec.Serialize(parsed with { Blanks = slotsRes.IsSuccess ? slotsRes.Value : [], Placeholder = placeholder, ImagePath = storedImg });
         }
 
         if (qType == QuestionType.AssertionReason)
         {
             if (!PayloadCodec.TryDeserialize<AssertionReasonPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                 return new Error("Json.InvalidQuestion", "Assertion-Reason question requires 'assertion', 'reason', and 'answer'.", ErrorType.Validation);
-            var normalizedAnswer = PayloadRules.NormalizeAssertionReasonAnswer(parsed.Answer);
+            var normalizedAnswer = parsed.CustomOptions is { Count: > 0 }
+                ? (parsed.Answer ?? string.Empty).Trim()
+                : PayloadRules.NormalizeAssertionReasonAnswer(parsed.Answer);
             var resolvedScheme = PayloadRules.ResolveAssertionReasonScheme(parsed.Scheme, normalizedAnswer);
-            return PayloadCodec.Serialize(parsed with { Answer = normalizedAnswer, Scheme = resolvedScheme });
+            string? storedImg = null;
+            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
+            {
+                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
+                if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                storedImg = imgCopy.Value;
+            }
+            var customOpts = parsed.CustomOptions is { Count: > 0 }
+                ? parsed.CustomOptions.Where(o => o is not null).Select(o => new AssertionReasonCustomOption(o.Code.Trim(), o.Label.Trim())).ToList()
+                : null;
+            return PayloadCodec.Serialize(parsed with { Answer = normalizedAnswer, Scheme = resolvedScheme, ImagePath = storedImg, CustomOptions = customOpts });
         }
 
         if (qType == QuestionType.SpotError)
@@ -802,6 +822,10 @@ public static class SpecMaterializer
                 ? parsed.Alignments
                 : Enumerable.Repeat("left", headers.Count).ToList();
             var specialRes = PayloadRules.ParseDifferentiationTable(mode, headers, rows);
+            var distractors = (parsed.Distractors ?? [])
+                .Where(d => !string.IsNullOrWhiteSpace(d))
+                .Select(d => d.Trim())
+                .ToList();
             return PayloadCodec.Serialize(new DifferentiationPayload(
                 mode,
                 string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
@@ -814,7 +838,10 @@ public static class SpecMaterializer
                 rows,
                 specialRes.IsSuccess ? specialRes.Value : [],
                 string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim()));
+                string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
+                distractors.Count > 0 ? distractors : null,
+                parsed.RequireFix,
+                parsed.ShuffleBank));
         }
 
         if (qType == QuestionType.Mechanism)
@@ -822,6 +849,13 @@ public static class SpecMaterializer
             if (!PayloadCodec.TryDeserialize<MechanismPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                 return new Error("Json.InvalidQuestion", "Mechanism question requires a 'steps' array.", ErrorType.Validation);
 
+            string? storedImg = null;
+            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
+            {
+                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
+                if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                storedImg = imgCopy.Value;
+            }
             var rawSteps = parsed.Steps ?? [];
             var normalizedSteps = new List<MechanismStep>(rawSteps.Count);
             for (int idx = 0; idx < rawSteps.Count; idx++)
@@ -838,7 +872,10 @@ public static class SpecMaterializer
             return PayloadCodec.Serialize(new MechanismPayload(
                 string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                 normalizedSteps,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim()));
+                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+                storedImg,
+                parsed.ShowTargetCount,
+                parsed.ShuffleBank));
         }
 
         if (qType == QuestionType.RelabelImage)
@@ -919,7 +956,9 @@ public static class SpecMaterializer
                 string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
                 MasksPath: null,
                 Include: null,
-                AvoidRects: avoidRects));
+                AvoidRects: avoidRects,
+                UniformMaskWidth: parsed.UniformMaskWidth,
+                ShuffleBank: parsed.ShuffleBank));
         }
 
         if (qType == QuestionType.Classify)
@@ -931,15 +970,30 @@ public static class SpecMaterializer
                 .Where(b => b is not null)
                 .Select((b, idx) => new ClassifyBucket(b.BucketId >= 0 ? b.BucketId : idx, b.Name?.Trim() ?? string.Empty))
                 .ToList();
-            var items = (parsed.Items ?? [])
-                .Where(it => it is not null)
-                .Select((it, idx) => new ClassifyItem(idx, it.BucketId, it.Text?.Trim() ?? string.Empty))
-                .ToList();
+            var items = new List<ClassifyItem>();
+            int itIdx = 0;
+            foreach (var it in (parsed.Items ?? []).Where(x => x is not null))
+            {
+                string? storedImg = null;
+                if (!string.IsNullOrWhiteSpace(it.ImagePath))
+                {
+                    var imgCopy = await resolveImageAsync(it.ImagePath, cancellationToken);
+                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                    storedImg = imgCopy.Value;
+                }
+                items.Add(new ClassifyItem(
+                    itIdx++,
+                    it.IsDistractor ? null : it.BucketId,
+                    string.IsNullOrWhiteSpace(it.Text) ? null : it.Text.Trim(),
+                    storedImg,
+                    it.IsDistractor));
+            }
             return PayloadCodec.Serialize(new ClassifyPayload(
                 string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                 buckets,
                 items,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim()));
+                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+                parsed.ShuffleBank));
         }
 
         if (qType == QuestionType.Match)
@@ -947,19 +1001,52 @@ public static class SpecMaterializer
             if (!PayloadCodec.TryDeserialize<MatchPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                 return new Error("Json.InvalidQuestion", "Match question requires valid 'pairs' payload data.", ErrorType.Validation);
 
-            var pairs = (parsed.Pairs ?? [])
-                .Where(p => p is not null)
-                .Select((p, idx) => new MatchPair(idx, p.Left?.Trim() ?? string.Empty, p.Right?.Trim() ?? string.Empty))
-                .ToList();
-            var distractors = (parsed.Distractors ?? [])
-                .Where(d => !string.IsNullOrWhiteSpace(d))
-                .Select(d => d.Trim())
-                .ToList();
+            var pairs = new List<MatchPair>();
+            int pIdx = 0;
+            foreach (var p in (parsed.Pairs ?? []).Where(x => x is not null))
+            {
+                string? leftImg = null, rightImg = null;
+                if (!string.IsNullOrWhiteSpace(p.LeftImagePath))
+                {
+                    var imgCopy = await resolveImageAsync(p.LeftImagePath, cancellationToken);
+                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                    leftImg = imgCopy.Value;
+                }
+                if (!string.IsNullOrWhiteSpace(p.RightImagePath))
+                {
+                    var imgCopy = await resolveImageAsync(p.RightImagePath, cancellationToken);
+                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                    rightImg = imgCopy.Value;
+                }
+                pairs.Add(new MatchPair(
+                    pIdx++,
+                    string.IsNullOrWhiteSpace(p.Left) ? null : p.Left.Trim(),
+                    string.IsNullOrWhiteSpace(p.Right) ? null : p.Right.Trim(),
+                    leftImg,
+                    rightImg));
+            }
+            var distractors = new List<MatchDistractor>();
+            foreach (var d in (parsed.Distractors ?? []).Where(x => x is not null))
+            {
+                string? dImg = null;
+                if (!string.IsNullOrWhiteSpace(d.ImagePath))
+                {
+                    var imgCopy = await resolveImageAsync(d.ImagePath, cancellationToken);
+                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                    dImg = imgCopy.Value;
+                }
+                var dText = string.IsNullOrWhiteSpace(d.Text) ? null : d.Text.Trim();
+                if (dText is not null || dImg is not null)
+                    distractors.Add(new MatchDistractor(dText, dImg));
+            }
             return PayloadCodec.Serialize(new MatchPayload(
                 string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                 pairs,
                 distractors,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim()));
+                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+                string.IsNullOrWhiteSpace(parsed.LeftHeader) ? null : parsed.LeftHeader.Trim(),
+                string.IsNullOrWhiteSpace(parsed.RightHeader) ? null : parsed.RightHeader.Trim(),
+                parsed.ShuffleBank));
         }
 
         if (qType == QuestionType.Numeric)
@@ -978,6 +1065,12 @@ public static class SpecMaterializer
                 storedImg = imgCopy.Value;
             }
 
+            var unitAliases = (parsed.UnitAliases ?? [])
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .Select(u => u.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
             return PayloadCodec.Serialize(new NumericPayload(
                 (parsed.Prompt ?? string.Empty).Trim(),
                 parsed.Answer,
@@ -986,7 +1079,9 @@ public static class SpecMaterializer
                 string.IsNullOrWhiteSpace(parsed.Unit) ? null : parsed.Unit.Trim(),
                 string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
                 string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                storedImg));
+                storedImg,
+                unitAliases.Count > 0 ? unitAliases : null,
+                PayloadRules.NormalizeNumericImagePosition(parsed.ImagePosition)));
         }
 
         return spec.PayloadJson ?? "{}";

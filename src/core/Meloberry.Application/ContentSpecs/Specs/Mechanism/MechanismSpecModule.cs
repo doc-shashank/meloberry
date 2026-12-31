@@ -24,7 +24,6 @@ public sealed class MechanismSpecModule : IContentSpecModule
         {
             ["mechanismStep"] =
             [
-                new("stepId", "integer", false, "Optional step identifier (auto-assigned if omitted)."),
                 new("orderGroup", "integer", false, "1-based sequence group; equal values are parallel/commutative (required when isDistractor is false).", null, null, null, 1, null),
                 new("text", "string", true, "Step Markdown/KaTeX text."),
                 new("isDistractor", "boolean", false, "Marks a decoy step excluded from the correct sequence (default false).")
@@ -36,17 +35,20 @@ public sealed class MechanismSpecModule : IContentSpecModule
         new(
             Topic: "mechanism",
             CompactSignature: """
-                // Quiz spec: mechanism (pathway/cascade ordering with parallel orderGroup steps & optional distractors)
-                { id?:string, topic:"mechanism", data:{ title?:string, steps:[{orderGroup?:int, text:string, isDistractor?:bool}], explanation?:string }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: mechanism (pathway/cascade ordering with parallel orderGroup steps, optional imagePath & distractors)
+                { id?:string, topic:"mechanism", data:{ title?:string, imagePath?:string, showTargetCount?:bool, shuffleBank?:bool, steps:[{orderGroup?:int, text:string, isDistractor?:bool}], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "Pathway and cascade sequencing question supporting parallel/commutative step groups and distractor decoys.",
+            Summary: "Pathway and cascade sequencing question supporting parallel/commutative step groups, prompt image, and distractor decoys.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 SpecModuleHelpers.RefField,
                 SpecModuleHelpers.TopicField("mechanism"),
                 new("title", "string", false, "Optional mechanism prompt/title (Markdown/KaTeX supported)."),
+                new("imagePath", "string", false, "Optional prompt diagram image path."),
+                new("showTargetCount", "boolean", false, "When distractors exist, show how many steps belong in the target sequence (default false)."),
+                new("shuffleBank", "boolean", false, "Shuffle available steps on each WebApp opening (default true)."),
                 new("steps", "array<mechanismStep>", true, ">=2 ordered steps (orderGroup >= 1; equal orderGroup = parallel/commutative) plus optional distractors (isDistractor=true)."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField

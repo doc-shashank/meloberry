@@ -9,12 +9,15 @@
 
   function buildAssertionReasonCard(slide, ctx, onAnswered) {
     const m = ctx.metricById.get(slide.id), ar = slide.assertionReason;
-    const options = String(ar.scheme || '').toLowerCase() === '5opt' ? AR_OPTIONS_5 : AR_OPTIONS_4;
+    const options = Array.isArray(ar.customOptions) && ar.customOptions.length >= 2
+      ? ar.customOptions.map(o => ({ code: o.code, labelHtml: o.labelHtml }))
+      : (String(ar.scheme || '').toLowerCase() === '5opt' ? AR_OPTIONS_5 : AR_OPTIONS_4).map(o => ({ code: o.code, label: o.label }));
     const card = mk('div', 'mby-card', null, [createUpperTab('ASSERTION — REASON')]);
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'assertion-reason'));
     if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { selectedCode: null, checked: false, isCorrect: null });
     const st = ctx.gradedStateMap.get(slide.id);
 
+    const promptMedia = ar.imagePath ? mk('div', 'mby-prompt-media', null, [ctx.makeZoomImg(ar.imagePath)]) : null;
     const aText = mk('div', 'mby-ar-text'); aText.innerHTML = ar.assertionHtml; ctx.renderMathIn(aText);
     const rText = mk('div', 'mby-ar-text'); rText.innerHTML = ar.reasonHtml; ctx.renderMathIn(rText);
     const stack = mk('div', 'mby-ar-stack', null, [
@@ -24,26 +27,27 @@
 
     const grid = mk('div', 'mby-options-grid');
     const optBtns = options.map(opt => {
-      const btn = mk('button', 'mby-option-btn', opt.label); btn.type = 'button';
+      const btn = mk('button', 'mby-option-btn'); btn.type = 'button';
+      if (opt.labelHtml) { btn.innerHTML = opt.labelHtml; ctx.renderMathIn(btn); }
+      else btn.textContent = opt.label;
       if (st.selectedCode === opt.code) btn.classList.add('selected');
       btn.addEventListener('click', () => {
-        st.selectedCode = opt.code;
+        const wasSelected = st.selectedCode === opt.code;
+        st.selectedCode = wasSelected ? null : opt.code;
         optBtns.forEach(b => b.classList.remove('selected'));
-        btn.classList.add('selected');
+        if (!wasSelected) btn.classList.add('selected');
       });
       grid.appendChild(btn);
       return btn;
     });
 
-    const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
-    const feedback = mk('span');
+    const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
     const explanationBox = MBY.helpers.createExplanationBox(ar.explanationHtml, st.checked, ctx);
     const retryBtn = MBY.helpers.createRetryBtn(() => {
       st.selectedCode = null;
       st.checked = false;
       st.isCorrect = null;
       optBtns.forEach(b => b.classList.remove('selected', 'correct', 'wrong'));
-      feedback.textContent = '';
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
       if (m) m.isCorrect = null;
@@ -51,7 +55,8 @@
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 
-    checkBtn.addEventListener('click', () => {
+    const runGrade = (deferredAuto = false) => {
+      if (deferredAuto && (st.checked || !st.selectedCode)) return;
       const isCorrect = st.selectedCode === ar.answer;
       optBtns.forEach((btn, idx) => {
         const code = options[idx].code;
@@ -61,14 +66,17 @@
       });
       st.checked = true; st.isCorrect = isCorrect;
       MBY.helpers.recordGradeAttempt(m, isCorrect);
-      MBY.helpers.renderMcqFeedback(feedback, isCorrect);
       retryBtn.classList.remove('hidden');
       if (explanationBox) explanationBox.classList.remove('hidden');
       if (onAnswered) onAnswered();
       requestAnimationFrame(ctx.updateScrollDownHint);
-    });
+    };
 
-    card.appendChild(mk('div', 'mby-card-body', null, [stack, grid, mk('div', 'mby-action-row', null, [checkBtn, retryBtn, feedback]), explanationBox]));
+    checkBtn.addEventListener('click', () => runGrade(false));
+    ctx.questionGraders?.set(slide.id, runGrade);
+    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn });
+
+    card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, stack, grid, explanationBox]));
     return card;
   }
 

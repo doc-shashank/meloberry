@@ -30,10 +30,10 @@ public sealed class DiffSpecModule : IContentSpecModule
             Topic: "diff",
             CompactSignature: """
                 // Quiz spec: diff (comparative table drill: mode="fill" | "spot-wrong" | "rearrange")
-                { id?:string, topic:"diff", bodyFile?:"content/*.md", data:{ mode:"fill"|"spot-wrong"|"rearrange", title?:string, bank?:bool, fuzzy?:bool, caseSensitive?:bool, allowNoError?:bool, placeholder?:string, headers?:string[], alignments?:("left"|"center"|"right")[], rows?:string[][], explanation?:string }, layoutOverrides?:Record<string,string> }
+                { id?:string, topic:"diff", bodyFile?:"content/*.md", data:{ mode:"fill"|"spot-wrong"|"rearrange", title?:string, bank?:bool, distractors?:string[], requireFix?:bool, shuffleBank?:bool, fuzzy?:bool, caseSensitive?:bool, allowNoError?:bool, placeholder?:string, headers?:string[], alignments?:("left"|"center"|"right")[], rows?:string[][], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "Comparative differentiation table supporting fill-blanks (with optional bank), spot-wrong cells, and row-wise rearrange.",
+            Summary: "Comparative differentiation table supporting multi-blank fill cells (with optional bank & distractors), spot-wrong cells (with optional requireFix), and row-wise rearrange.",
             DisallowUnmappedProperties: true,
             Fields:
             [
@@ -41,14 +41,17 @@ public sealed class DiffSpecModule : IContentSpecModule
                 SpecModuleHelpers.TopicField("diff"),
                 new("mode", "string", true, "Interaction mode.", ["fill", "spot-wrong", "rearrange"]),
                 new("title", "string", false, "Optional table prompt/header title (Markdown/KaTeX supported)."),
-                new("bank", "boolean", false, "Show clickable shuffled word bank in 'fill' mode (default false)."),
-                new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 in 'fill' mode (default true)."),
+                new("bank", "boolean", false, "Show clickable word bank in 'fill' mode (default false)."),
+                new("distractors", "array<string>", false, "Optional decoy chips added to the word bank in 'fill' mode."),
+                new("requireFix", "boolean", false, "Require typing corrections for flagged cells in 'spot-wrong' mode (default false)."),
+                new("shuffleBank", "boolean", false, "Shuffle bank chips / rearrange rows on each WebApp opening (default true)."),
+                new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 in 'fill'/'spot-wrong' mode (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact case match in 'fill' mode (default false)."),
-                new("allowNoError", "boolean", false, "Display 'No error in table' option in 'spot-wrong' mode (default false)."),
+                new("allowNoError", "boolean", false, "Display 'No Error' option in 'spot-wrong' mode (default false)."),
                 new("placeholder", "string", false, "Optional blank input placeholder text in 'fill' mode."),
                 new("headers", "array<string>", true, ">=2 column headers (>=3 for 'rearrange'; or provide GFM pipe table via bodyFile)."),
                 new("alignments", "array<string>", false, "Optional per-column alignment ('left' | 'center' | 'right'); length must match headers.length."),
-                new("rows", "array<array<string>>", true, ">=1 row; mark 'fill' blanks with '{{ans | alias}}' and 'spot-wrong' faults with '~~wrong~~ -> fix | alias'."),
+                new("rows", "array<array<string>>", true, ">=1 row; mark 'fill' blanks with '{{ans | alias}}' (1+ per cell) and 'spot-wrong' faults with '~~wrong~~ -> fix | alias'."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],

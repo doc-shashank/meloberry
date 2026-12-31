@@ -6,12 +6,18 @@ using Meloberry.Domain.ContentSpecs.Payloads;
 
 namespace Meloberry.Domain.ContentSpecs.Payloads
 {
+    public sealed record AssertionReasonCustomOption(
+        string Code,
+        string Label);
+
     public sealed record AssertionReasonPayload(
         string Assertion,
         string Reason,
         string Answer,
         string Scheme,
-        string? Explanation);
+        string? Explanation,
+        string? ImagePath = null,
+        IReadOnlyList<AssertionReasonCustomOption>? CustomOptions = null);
 
     public static partial class PayloadRules
     {
@@ -54,6 +60,16 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
         public string DisplayName => "Assertion-Reason";
         public QuestionType? QuestionType => Ir.QuestionType.AssertionReason;
 
+        public void CollectQuestionAssets(Question question, List<string> assets)
+        {
+            if (question is PayloadQuestion pq &&
+                PayloadCodec.TryDeserialize<AssertionReasonPayload>(pq.PayloadJson, out var ar) &&
+                !string.IsNullOrWhiteSpace(ar?.ImagePath))
+            {
+                assets.Add(ar.ImagePath);
+            }
+        }
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||
@@ -63,6 +79,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
 
             if (!string.IsNullOrWhiteSpace(ar.Assertion)) yield return ar.Assertion;
             if (!string.IsNullOrWhiteSpace(ar.Reason)) yield return ar.Reason;
+            if (ar.CustomOptions is not null)
+                foreach (var opt in ar.CustomOptions)
+                    if (!string.IsNullOrWhiteSpace(opt?.Label)) yield return opt.Label;
             if (!string.IsNullOrWhiteSpace(ar.Explanation)) yield return ar.Explanation;
         }
 
@@ -104,6 +123,14 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
                 ["answer"] = ar.Answer,
                 ["scheme"] = ar.Scheme
             };
+            if (!string.IsNullOrWhiteSpace(ar.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(ar.ImagePath);
+            if (ar.CustomOptions is { Count: > 0 })
+            {
+                var customArr = new JsonArray();
+                foreach (var opt in ar.CustomOptions)
+                    customArr.Add(new JsonObject { ["code"] = opt.Code, ["label"] = opt.Label });
+                obj["customOptions"] = customArr;
+            }
             if (!string.IsNullOrWhiteSpace(ar.Explanation)) obj["explanation"] = ar.Explanation;
             return obj;
         }
@@ -122,6 +149,8 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
             ar.Assertion is not null &&
             ar.Reason is not null &&
             ar.Answer is not null &&
-            ar.Scheme is not null;
+            ar.Scheme is not null &&
+            isSafeRelativeAssetPath(ar.ImagePath) &&
+            (ar.CustomOptions is null || (ar.CustomOptions.Count >= 2 && ar.CustomOptions.Count <= 6 && ar.CustomOptions.All(o => o is not null && !string.IsNullOrWhiteSpace(o.Code) && !string.IsNullOrWhiteSpace(o.Label))));
     }
 }

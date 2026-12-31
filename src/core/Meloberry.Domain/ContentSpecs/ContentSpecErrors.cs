@@ -31,6 +31,8 @@ public static class QuizErrors
     public static Error EmptyName() => new("Quiz.EmptyName", "Quiz name cannot be empty.", ErrorType.Validation);
     public static Error QuestionTypeMismatch(string quizId, string quizType, string questionType) =>
         new("Quiz.QuestionTypeMismatch", $"Quiz '{quizId}' has quizType '{quizType}' and cannot contain '{questionType}' questions.", ErrorType.Validation, Hint: "Change quizType to 'mixed' or match the question type to the quiz type.");
+    public static Error TooManyQuestions(string quizId, int maxQuestions) =>
+        new("Quiz.TooManyQuestions", $"Quiz '{quizId}' cannot contain more than {maxQuestions} questions.", ErrorType.Validation, Hint: $"Split questions across multiple quiz components (max {maxQuestions} per quiz).");
 }
 
 public static class QuestionErrors

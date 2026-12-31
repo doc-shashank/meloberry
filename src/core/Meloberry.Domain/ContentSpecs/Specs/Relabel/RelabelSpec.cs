@@ -119,7 +119,9 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string? Explanation,
         string? MasksPath = null,
         IReadOnlyList<RelabelIncludeEntry>? Include = null,
-        IReadOnlyList<IReadOnlyList<double>>? AvoidRects = null);
+        IReadOnlyList<IReadOnlyList<double>>? AvoidRects = null,
+        bool UniformMaskWidth = false,
+        bool ShuffleBank = true);
 
     public static partial class PayloadRules
     {
@@ -656,6 +658,8 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
                 obj["distractors"] = new JsonArray(rel.Distractors.Select(d => (JsonNode)d).ToArray());
             obj["fuzzy"] = rel.Fuzzy;
             if (rel.CaseSensitive) obj["caseSensitive"] = true;
+            if (rel.UniformMaskWidth) obj["uniformMaskWidth"] = true;
+            if (!rel.ShuffleBank) obj["shuffleBank"] = false;
             if (!string.IsNullOrWhiteSpace(rel.Explanation)) obj["explanation"] = rel.Explanation;
             return obj;
         }

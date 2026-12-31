@@ -34,13 +34,14 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
       ? rawOpts.map((o) => ({
           text: typeof o?.text === "string" ? o.text : "",
           imagePath: typeof o?.imagePath === "string" ? o.imagePath : "",
-          isCorrect: Boolean(o?.isCorrect)
+          isCorrect: Boolean(o?.isCorrect),
+          explanation: typeof o?.explanation === "string" ? o.explanation : ""
         }))
       : [
-          { text: "", imagePath: "", isCorrect: true },
-          { text: "", imagePath: "", isCorrect: false },
-          { text: "", imagePath: "", isCorrect: false },
-          { text: "", imagePath: "", isCorrect: false }
+          { text: "", imagePath: "", isCorrect: true, explanation: "" },
+          { text: "", imagePath: "", isCorrect: false, explanation: "" },
+          { text: "", imagePath: "", isCorrect: false, explanation: "" },
+          { text: "", imagePath: "", isCorrect: false, explanation: "" }
         ];
     const correctCount = options.filter((o) => o.isCorrect).length;
     const isMultiCorrect = obj.isMultiCorrect !== undefined
@@ -55,6 +56,7 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
         text: typeof obj.text === "string" ? obj.text : "",
         imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
         isMultiCorrect,
+        shuffleOptions: Boolean(obj.shuffleOptions),
         maxOptions,
         options,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
@@ -64,6 +66,8 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
 
   if (t === "numeric") {
     const tolMode = String(obj.toleranceMode || "absolute").toLowerCase() === "percent" ? "percent" : "absolute";
+    const unitAliases = Array.isArray(obj.unitAliases) ? obj.unitAliases.map((u) => String(u ?? "")).filter(Boolean) : [];
+    const imagePosition = String(obj.imagePosition || "above").toLowerCase() === "below" ? "below" : "above";
     return {
       ok: true,
       data: {
@@ -72,8 +76,10 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
         tolerance: obj.tolerance !== undefined && obj.tolerance !== null ? String(obj.tolerance) : "0",
         toleranceMode: tolMode,
         unit: typeof obj.unit === "string" ? obj.unit : "",
+        unitAliasesText: unitAliases.join(", "),
         placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
         imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
+        imagePosition,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
@@ -81,7 +87,8 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
 
   if (t === "assertion-reason") {
     const rawAns = String(obj.answer || "both-explain").toLowerCase();
-    const answer = AR_ANSWERS.has(rawAns) ? rawAns : "both-explain";
+    const customOptions = Array.isArray(obj.customOptions) ? obj.customOptions : null;
+    const answer = customOptions ? String(obj.answer || "") : (AR_ANSWERS.has(rawAns) ? rawAns : "both-explain");
     const rawScheme = String(obj.scheme || "").toLowerCase();
     const subLower = String(subtype || "").toLowerCase();
     const scheme = answer === "both-false"
@@ -94,6 +101,8 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
         reason: typeof obj.reason === "string" ? obj.reason : "",
         answer,
         scheme,
+        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
+        customOptions,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
@@ -107,6 +116,7 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
         fuzzy: obj.fuzzy !== false,
         caseSensitive: Boolean(obj.caseSensitive),
         placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
+        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
@@ -155,12 +165,14 @@ export function serializeSimpleQuizForm(t, data) {
     const opts = (data.options || []).map((o) => {
       const item = { text: String(o.text || ""), isCorrect: Boolean(o.isCorrect) };
       if (o.imagePath?.trim()) item.imagePath = o.imagePath.trim();
+      if (o.explanation?.trim()) item.explanation = o.explanation.trim();
       return item;
     });
     const out = {
       isMultiCorrect: Boolean(data.isMultiCorrect),
       options: opts
     };
+    if (data.shuffleOptions) out.shuffleOptions = true;
     if (String(data.text || "").trim() || !data.imagePath?.trim()) {
       out.text = String(data.text || "");
     }
@@ -186,14 +198,20 @@ export function serializeSimpleQuizForm(t, data) {
       toleranceMode: data.toleranceMode === "percent" ? "percent" : "absolute"
     };
     if (data.unit?.trim()) out.unit = data.unit.trim();
+    const aliases = String(data.unitAliasesText || "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (aliases.length > 0) out.unitAliases = aliases;
     if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
-    if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
+    if (data.imagePath?.trim()) {
+      out.imagePath = data.imagePath.trim();
+      if (data.imagePosition === "below") out.imagePosition = "below";
+    }
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
   }
 
   if (t === "assertion-reason") {
-    const answer = AR_ANSWERS.has(data.answer) ? data.answer : "both-explain";
+    const hasCustom = Array.isArray(data.customOptions) && data.customOptions.length >= 2;
+    const answer = hasCustom ? String(data.answer || "") : (AR_ANSWERS.has(data.answer) ? data.answer : "both-explain");
     const scheme = answer === "both-false"
       ? "5opt"
       : (data.scheme === "5opt" ? "5opt" : "4opt");
@@ -203,6 +221,8 @@ export function serializeSimpleQuizForm(t, data) {
       answer,
       scheme
     };
+    if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
+    if (hasCustom) out.customOptions = data.customOptions;
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
   }
@@ -214,6 +234,7 @@ export function serializeSimpleQuizForm(t, data) {
       caseSensitive: Boolean(data.caseSensitive)
     };
     if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
+    if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
   }

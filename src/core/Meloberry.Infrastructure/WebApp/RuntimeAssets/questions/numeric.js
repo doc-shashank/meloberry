@@ -6,11 +6,13 @@
     ctx.gradedStateMap.set(slide.id, st);
 
     const body = mk('div', 'mby-card-body');
-    if (num.imagePath) body.appendChild(ctx.makeZoomImg(num.imagePath, 'Question diagram'));
+    const imgPos = (num.imagePosition || 'above').toLowerCase();
+    if (num.imagePath && imgPos !== 'below') body.appendChild(ctx.makeZoomImg(num.imagePath, 'Question diagram'));
     const promptEl = mk('div', 'mby-prompt');
     promptEl.innerHTML = num.promptHtml || '';
     ctx.renderMathIn(promptEl);
     body.appendChild(promptEl);
+    if (num.imagePath && imgPos === 'below') body.appendChild(ctx.makeZoomImg(num.imagePath, 'Question diagram'));
 
     const input = mk('input', 'mby-numeric-input');
     input.type = 'text';
@@ -24,8 +26,8 @@
     rowChildren.push(rangeEl);
     body.appendChild(mk('div', 'mby-numeric-row', null, rowChildren));
 
-    const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
-    const feedback = mk('span');
+    const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
+    const feedback = mk('span', 'mby-feedback-inline');
     const explanationBox = MBY.helpers.createExplanationBox(num.explanationHtml, st.checked, ctx);
 
     const tolRadius = num.toleranceMode === 'percent' ? Math.abs(num.answer * (num.tolerance / 100)) : Math.abs(num.tolerance);
@@ -71,9 +73,17 @@
     });
     function gradeNumeric() {
       let cleaned = (st.value || '').trim().replace(/,/g, '');
-      if (num.unit) {
-        const escUnit = num.unit.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        cleaned = cleaned.replace(new RegExp('\\s*' + escUnit + '$', 'i'), '').trim();
+      const allUnits = [num.unit, ...(Array.isArray(num.unitAliases) ? num.unitAliases : [])]
+        .filter(u => typeof u === 'string' && u.trim().length > 0)
+        .map(u => u.trim())
+        .sort((a, b) => b.length - a.length);
+      for (const u of allUnits) {
+        const escUnit = u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp('\\s*' + escUnit + '$', 'i');
+        if (re.test(cleaned)) {
+          cleaned = cleaned.replace(re, '').trim();
+          break;
+        }
       }
       const parsed = cleaned === '' ? NaN : Number(cleaned);
       const ok = Number.isFinite(parsed) && Math.abs(parsed - num.answer) <= tolRadius + 1e-9;
@@ -88,7 +98,8 @@
     checkBtn.addEventListener('click', gradeNumeric);
 
     syncVisual();
-    body.appendChild(mk('div', 'mby-action-row', null, [checkBtn, retryBtn, feedback]));
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
+    body.appendChild(feedback);
     if (explanationBox) body.appendChild(explanationBox);
     card.appendChild(body);
     return card;

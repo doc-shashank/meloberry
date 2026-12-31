@@ -101,8 +101,12 @@ public sealed class Quiz
         return ok;
     }
 
+    public const int MaxQuestionsPerQuiz = 99;
+
     public Result<Question> InsertQuestion(Question question, int? targetIndex = null)
     {
+        if (_questions.Count >= MaxQuestionsPerQuiz)
+            return QuizErrors.TooManyQuestions(Id, MaxQuestionsPerQuiz);
         if (Type == QuizType.Mcq && question.Type != QuestionType.Mcq)
             return QuizErrors.QuestionTypeMismatch(Id, "mcq", Question.ToWireString(question.Type));
         if (Type == QuizType.Flashcard && question.Type != QuestionType.Flashcard)

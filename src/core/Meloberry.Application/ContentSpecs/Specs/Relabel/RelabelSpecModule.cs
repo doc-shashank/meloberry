@@ -46,10 +46,10 @@ public sealed class RelabelSpecModule : IContentSpecModule
             Topic: "relabel",
             CompactSignature: """
                 // Quiz spec: relabel (single unmasked image + normalized [0..1] overlay boxes via inline rect/rects or mby pdf .meta.json)
-                { id?:string, topic:"relabel", data:{ imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:(string|{label?:string,masks:string[]})[], boxes?:[{label:string,aliases?:string[],rect?:[x,y,w,h],rects?:[[x,y,w,h],...]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
+                { id?:string, topic:"relabel", data:{ imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:(string|{label?:string,masks:string[]})[], boxes?:[{label:string,aliases?:string[],rect?:[x,y,w,h],rects?:[[x,y,w,h],...]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, uniformMaskWidth?:bool, shuffleBank?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "Interactive image-occlusion and diagram relabeling with reveal, word-bank, and typed recall modes over one unmasked image.",
+            Summary: "Interactive image-occlusion and diagram relabeling with reveal (4-tier SRS), word-bank, and typed recall modes over one unmasked image.",
             DisallowUnmappedProperties: true,
             Fields:
             [
@@ -62,9 +62,11 @@ public sealed class RelabelSpecModule : IContentSpecModule
                 new("masksPath", "string", false, "Optional sidecar (mby pdf extract .meta.json). Mutually exclusive with inline 'boxes'."),
                 new("include", "array<string>", false, "Optional label filter or linked mask groups applied to sidecar boxes (string or {label?:string, masks:string[]})."),
                 new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h] | rects:[[...], ...]}). Mutually exclusive with masksPath."),
-                new("distractors", "array<string>", false, "Optional decoy labels added to the shuffled bank in 'bank' mode."),
+                new("distractors", "array<string>", false, "Optional decoy labels added to the bank in 'bank' mode."),
                 new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 in 'recall' mode (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact case match in 'recall' mode (default false)."),
+                new("uniformMaskWidth", "boolean", false, "Normalize mask box widths (clamped to avoid overlapping unmasked text) so box size doesn't give away the answer (default false)."),
+                new("shuffleBank", "boolean", false, "Shuffle label bank on each WebApp opening (default true)."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],

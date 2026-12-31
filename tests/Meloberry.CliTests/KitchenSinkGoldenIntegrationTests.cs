@@ -126,7 +126,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
         using (var scope = sp.CreateScope())
         {
             var setLayout = scope.ServiceProvider.GetRequiredService<SetLayoutPropertyHandler>();
-            Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionColumns", "2"))).IsSuccess);
+            Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionGapPx", "16"))).IsSuccess);
         }
 
         using (_fx.PushCwd(ws))

@@ -17,7 +17,8 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         bool Fuzzy,
         bool CaseSensitive,
         string? Explanation,
-        string? Placeholder = null);
+        string? Placeholder = null,
+        string? ImagePath = null);
 
     public readonly record struct FillBlankSpan(int OpenIndex, int CloseIndex);
 
@@ -133,6 +134,16 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
         public QuestionType? QuestionType => Ir.QuestionType.FillBlank;
         public bool IsCompositeQuestion => true;
 
+        public void CollectQuestionAssets(Question question, List<string> assets)
+        {
+            if (question is PayloadQuestion pq &&
+                PayloadCodec.TryDeserialize<FillBlankPayload>(pq.PayloadJson, out var fb) &&
+                !string.IsNullOrWhiteSpace(fb?.ImagePath))
+            {
+                assets.Add(fb.ImagePath);
+            }
+        }
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||
@@ -171,6 +182,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
                 ["caseSensitive"] = fb.CaseSensitive
             };
             if (!string.IsNullOrWhiteSpace(fb.Placeholder)) obj["placeholder"] = fb.Placeholder;
+            if (!string.IsNullOrWhiteSpace(fb.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(fb.ImagePath);
             if (!string.IsNullOrWhiteSpace(fb.Explanation)) obj["explanation"] = fb.Explanation;
             return obj;
         }
@@ -182,6 +194,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
             fb is not null &&
             !string.IsNullOrWhiteSpace(fb.Text) &&
             fb.Blanks is { Count: > 0 } &&
-            fb.Blanks.All(b => b is not null && b.Answers is { Count: > 0 });
+            fb.Blanks.All(b => b is not null && b.Answers is { Count: > 0 }) &&
+            isSafeRelativeAssetPath(fb.ImagePath);
     }
 }

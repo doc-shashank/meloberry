@@ -6,11 +6,6 @@
     applySlideLayoutVars(shell, resolveSlideLayout(slide, 'case-study', 'case-study'));
 
     const headerBar = mk('div', 'mby-case-study-head');
-    const titleWrap = mk('div', 'mby-case-study-title-wrap');
-    titleWrap.appendChild(mk('span', 'mby-case-stem-badge', 'Case Study'));
-    if (slide.title) titleWrap.appendChild(mk('h2', 'mby-case-study-title', slide.title));
-    headerBar.appendChild(titleWrap);
-
     const mobileToggleBtn = mk('button', 'mby-case-mobile-toggle', 'Hide Vignette');
     mobileToggleBtn.type = 'button';
     mobileToggleBtn.setAttribute('aria-expanded', 'true');
@@ -24,9 +19,7 @@
 
     // Left Zone (Desktop) / Collapsible Top Sheet (Mobile): Scrollable Case Vignette
     const vignettePane = mk('aside', 'mby-case-vignette-pane');
-    const vignetteHead = mk('div', 'mby-case-stem-head');
-    vignetteHead.appendChild(mk('span', 'mby-case-pane-label', 'Case Vignette'));
-    vignettePane.appendChild(vignetteHead);
+    vignettePane.appendChild(createUpperTab('Case Vignette'));
 
     const vignetteBody = mk('div', 'mby-article-blocks mby-case-vignette-body');
     blocks.forEach(b => {
@@ -45,45 +38,44 @@
       requestAnimationFrame(ctx.updateScrollDownHint);
     });
 
-    // Right Zone: Interactive Step-Through Case Questions
+    // Right Zone: Horizontal Sliding Step-Through Case Questions
     const mainCol = mk('div', 'mby-case-main');
-    const tabsRow = mk('div', 'mby-case-tabs');
-    const qHost = mk('div', 'mby-case-subhost');
-    mainCol.appendChild(tabsRow);
-    mainCol.appendChild(qHost);
+    const viewport = mk('div', 'mby-quiz-viewport mby-case-subhost');
+    const track = mk('div', 'mby-quiz-track');
+    viewport.appendChild(track);
+    mainCol.appendChild(viewport);
     splitGrid.appendChild(mainCol);
     shell.appendChild(splitGrid);
 
-    const nodeCache = new Map();
+    const qSlides = [];
+    const renderedSet = new Set();
+    questions.forEach(() => {
+      const qSlide = mk('div', 'mby-quiz-q-slide');
+      track.appendChild(qSlide);
+      qSlides.push(qSlide);
+    });
+
     let currentQIdx = Math.max(0, Math.min(ctx.activeQuizQuestionIdx.get(slide.id) || 0, Math.max(0, questions.length - 1)));
     ctx.activeQuizQuestionIdx.set(slide.id, currentQIdx);
+
+    function ensureRendered(idx) {
+      if (idx < 0 || idx >= questions.length || renderedSet.has(idx)) return;
+      renderedSet.add(idx);
+      const qNode = ctx.renderSingleQuestionWidget(questions[idx], () => {
+        updateProgressUi();
+        ctx.notifyProgressChanged();
+      });
+      qSlides[idx].appendChild(qNode);
+    }
 
     function updateProgressUi() {
       const gradedQs = questions.filter(q => ctx.isGradedKind(q.kind));
       const correctCount = gradedQs.filter(q => ctx.metricById.get(q.id)?.isCorrect === true).length;
-      scoreBadge.textContent = gradedQs.length > 0
+      const isDeferred = ctx.getGradingMode && ctx.getGradingMode() === 'deferred' && !(ctx.isSessionSubmitted && ctx.isSessionSubmitted());
+      scoreBadge.textContent = (!isDeferred && gradedQs.length > 0)
         ? `Q${currentQIdx + 1}/${questions.length} · ${correctCount}/${gradedQs.length} correct`
         : `Q${currentQIdx + 1}/${questions.length}`;
-
-      Array.from(tabsRow.children).forEach((tab, idx) => {
-        const q = questions[idx];
-        const m = q ? ctx.metricById.get(q.id) : null;
-        tab.classList.toggle('active', idx === currentQIdx);
-        const fcR = String(m?.flashcardRating || '').toLowerCase();
-        const fcOk = fcR === 'known' || fcR === 'hard' || fcR === 'good' || fcR === 'easy';
-        const fcBad = fcR === 'needsreview' || fcR === 'again';
-        tab.classList.toggle('correct', !!(m && (m.isCorrect === true || (m.isCorrect !== false && fcOk))));
-        tab.classList.toggle('wrong', !!(m && (m.isCorrect === false || fcBad)));
-      });
     }
-
-    questions.forEach((q, idx) => {
-      const tab = mk('button', 'mby-case-tab', `Q${idx + 1}`);
-      tab.type = 'button';
-      tab.title = `Question ${idx + 1} (${MBY.kindLabels[q.kind] || q.kind})`;
-      tab.addEventListener('click', () => selectQuestion(idx));
-      tabsRow.appendChild(tab);
-    });
 
     function selectQuestion(nextIdx, opts = {}) {
       if (questions.length === 0) return;
@@ -92,38 +84,38 @@
       currentQIdx = clamped;
       ctx.activeQuizQuestionIdx.set(slide.id, clamped);
 
-      nodeCache.forEach(node => node.classList.add('hidden'));
-      const activeQ = questions[clamped];
-      if (activeQ) {
-        let qNode = nodeCache.get(clamped);
-        if (!qNode) {
-          qNode = ctx.renderSingleQuestionWidget(activeQ, () => {
-            updateProgressUi();
-            ctx.notifyProgressChanged();
-          });
-          nodeCache.set(clamped, qNode);
-          qHost.appendChild(qNode);
-        }
-        qNode.classList.remove('hidden');
+      ensureRendered(clamped);
+      if (clamped + 1 < questions.length) ensureRendered(clamped + 1);
+      if (clamped - 1 >= 0) ensureRendered(clamped - 1);
+
+      const targetSlide = qSlides[clamped];
+      if (targetSlide && opts.scrollToTop !== false) {
+        targetSlide.scrollTop = 0;
+      }
+
+      if (opts.instant) {
+        track.style.transition = 'none';
+        track.style.transform = `translate3d(-${clamped * 100}%, 0, 0)`;
+        void track.offsetWidth;
+        track.style.transition = '';
+      } else {
+        track.style.transform = `translate3d(-${clamped * 100}%, 0, 0)`;
       }
 
       if (opts.recordVisit !== false) ctx.enterActiveLeaf();
       updateProgressUi();
       ctx.updateNavButtonsUi();
-      if (opts.scrollToTop !== false) {
-        const slideWrap = shell.closest('.mby-slide');
-        if (slideWrap) ctx.scrollSlideToTop(slideWrap);
-      }
       ctx.notifyProgressChanged();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }
 
     ctx.quizControllers.set(slide.id, {
       selectQuestion,
+      getActiveScrollEl: () => qSlides[currentQIdx] || null,
       syncHeight: () => requestAnimationFrame(ctx.updateScrollDownHint)
     });
 
-    selectQuestion(currentQIdx, { recordVisit: false, flushPrevious: false, scrollToTop: false });
+    selectQuestion(currentQIdx, { recordVisit: false, flushPrevious: false, scrollToTop: false, instant: true });
     return shell;
   }
 

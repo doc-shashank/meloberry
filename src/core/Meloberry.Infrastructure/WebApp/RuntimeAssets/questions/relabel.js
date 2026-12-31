@@ -8,7 +8,7 @@
 
     if (!ctx.gradedStateMap.has(slide.id)) {
       const bankPool = mode === 'bank'
-        ? MBY.helpers.deterministicShuffle([...boxes.map(b => b.label), ...(rel.distractors || [])].map((lbl, idx) => ({ chipId: idx, label: lbl })), `${slide.id}:relbank`, it => `${it.chipId}:${it.label}`)
+        ? MBY.helpers.shuffleArray([...boxes.map(b => b.label), ...(rel.distractors || [])].map((lbl, idx) => ({ chipId: idx, label: lbl })), rel.shuffleBank !== false, it => `${it.chipId}:${it.label}`)
         : [];
       ctx.gradedStateMap.set(slide.id, {
         activeBoxIdx: boxes[0]?.index ?? null,
@@ -18,8 +18,7 @@
         recallValues: {},
         checked: false,
         isCorrect: null,
-        rating: null,
-        zoomUnlocked: false
+        rating: null
       });
     }
     const st = ctx.gradedStateMap.get(slide.id);
@@ -32,9 +31,8 @@
     }
 
     const toolbar = mk('div', 'mby-relabel-toolbar');
-    const zoomBtn = mk('button', 'mby-relabel-tool-btn' + (st.zoomUnlocked ? '' : ' hidden'), 'Zoom Image');
+    const zoomBtn = mk('button', 'mby-relabel-tool-btn', 'Zoom Image');
     zoomBtn.type = 'button';
-    zoomBtn.addEventListener('click', () => ctx.openZoomLightbox(rel.imagePath, ctx.htmlToPlainText(rel.promptHtml) || 'Relabel diagram'));
 
     const stage = mk('div', 'mby-relabel-stage mby-callout-stage');
     const frame = mk('div', 'mby-callout-frame');
@@ -51,8 +49,6 @@
     const recallInputMap = new Map();
     const recallExpectedMap = new Map();
     let assignListEl = null, bankEl = null;
-
-    const unlockZoom = () => { st.zoomUnlocked = true; zoomBtn.classList.remove('hidden'); };
 
     const explanationBox = MBY.helpers.createExplanationBox(rel.explanationHtml, st.checked, ctx);
 
@@ -74,7 +70,7 @@
     const onSlotClick = b => {
       if (mode === 'reveal') {
         if (st.revealed.has(b.index)) st.revealed.delete(b.index); else st.revealed.add(b.index);
-        if (st.revealed.size >= boxes.length) { unlockZoom(); if (explanationBox) explanationBox.classList.remove('hidden'); }
+        if (st.revealed.size >= boxes.length && explanationBox) explanationBox.classList.remove('hidden');
         syncBoxVisuals();
       } else if (mode === 'bank') {
         st.activeBoxIdx = b.index;
@@ -102,28 +98,59 @@
       }
     };
 
-    const overlayItems = boxes.map(b => {
-      const rects = MBY.helpers.effectiveRectsOf(b);
-      const rectEls = rects.map(r => {
-        const btn = mk('button', 'mby-mask-box ' + styleCls);
-        btn.type = 'button';
-        btn.style.left = (r[0] * 100) + '%';
-        btn.style.top = (r[1] * 100) + '%';
-        btn.style.width = (r[2] * 100) + '%';
-        btn.style.height = (r[3] * 100) + '%';
-        btn.title = 'Mask #' + b.index;
-        btn.setAttribute('aria-label', 'Mask ' + b.index);
-        bindSlotInteractions(btn, b);
-        frame.appendChild(btn);
-        return btn;
+    // Compute normalized rects (with optional uniformMaskWidth expansion)
+    const rawRectsByBox = boxes.map(b => MBY.helpers.effectiveRectsOf(b));
+    let maxBoxW = 0;
+    if (rel.uniformMaskWidth) {
+      rawRectsByBox.forEach(list => list.forEach(r => { if (r[2] > maxBoxW) maxBoxW = r[2]; }));
+    }
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const maskSvg = document.createElementNS(SVG_NS, 'svg');
+    maskSvg.setAttribute('class', 'mby-mask-svg');
+    maskSvg.setAttribute('viewBox', '0 0 1000 1000');
+    maskSvg.setAttribute('preserveAspectRatio', 'none');
+    frame.appendChild(maskSvg);
+
+    const overlayItems = boxes.map((b, bIdx) => {
+      const baseRects = rawRectsByBox[bIdx];
+      const rects = rel.uniformMaskWidth && maxBoxW > 0
+        ? baseRects.map(r => {
+            const cx = r[0] + r[2] * 0.5;
+            const w = Math.min(1, maxBoxW);
+            const x = Math.max(0, Math.min(1 - w, cx - w * 0.5));
+            return [x, r[1], w, r[3]];
+          })
+        : baseRects;
+
+      const unionD = MBY.helpers.computeRectUnionSvgPath ? MBY.helpers.computeRectUnionSvgPath(rects, 1000, 1000) : '';
+      const pathEl = document.createElementNS(SVG_NS, 'path');
+      pathEl.setAttribute('class', 'mby-mask-path ' + styleCls);
+      if (unionD) pathEl.setAttribute('d', unionD);
+      pathEl.setAttribute('role', 'button');
+      pathEl.setAttribute('tabindex', '0');
+      pathEl.setAttribute('aria-label', 'Mask ' + b.index);
+      pathEl.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSlotClick(b); }
       });
+      bindSlotInteractions(pathEl, b);
+      maskSvg.appendChild(pathEl);
+
       const badgeEl = mk('button', 'mby-callout-badge', String(b.index));
       badgeEl.type = 'button';
       badgeEl.title = 'Mask #' + b.index;
       badgeEl.setAttribute('aria-label', 'Mask ' + b.index);
       bindSlotInteractions(badgeEl, b);
       stage.appendChild(badgeEl);
-      return { id: b.index, rects, rectEls, badgeEl };
+      return { id: b.index, rects, rectEls: [pathEl], badgeEl };
+    });
+
+    zoomBtn.addEventListener('click', () => {
+      const cloneOverlay = () => {
+        const clone = maskSvg.cloneNode(true);
+        clone.style.pointerEvents = 'none';
+        return clone;
+      };
+      ctx.openZoomLightbox(rel.imagePath, ctx.htmlToPlainText(rel.promptHtml) || 'Relabel diagram', cloneOverlay);
     });
 
     callout = MBY.helpers.createCalloutOverlay(stage, frame, img, overlayItems, { avoidRects: rel.avoidRects || [] });
@@ -133,7 +160,6 @@
       const hideAllBtn = mk('button', 'mby-relabel-tool-btn', 'Hide All'); hideAllBtn.type = 'button';
       revAllBtn.addEventListener('click', () => {
         boxes.forEach(b => st.revealed.add(b.index));
-        unlockZoom();
         if (explanationBox) explanationBox.classList.remove('hidden');
         syncBoxVisuals();
       });
@@ -149,14 +175,21 @@
     layout.appendChild(mk('div', 'mby-relabel-stage-wrap', null, [stage]));
 
     if (mode === 'reveal') {
-      const knownBtn = mk('button', 'mby-rate-btn' + (st.rating === 'known' ? ' active-known' : ''), 'Got It'); knownBtn.type = 'button';
-      const reviewBtn = mk('button', 'mby-rate-btn' + (st.rating === 'needsReview' ? ' active-review' : ''), 'Needs Review'); reviewBtn.type = 'button';
-      const feedback = mk('span');
+      const feedback = mk('span', 'mby-feedback-inline');
+      const ratingRow = MBY.helpers.createSelfRatingRow(st.rating, ratingKey => {
+        const ok = ratingKey !== 'again';
+        st.rating = ratingKey; st.checked = true; st.isCorrect = ok;
+        MBY.helpers.recordGradeAttempt(m, ok);
+        if (m) m.flashcardRating = ratingKey;
+        if (explanationBox) explanationBox.classList.remove('hidden');
+        retryBtn.classList.remove('hidden');
+        if (onAnswered) onAnswered();
+        requestAnimationFrame(ctx.updateScrollDownHint);
+      });
       const retryBtn = MBY.helpers.createRetryBtn(() => {
         st.rating = null; st.checked = false; st.isCorrect = null;
         st.revealed.clear();
-        knownBtn.classList.remove('active-known');
-        reviewBtn.classList.remove('active-review');
+        ratingRow.clearSelection();
         callout.clearAllStates(['revealed', 'correct', 'wrong']);
         syncBoxVisuals();
         feedback.textContent = '';
@@ -166,29 +199,14 @@
         if (onAnswered) onAnswered();
         requestAnimationFrame(ctx.updateScrollDownHint);
       }, !!st.rating);
-      const rate = r => {
-        const ok = r === 'known';
-        st.rating = r; st.checked = true; st.isCorrect = ok;
-        unlockZoom();
-        knownBtn.classList.toggle('active-known', ok);
-        reviewBtn.classList.toggle('active-review', !ok);
-        MBY.helpers.recordGradeAttempt(m, ok);
-        if (m) m.flashcardRating = r;
-        MBY.helpers.setFeedbackMessage(feedback, ok ? 'Marked as known!' : 'Flagged for review.', ok);
-        retryBtn.classList.remove('hidden');
-        if (explanationBox) explanationBox.classList.remove('hidden');
-        if (onAnswered) onAnswered();
-        requestAnimationFrame(ctx.updateScrollDownHint);
-      };
-      knownBtn.addEventListener('click', () => rate('known'));
-      reviewBtn.addEventListener('click', () => rate('needsReview'));
-      actionRow = mk('div', 'mby-action-row', null, [knownBtn, reviewBtn, retryBtn, feedback]);
+      MBY.helpers.mountCardTopActions(card, { retryBtn });
+      actionRow = mk('div', 'mby-action-row', null, [ratingRow.el, feedback]);
     } else if (mode === 'bank') {
       assignListEl = mk('div', 'mby-relabel-assignments');
       bankEl = mk('div', 'mby-relabel-bank');
       const chipById = new Map(st.bankPool.map(it => [it.chipId, it]));
-      const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
-      const feedback = mk('span');
+      const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
+      const feedback = mk('span', 'mby-feedback-inline');
 
       assignChipToBox = (chipId, targetBoxIdx) => {
         const destIdx = targetBoxIdx ?? st.activeBoxIdx ?? boxes[0]?.index ?? null;
@@ -284,10 +302,9 @@
         });
         st.checked = true; st.isCorrect = allOk;
         if (m) m.subItemResults = subResults;
-        unlockZoom();
         renderBankUi();
         MBY.helpers.recordGradeAttempt(m, allOk);
-        MBY.helpers.setFeedbackMessage(feedback, allOk ? 'All labels correct!' : 'Review highlighted boxes.', allOk);
+        MBY.helpers.setFeedbackMessage(feedback, allOk ? 'All labels correct!' : '', allOk);
         retryBtn.classList.remove('hidden');
         if (explanationBox) explanationBox.classList.remove('hidden');
         if (onAnswered) onAnswered();
@@ -297,12 +314,13 @@
       renderBankUi();
       layout.appendChild(assignListEl);
       layout.appendChild(bankEl);
-      actionRow = mk('div', 'mby-action-row', null, [checkBtn, retryBtn, feedback]);
+      MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
+      actionRow = feedback;
     } else {
       const recallPanel = mk('div', 'mby-relabel-recall-panel');
-      const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
-      const overrideBtn = mk('button', 'mby-override-btn hidden', 'Override: Mark Correct'); overrideBtn.type = 'button';
-      const feedback = mk('span');
+      const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
+      const overrideBtn = mk('button', 'mby-override-btn hidden', 'Override'); overrideBtn.type = 'button';
+      const feedback = mk('span', 'mby-feedback-inline');
 
       boxes.forEach(b => {
         const row = mk('div', 'mby-relabel-recall-row');
@@ -313,7 +331,7 @@
         inp.addEventListener('focus', () => { st.activeBoxIdx = b.index; syncBoxVisuals(); });
         inp.addEventListener('input', () => { st.recallValues[b.index] = inp.value; });
         inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
-        const expEl = mk('span', 'mby-blank-expected hidden');
+        const expEl = mk('span', 'mby-blank-expected');
         recallInputMap.set(b.index, inp);
         recallExpectedMap.set(b.index, expEl);
         row.appendChild(inp);
@@ -329,7 +347,7 @@
         boxes.forEach(b => {
           const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index);
           if (inp) { inp.value = ''; inp.classList.remove('correct', 'fuzzy-ok', 'wrong'); }
-          if (expEl) { expEl.textContent = ''; expEl.classList.add('hidden'); }
+          if (expEl) { expEl.textContent = ''; expEl.classList.remove('is-shown'); }
         });
         callout.clearAllStates(['correct', 'wrong', 'revealed']);
         syncBoxVisuals();
@@ -352,21 +370,20 @@
           const verdict = MBY.helpers.evaluateRecallMatch(val, [b.label, ...(b.aliases || [])], rel.fuzzy, rel.caseSensitive);
           inp?.classList.remove('correct', 'fuzzy-ok', 'wrong');
           if (verdict === 'exact') {
-            inp?.classList.add('correct'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false }); expEl?.classList.add('hidden');
+            inp?.classList.add('correct'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false }); expEl?.classList.remove('is-shown');
           } else if (verdict === 'fuzzy') {
             anyFuzzy = true; inp?.classList.add('fuzzy-ok'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false });
-            if (expEl) { expEl.textContent = 'Accepted: ' + b.label; expEl.classList.remove('hidden'); }
+            if (expEl) { expEl.textContent = 'Accepted: ' + b.label; expEl.classList.add('is-shown'); }
           } else {
             allOk = false; inp?.classList.add('wrong'); callout.setSlotState(b.index, { correct: false, wrong: true, revealed: false });
-            if (expEl) { expEl.textContent = 'Answer: ' + b.label; expEl.classList.remove('hidden'); }
+            if (expEl) { expEl.textContent = 'Answer: ' + b.label; expEl.classList.add('is-shown'); }
           }
           subResults.push({ subItemId: `pin-${b.index}`, label: b.label || `Pin #${b.index}`, passed: verdict !== 'wrong', selectedValue: val });
         });
         st.checked = true; st.isCorrect = allOk;
         if (m) m.subItemResults = subResults;
-        unlockZoom();
         MBY.helpers.recordGradeAttempt(m, allOk);
-        MBY.helpers.setFeedbackMessage(feedback, allOk ? (anyFuzzy ? 'Almost Correct!' : 'All labels correct!') : 'Review highlighted labels.', allOk);
+        MBY.helpers.setFeedbackMessage(feedback, allOk ? (anyFuzzy ? 'Almost Correct!' : 'All labels correct!') : '', allOk);
         overrideBtn.classList.toggle('hidden', allOk);
         retryBtn.classList.remove('hidden');
         if (explanationBox) explanationBox.classList.remove('hidden');
@@ -390,7 +407,8 @@
       });
 
       layout.appendChild(recallPanel);
-      actionRow = mk('div', 'mby-action-row', null, [checkBtn, overrideBtn, retryBtn, feedback]);
+      MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn });
+      actionRow = feedback;
     }
 
     syncBoxVisuals();

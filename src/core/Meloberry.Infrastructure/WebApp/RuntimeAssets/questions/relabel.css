@@ -6,14 +6,17 @@
 .mby-relabel-stage-wrap { display: flex; justify-content: center; width: 100%; overflow: visible; }
 .mby-relabel-stage { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
 .mby-relabel-img { display: block; max-width: 100%; max-height: var(--image-max-height, 360px); width: auto; height: auto; user-select: none; }
-.mby-mask-box { position: absolute; box-sizing: border-box; padding: 0; margin: 0; border-radius: var(--mask-radius, 6px); cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
-.mby-mask-solid { background: var(--mask-solid-color, var(--accent)); border: 1.5px solid rgba(255, 255, 255, 0.7); }
-.mby-mask-blur { background: rgba(15, 23, 42, 0.22); backdrop-filter: blur(var(--mask-blur, 8px)); -webkit-backdrop-filter: blur(var(--mask-blur, 8px)); border: 1.5px solid var(--mask-solid-color, var(--accent)); }
-.mby-mask-pixelate { background-image: repeating-conic-gradient(#334155 0% 25%, #94a3b8 0% 50%); background-size: 8px 8px; border: 1.5px solid #1e293b; }
-.mby-mask-whiteout { background: #ffffff; border: 1.5px solid var(--border); }
-.mby-mask-box.active, .mby-mask-box.hover { box-shadow: inset 0 0 0 2px #ffffff, 0 0 0 2px var(--select); z-index: 2; }
-.mby-mask-box.revealed, .mby-mask-box.correct { background: rgba(25, 135, 84, 0.14); background-image: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 2px solid var(--ok); }
-.mby-mask-box.wrong { background: rgba(220, 53, 69, 0.16); background-image: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 2px solid var(--bad); }
+.mby-mask-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.mby-mask-path { pointer-events: auto; cursor: pointer; vector-effect: non-scaling-stroke; transition: fill 160ms ease, stroke 160ms ease, opacity 160ms ease; }
+.mby-mask-solid { fill: var(--mask-solid-color, var(--accent)); stroke: rgba(255, 255, 255, 0.72); stroke-width: 1.5; }
+.mby-mask-blur { fill: rgba(15, 23, 42, 0.62); stroke: var(--mask-solid-color, var(--accent)); stroke-width: 1.5; }
+.mby-mask-pixelate { fill: #475569; stroke: #1e293b; stroke-width: 1.5; }
+.mby-mask-whiteout { fill: #ffffff; stroke: var(--border); stroke-width: 1.5; }
+.mby-mask-path.active, .mby-mask-path.hover { stroke: var(--select); stroke-width: 3; }
+.mby-mask-path.revealed, .mby-mask-path.correct, .mby-mask-path.wrong { fill: transparent; stroke: transparent; opacity: 0; }
+.mby-mask-box { position: absolute; box-sizing: border-box; padding: 0; margin: 0; border-radius: var(--mask-radius, 6px); cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden; transition: border-color 140ms ease, background 140ms ease, opacity 160ms ease; }
+.mby-mask-box.active, .mby-mask-box.hover { border-color: var(--select); border-width: 2.5px; z-index: 2; }
+.mby-mask-box.revealed, .mby-mask-box.correct, .mby-mask-box.wrong { background: transparent; background-image: none; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: transparent; opacity: 0; }
 .mby-relabel-assignments { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
 .mby-relabel-assign-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 9px; border: 1.5px solid var(--border); background: var(--surface); cursor: pointer; font-size: 14px; }
 .mby-relabel-assign-row.active { border-color: var(--select); background: var(--select-soft); }

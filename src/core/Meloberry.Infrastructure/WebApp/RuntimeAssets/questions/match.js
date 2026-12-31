@@ -7,7 +7,7 @@
       selectedOptId: null,
       checked: false,
       isCorrect: null,
-      poolOrder: MBY.helpers.deterministicShuffle(mt.rightPool, `${slide.id}:mth`, o => String(o.optionId)).map(o => o.optionId)
+      poolOrder: MBY.helpers.shuffleArray(mt.rightPool, mt.shuffleBank !== false, o => String(o.optionId)).map(o => o.optionId)
     };
     ctx.gradedStateMap.set(slide.id, st);
 
@@ -20,32 +20,65 @@
       body.appendChild(tEl);
     }
 
+    const renderRichContent = (container, html, imagePath) => {
+      container.innerHTML = '';
+      if (imagePath) {
+        const img = mk('img', 'mby-match-thumb');
+        img.src = imagePath;
+        img.alt = ctx.htmlToPlainText(html) || 'Match item';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.draggable = false;
+        container.appendChild(img);
+      }
+      if (html) {
+        const sp = mk('span');
+        sp.innerHTML = html;
+        ctx.renderMathIn(sp);
+        container.appendChild(sp);
+      }
+    };
+
     const wrap = mk('div', 'mby-match-wrap');
+    if (mt.leftHeaderHtml || mt.rightHeaderHtml) {
+      const hdrRow = mk('div', 'mby-match-header-row');
+      const lHdr = mk('div', 'mby-match-col-hdr');
+      if (mt.leftHeaderHtml) { lHdr.innerHTML = mt.leftHeaderHtml; ctx.renderMathIn(lHdr); }
+      const rHdr = mk('div', 'mby-match-col-hdr');
+      if (mt.rightHeaderHtml) { rHdr.innerHTML = mt.rightHeaderHtml; ctx.renderMathIn(rHdr); }
+      hdrRow.appendChild(lHdr);
+      hdrRow.appendChild(rHdr);
+      wrap.appendChild(hdrRow);
+    }
     const rowsEl = mk('div', 'mby-match-rows');
     const bankEl = mk('div', 'mby-match-bank');
     wrap.appendChild(rowsEl);
     wrap.appendChild(bankEl);
     body.appendChild(wrap);
 
-    const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
-    const feedback = mk('span');
+    const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
+    const feedback = mk('span', 'mby-feedback-inline');
     const explanationBox = MBY.helpers.createExplanationBox(mt.explanationHtml, st.checked, ctx);
 
     function assignOption(pairId, optId) {
-      if (optId !== null && optId !== undefined) {
-        for (const [k, v] of Object.entries(st.assignments)) {
-          if (v === optId) delete st.assignments[k];
+      const doMutate = () => {
+        if (optId !== null && optId !== undefined) {
+          for (const [k, v] of Object.entries(st.assignments)) {
+            if (v === optId) delete st.assignments[k];
+          }
+          st.assignments[pairId] = optId;
+        } else {
+          delete st.assignments[pairId];
         }
-        st.assignments[pairId] = optId;
-      } else {
-        delete st.assignments[pairId];
-      }
-      st.selectedOptId = null;
-      st.checked = false;
-      st.isCorrect = null;
-      feedback.textContent = '';
-      if (explanationBox) explanationBox.classList.add('hidden');
-      renderMatchUi();
+        st.selectedOptId = null;
+        st.checked = false;
+        st.isCorrect = null;
+        feedback.textContent = '';
+        if (explanationBox) explanationBox.classList.add('hidden');
+        renderMatchUi();
+      };
+      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(wrap, '.mby-match-chip', doMutate);
+      else doMutate();
     }
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
@@ -64,19 +97,23 @@
     const pairEntries = mt.pairs.map(pair => {
       const row = mk('div', 'mby-match-row');
       const left = mk('div', 'mby-match-left');
-      left.innerHTML = pair.leftHtml;
-      ctx.renderMathIn(left);
+      renderRichContent(left, pair.leftHtml, pair.leftImagePath);
       row.appendChild(left);
 
+      const slotCol = mk('div', 'mby-match-slot-col');
       const slot = mk('button', 'mby-match-slot');
       slot.type = 'button';
-      const valSpan = mk('span');
-      const clrSpan = mk('span', 'mby-diff-subnote', '✕');
+      const valSpan = mk('span', 'mby-match-val');
+      const clrSpan = mk('span', 'mby-diff-subnote mby-match-clr', '✕');
       clrSpan.addEventListener('click', e => { e.stopPropagation(); assignOption(pair.pairId, null); });
       const phSpan = mk('span', 'mby-diff-subnote', '(Click or drop match)');
       const fixSpan = mk('span', 'mby-diff-fix-badge hidden');
-      fixSpan.innerHTML = '→ ' + pair.rightHtml;
-      ctx.renderMathIn(fixSpan);
+      if (pair.rightHtml) {
+        fixSpan.innerHTML = '→ ' + pair.rightHtml;
+        ctx.renderMathIn(fixSpan);
+      } else if (pair.rightImagePath) {
+        fixSpan.textContent = '→ (See image)';
+      }
 
       MBY.helpers.bindDropTarget(slot, 'application/x-mby-match-opt', e => {
         const raw = e.dataTransfer?.getData('application/x-mby-match-opt');
@@ -86,18 +123,20 @@
         if (st.selectedOptId !== null) assignOption(pair.pairId, st.selectedOptId);
         else if (st.assignments[pair.pairId] !== undefined) assignOption(pair.pairId, null);
       });
-      row.appendChild(slot);
+      slotCol.appendChild(slot);
+      slotCol.appendChild(fixSpan);
+      row.appendChild(slotCol);
       rowsEl.appendChild(row);
       return { pair, slot, valSpan, clrSpan, phSpan, fixSpan };
     });
 
     const chipNodeMap = new Map();
     st.poolOrder.map(id => optById.get(id)).filter(Boolean).forEach(opt => {
-      const chip = mk('button', 'mby-match-chip');
+      const chip = mk('button', 'mby-match-chip' + (opt.imagePath ? ' has-img' : ''));
       chip.type = 'button';
       chip.draggable = true;
-      chip.innerHTML = opt.html;
-      ctx.renderMathIn(chip);
+      chip.dataset.flipKey = String(opt.optionId);
+      renderRichContent(chip, opt.html, opt.imagePath);
       chip.addEventListener('dragstart', e => {
         if (e.dataTransfer) { e.dataTransfer.setData('application/x-mby-match-opt', String(opt.optionId)); e.dataTransfer.effectAllowed = 'move'; }
       });
@@ -116,27 +155,23 @@
         slot.classList.toggle('filled', !!assigned);
         slot.classList.toggle('target-ready', st.selectedOptId !== null);
         slot.classList.remove('correct', 'wrong');
-        const slotNodes = [];
         if (assigned) {
           if (valSpan.dataset.optId !== String(optId)) {
             valSpan.dataset.optId = String(optId);
-            valSpan.innerHTML = assigned.html;
-            ctx.renderMathIn(valSpan);
+            renderRichContent(valSpan, assigned.html, assigned.imagePath);
           }
-          slotNodes.push(valSpan, clrSpan);
+          slot.replaceChildren(valSpan, clrSpan);
         } else {
           delete valSpan.dataset.optId;
-          slotNodes.push(phSpan);
+          slot.replaceChildren(phSpan);
         }
         if (st.checked) {
           const ok = !!(assigned && assigned.correctPairId === pair.pairId);
           slot.classList.add(ok ? 'correct' : 'wrong');
           fixSpan.classList.toggle('hidden', ok);
-          if (!ok) slotNodes.push(fixSpan);
         } else {
           fixSpan.classList.add('hidden');
         }
-        slot.replaceChildren(...slotNodes);
       });
 
       const usedOptIds = new Set(Object.values(st.assignments).filter(v => v !== undefined && v !== null));
@@ -168,7 +203,8 @@
     });
 
     renderMatchUi();
-    body.appendChild(mk('div', 'mby-action-row', null, [checkBtn, retryBtn, feedback]));
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
+    body.appendChild(feedback);
     if (explanationBox) body.appendChild(explanationBox);
     card.appendChild(body);
     return card;

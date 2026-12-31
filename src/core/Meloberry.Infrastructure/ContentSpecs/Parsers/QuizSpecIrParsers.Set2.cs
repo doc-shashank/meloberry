@@ -9,8 +9,8 @@ namespace Meloberry.Infrastructure.ContentSpecs.Parsers;
 internal sealed class MechanismSpecIrParser : IQuizSpecIrParser
 {
     public static MechanismSpecIrParser Instance { get; } = new();
-    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "title", "steps", "explanation" };
-    private static readonly HashSet<string> StepKeys = new(StringComparer.Ordinal) { "stepId", "orderGroup", "text", "isDistractor" };
+    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "title", "imagePath", "showTargetCount", "shuffleBank", "steps", "explanation" };
+    private static readonly HashSet<string> StepKeys = new(StringComparer.Ordinal) { "orderGroup", "text", "isDistractor" };
 
     public string Topic => "mechanism";
 
@@ -19,6 +19,9 @@ internal sealed class MechanismSpecIrParser : IQuizSpecIrParser
         var d = ctx.Data;
         CheckAllowedKeys(d, ctx.DataPath, AllowedKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
         var title = GetOptionalString(d, "title", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var imgPath = GetOptionalString(d, "imagePath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var showTargetCount = GetOptionalBool(d, "showTargetCount", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
+        var shuffleBank = GetOptionalBool(d, "shuffleBank", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         if (!d.TryGetProperty("steps", out var stepsEl) || stepsEl.ValueKind != JsonValueKind.Array)
         {
@@ -37,14 +40,13 @@ internal sealed class MechanismSpecIrParser : IQuizSpecIrParser
                 continue;
             }
             CheckAllowedKeys(stEl, stPath, StepKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
-            var stepId = GetOptionalInt(stEl, "stepId", stPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? (stIdx + 1);
             var orderGroup = GetOptionalInt(stEl, "orderGroup", stPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? 0;
             var text = GetRequiredString(stEl, "text", stPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Mechanism step requires 'text'.") ?? string.Empty;
             var isDist = GetOptionalBool(stEl, "isDistractor", stPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
-            steps.Add(new MechanismStep(stepId, isDist ? 0 : orderGroup, text, isDist));
+            steps.Add(new MechanismStep(stIdx + 1, isDist ? 0 : orderGroup, text, isDist));
             stIdx++;
         }
-        var payload = new MechanismPayload(title, steps, exp);
+        var payload = new MechanismPayload(title, steps, exp, imgPath, showTargetCount, shuffleBank);
         ctx.Questions.Add(new JsonQuestionSpec("mechanism", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }
@@ -53,7 +55,7 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
 {
     public static RelabelSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
-        { "imagePath", "prompt", "mode", "style", "masksPath", "include", "boxes", "distractors", "fuzzy", "caseSensitive", "explanation" };
+        { "imagePath", "prompt", "mode", "style", "masksPath", "include", "boxes", "distractors", "fuzzy", "caseSensitive", "uniformMaskWidth", "shuffleBank", "explanation" };
     private static readonly HashSet<string> BoxKeys = new(StringComparer.Ordinal) { "label", "aliases", "rect", "rects" };
     private static readonly HashSet<string> IncludeGroupKeys = new(StringComparer.Ordinal) { "label", "masks" };
 
@@ -129,6 +131,8 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
         var distractors = GetOptionalStringArray(d, "distractors", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? [];
         var fuzzy = GetOptionalBool(d, "fuzzy", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var cs = GetOptionalBool(d, "caseSensitive", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
+        var uniformMaskWidth = GetOptionalBool(d, "uniformMaskWidth", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
+        var shuffleBank = GetOptionalBool(d, "shuffleBank", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
 
         var boxes = new List<RelabelBox>();
@@ -177,7 +181,7 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
             }
         }
 
-        var payload = new RelabelImagePayload(imgPath, prompt, mode, style, boxes, distractors, fuzzy, cs, exp, masksPath, include);
+        var payload = new RelabelImagePayload(imgPath, prompt, mode, style, boxes, distractors, fuzzy, cs, exp, masksPath, include, null, uniformMaskWidth, shuffleBank);
         ctx.Questions.Add(new JsonQuestionSpec("relabel", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 
@@ -229,8 +233,8 @@ internal sealed class RelabelSpecIrParser : IQuizSpecIrParser
 internal sealed class ClassifySpecIrParser : IQuizSpecIrParser
 {
     public static ClassifySpecIrParser Instance { get; } = new();
-    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "title", "buckets", "items", "explanation" };
-    private static readonly HashSet<string> ItemKeys = new(StringComparer.Ordinal) { "bucket", "text" };
+    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "title", "buckets", "items", "shuffleBank", "explanation" };
+    private static readonly HashSet<string> ItemKeys = new(StringComparer.Ordinal) { "bucket", "text", "imagePath", "isDistractor" };
 
     public string Topic => "classify";
 
@@ -239,6 +243,7 @@ internal sealed class ClassifySpecIrParser : IQuizSpecIrParser
         var d = ctx.Data;
         CheckAllowedKeys(d, ctx.DataPath, AllowedKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
         var title = GetOptionalString(d, "title", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var shuffleBank = GetOptionalBool(d, "shuffleBank", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var bucketNames = GetOptionalStringArray(d, "buckets", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         if (bucketNames is null || bucketNames.Count == 0)
@@ -264,13 +269,24 @@ internal sealed class ClassifySpecIrParser : IQuizSpecIrParser
                 continue;
             }
             CheckAllowedKeys(itEl, itPath, ItemKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
-            var bName = GetRequiredString(itEl, "bucket", itPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Classify item requires 'bucket'.") ?? string.Empty;
-            var text = GetRequiredString(itEl, "text", itPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Classify item requires 'text'.") ?? string.Empty;
-            int bid = buckets.FirstOrDefault(b => string.Equals(b.Name, bName, StringComparison.OrdinalIgnoreCase))?.BucketId ?? -1;
-            items.Add(new ClassifyItem(itIdx, bid, text));
+            var isDistractor = GetOptionalBool(itEl, "isDistractor", itPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? false;
+            var bName = GetOptionalString(itEl, "bucket", itPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            var text = GetOptionalString(itEl, "text", itPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            var imgPath = GetOptionalString(itEl, "imagePath", itPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(imgPath))
+                ctx.Issues.Add(new(itPath, "Json.InvalidQuestion", "Classify item requires non-empty 'text' or 'imagePath'.", null, ctx.CompId, ctx.SpecId));
+            int? bid = null;
+            if (!isDistractor)
+            {
+                if (string.IsNullOrWhiteSpace(bName))
+                    ctx.Issues.Add(new($"{itPath}.bucket", "Json.InvalidQuestion", "Non-distractor classify item requires 'bucket'.", null, ctx.CompId, ctx.SpecId));
+                else
+                    bid = buckets.FirstOrDefault(b => string.Equals(b.Name, bName, StringComparison.OrdinalIgnoreCase))?.BucketId ?? -1;
+            }
+            items.Add(new ClassifyItem(itIdx, bid, text, imgPath, isDistractor));
             itIdx++;
         }
-        var payload = new ClassifyPayload(title, buckets, items, exp);
+        var payload = new ClassifyPayload(title, buckets, items, exp, shuffleBank);
         ctx.Questions.Add(new JsonQuestionSpec("classify", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }
@@ -278,8 +294,9 @@ internal sealed class ClassifySpecIrParser : IQuizSpecIrParser
 internal sealed class MatchSpecIrParser : IQuizSpecIrParser
 {
     public static MatchSpecIrParser Instance { get; } = new();
-    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "title", "pairs", "distractors", "explanation" };
-    private static readonly HashSet<string> PairKeys = new(StringComparer.Ordinal) { "left", "right" };
+    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "title", "leftHeader", "rightHeader", "pairs", "distractors", "shuffleBank", "explanation" };
+    private static readonly HashSet<string> PairKeys = new(StringComparer.Ordinal) { "left", "right", "leftImagePath", "rightImagePath" };
+    private static readonly HashSet<string> DistractorKeys = new(StringComparer.Ordinal) { "text", "imagePath" };
 
     public string Topic => "match";
 
@@ -288,8 +305,46 @@ internal sealed class MatchSpecIrParser : IQuizSpecIrParser
         var d = ctx.Data;
         CheckAllowedKeys(d, ctx.DataPath, AllowedKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
         var title = GetOptionalString(d, "title", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var leftHeader = GetOptionalString(d, "leftHeader", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var rightHeader = GetOptionalString(d, "rightHeader", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var shuffleBank = GetOptionalBool(d, "shuffleBank", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? true;
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
-        var distractors = GetOptionalStringArray(d, "distractors", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? [];
+        var distractors = new List<MatchDistractor>();
+        if (d.TryGetProperty("distractors", out var distEl) && distEl.ValueKind != JsonValueKind.Null)
+        {
+            if (distEl.ValueKind != JsonValueKind.Array)
+            {
+                ctx.Issues.Add(new($"{ctx.DataPath}.distractors", "Json.InvalidType", "Match 'distractors' must be an array of strings or {text?, imagePath?} objects.", null, ctx.CompId, ctx.SpecId));
+            }
+            else
+            {
+                int dIdx = 0;
+                foreach (var item in distEl.EnumerateArray())
+                {
+                    var dPath = $"{ctx.DataPath}.distractors[{dIdx}]";
+                    if (item.ValueKind == JsonValueKind.String)
+                    {
+                        var s = item.GetString();
+                        if (!string.IsNullOrWhiteSpace(s)) distractors.Add(MatchDistractor.FromText(s.Trim()));
+                    }
+                    else if (item.ValueKind == JsonValueKind.Object)
+                    {
+                        CheckAllowedKeys(item, dPath, DistractorKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
+                        var dText = GetOptionalString(item, "text", dPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+                        var dImg = GetOptionalString(item, "imagePath", dPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+                        if (string.IsNullOrWhiteSpace(dText) && string.IsNullOrWhiteSpace(dImg))
+                            ctx.Issues.Add(new(dPath, "Json.InvalidQuestion", "Match distractor object requires 'text' or 'imagePath'.", null, ctx.CompId, ctx.SpecId));
+                        else
+                            distractors.Add(new MatchDistractor(dText, dImg));
+                    }
+                    else
+                    {
+                        ctx.Issues.Add(new(dPath, "Json.InvalidType", "Match distractor must be a string or {text?, imagePath?} object.", null, ctx.CompId, ctx.SpecId));
+                    }
+                    dIdx++;
+                }
+            }
+        }
         if (!d.TryGetProperty("pairs", out var pairsEl) || pairsEl.ValueKind != JsonValueKind.Array)
         {
             ctx.Issues.Add(new($"{ctx.DataPath}.pairs", "Json.InvalidQuestion", "Match requires a 'pairs' array.", null, ctx.CompId, ctx.SpecId));
@@ -307,12 +362,18 @@ internal sealed class MatchSpecIrParser : IQuizSpecIrParser
                 continue;
             }
             CheckAllowedKeys(pEl, pPath, PairKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
-            var left = GetRequiredString(pEl, "left", pPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Match pair requires 'left'.") ?? string.Empty;
-            var right = GetRequiredString(pEl, "right", pPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Match pair requires 'right'.") ?? string.Empty;
-            pairs.Add(new MatchPair(pIdx, left, right));
+            var left = GetOptionalString(pEl, "left", pPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            var leftImg = GetOptionalString(pEl, "leftImagePath", pPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            var right = GetOptionalString(pEl, "right", pPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            var rightImg = GetOptionalString(pEl, "rightImagePath", pPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+            if (string.IsNullOrWhiteSpace(left) && string.IsNullOrWhiteSpace(leftImg))
+                ctx.Issues.Add(new(pPath, "Json.InvalidQuestion", "Match pair requires 'left' or 'leftImagePath'.", null, ctx.CompId, ctx.SpecId));
+            if (string.IsNullOrWhiteSpace(right) && string.IsNullOrWhiteSpace(rightImg))
+                ctx.Issues.Add(new(pPath, "Json.InvalidQuestion", "Match pair requires 'right' or 'rightImagePath'.", null, ctx.CompId, ctx.SpecId));
+            pairs.Add(new MatchPair(pIdx, left, right, leftImg, rightImg));
             pIdx++;
         }
-        var payload = new MatchPayload(title, pairs, distractors, exp);
+        var payload = new MatchPayload(title, pairs, distractors, exp, leftHeader, rightHeader, shuffleBank);
         ctx.Questions.Add(new JsonQuestionSpec("match", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }
@@ -321,7 +382,7 @@ internal sealed class NumericSpecIrParser : IQuizSpecIrParser
 {
     public static NumericSpecIrParser Instance { get; } = new();
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
-        { "prompt", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "imagePath", "explanation" };
+        { "prompt", "answer", "tolerance", "toleranceMode", "unit", "unitAliases", "placeholder", "imagePath", "imagePosition", "explanation" };
 
     public string Topic => "numeric";
 
@@ -340,10 +401,12 @@ internal sealed class NumericSpecIrParser : IQuizSpecIrParser
         var safeAnswer = double.IsFinite(answer) ? answer : 0.0;
         var safeTol = double.IsFinite(tol) ? tol : 0.0;
         var unit = GetOptionalString(d, "unit", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var unitAliases = GetOptionalStringArray(d, "unitAliases", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var ph = GetOptionalString(d, "placeholder", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var imgPath = GetOptionalString(d, "imagePath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var imgPos = PayloadRules.NormalizeNumericImagePosition(GetOptionalString(d, "imagePosition", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId));
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
-        var payload = new NumericPayload(prompt, safeAnswer, safeTol, PayloadRules.NormalizeToleranceMode(tolModeRaw), unit, ph, exp, imgPath);
+        var payload = new NumericPayload(prompt, safeAnswer, safeTol, PayloadRules.NormalizeToleranceMode(tolModeRaw), unit, ph, exp, imgPath, unitAliases, imgPos);
         ctx.Questions.Add(new JsonQuestionSpec("numeric", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }

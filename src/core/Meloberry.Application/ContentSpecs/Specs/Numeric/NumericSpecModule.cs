@@ -17,8 +17,8 @@ public sealed class NumericSpecModule : IContentSpecModule
         new(
             Topic: "numeric",
             CompactSignature: """
-                // Quiz spec: numeric (quantitative free-recall with absolute or percentage tolerance)
-                { id?:string, topic:"numeric", data:{ prompt:string, answer:number, tolerance?:number, toleranceMode?:"absolute"|"percent", unit?:string, placeholder?:string, imagePath?:string, explanation?:string }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: numeric (quantitative free-recall with absolute or percentage tolerance, unit aliases & imagePosition)
+                { id?:string, topic:"numeric", data:{ prompt:string, answer:number, tolerance?:number, toleranceMode?:"absolute"|"percent", unit?:string, unitAliases?:string[], placeholder?:string, imagePath?:string, imagePosition?:"above"|"below", explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
             Summary: "Quantitative calculation question graded against an absolute or percentage tolerance range.",
@@ -32,8 +32,10 @@ public sealed class NumericSpecModule : IContentSpecModule
                 new("tolerance", "number", false, "Non-negative numeric tolerance (default 0)."),
                 new("toleranceMode", "string", false, "Tolerance interpretation (default 'absolute').", ["absolute", "percent"]),
                 new("unit", "string", false, "Optional displayed unit badge."),
+                new("unitAliases", "array<string>", false, "Optional alternative unit strings accepted/stripped when grading."),
                 new("placeholder", "string", false, "Optional input placeholder."),
                 new("imagePath", "string", false, "Optional diagram/figure image."),
+                new("imagePosition", "string", false, "Render diagram 'above' (default) or 'below' the prompt.", ["above", "below"]),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],

@@ -105,7 +105,7 @@
         out.brokenAssets.push(`Diagram/Relabel stage image has zero dimensions on slide ${sIdx + 1}${qLabel}`);
         continue;
       }
-      for (const box of stage.querySelectorAll('.mby-mask-box, .mby-diagram-hotspot')) {
+      for (const box of stage.querySelectorAll('.mby-mask-box, .mby-mask-path, .mby-diagram-hotspot')) {
         const br = box.getBoundingClientRect();
         if (br.left < imgRect.left - 4 || br.top < imgRect.top - 4 ||
             br.right > imgRect.right + 4 || br.bottom > imgRect.bottom + 4) {
@@ -151,9 +151,9 @@
     }
 
     // Exercise interactive relabel mask overlay clicks to verify zero runtime console errors
-    const maskBoxes = card?.querySelectorAll('.mby-mask-box') || [];
+    const maskBoxes = card?.querySelectorAll('.mby-mask-box, .mby-mask-path') || [];
     if (maskBoxes.length > 0) {
-      maskBoxes[0].click();
+      maskBoxes[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
       await settle();
     }
 
@@ -216,12 +216,22 @@
     await settle();
     out.slidesChecked += 1;
     const slide = DATA.slides[i];
-    if (slide?.kind === 'quiz' && Array.isArray(slide.questions) && slide.questions.length > 0) {
-      const pills = document.getElementById('slidesTrack')?.children?.[i]?.querySelectorAll('.mby-q-pill') || [];
-      for (let q = 0; q < pills.length; q++) {
-        pills[q].click();
-        await settle();
-        await checkSlide(i, q, ` Q${q + 1}`);
+    if ((slide?.kind === 'quiz' || slide?.kind === 'case-study') && Array.isArray(slide.questions) && slide.questions.length > 0) {
+      const stripBoxes = document.querySelectorAll('#playerControls .mby-strip-box');
+      if (stripBoxes.length > 0) {
+        for (let q = 0; q < slide.questions.length; q++) {
+          const boxBtn = document.querySelector(`#playerControls .mby-strip-box[data-q-idx="${q}"]`);
+          if (boxBtn) boxBtn.click();
+          else if (q > 0) document.getElementById('nextBtn')?.click();
+          await settle();
+          await checkSlide(i, q, ` Q${q + 1}`);
+        }
+      } else {
+        for (let q = 0; q < slide.questions.length; q++) {
+          if (q > 0) document.getElementById('nextBtn')?.click();
+          await settle();
+          await checkSlide(i, q, ` Q${q + 1}`);
+        }
       }
     } else {
       await checkSlide(i, null, '');

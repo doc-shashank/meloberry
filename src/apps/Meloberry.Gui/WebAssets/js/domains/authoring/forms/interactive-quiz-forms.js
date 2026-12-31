@@ -18,19 +18,26 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
     const pairs = Array.isArray(obj.pairs) && obj.pairs.length > 0
       ? obj.pairs.map((p) => ({
           left: typeof p?.left === "string" ? p.left : "",
-          right: typeof p?.right === "string" ? p.right : ""
+          right: typeof p?.right === "string" ? p.right : "",
+          leftImagePath: typeof p?.leftImagePath === "string" ? p.leftImagePath : "",
+          rightImagePath: typeof p?.rightImagePath === "string" ? p.rightImagePath : ""
         }))
       : [
-          { left: "", right: "" },
-          { left: "", right: "" }
+          { left: "", right: "", leftImagePath: "", rightImagePath: "" },
+          { left: "", right: "", leftImagePath: "", rightImagePath: "" }
         ];
-    const distractors = Array.isArray(obj.distractors) ? obj.distractors.map((d) => String(d ?? "")) : [];
+    const rawDistractors = Array.isArray(obj.distractors) ? obj.distractors : [];
+    const distractors = rawDistractors.map((d) => (typeof d === "string" ? d : String(d?.text ?? "")));
     return {
       ok: true,
       data: {
         title: typeof obj.title === "string" ? obj.title : "",
+        leftHeader: typeof obj.leftHeader === "string" ? obj.leftHeader : "",
+        rightHeader: typeof obj.rightHeader === "string" ? obj.rightHeader : "",
+        shuffleBank: obj.shuffleBank !== false,
         pairs,
         distractorsText: distractors.join("\n"),
+        rawDistractors,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
@@ -42,17 +49,20 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
       : ["Category A", "Category B"];
     const items = Array.isArray(obj.items) && obj.items.length > 0
       ? obj.items.map((it) => ({
-          bucket: typeof it?.bucket === "string" ? it.bucket : (buckets[0] || ""),
-          text: typeof it?.text === "string" ? it.text : ""
+          bucket: typeof it?.bucket === "string" ? it.bucket : (it?.isDistractor ? "" : (buckets[0] || "")),
+          text: typeof it?.text === "string" ? it.text : "",
+          imagePath: typeof it?.imagePath === "string" ? it.imagePath : "",
+          isDistractor: Boolean(it?.isDistractor)
         }))
       : [
-          { bucket: buckets[0] || "", text: "" },
-          { bucket: buckets[1] || buckets[0] || "", text: "" }
+          { bucket: buckets[0] || "", text: "", imagePath: "", isDistractor: false },
+          { bucket: buckets[1] || buckets[0] || "", text: "", imagePath: "", isDistractor: false }
         ];
     return {
       ok: true,
       data: {
         title: typeof obj.title === "string" ? obj.title : "",
+        shuffleBank: obj.shuffleBank !== false,
         buckets,
         items,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
@@ -75,6 +85,9 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
       ok: true,
       data: {
         title: typeof obj.title === "string" ? obj.title : "",
+        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
+        showTargetCount: Boolean(obj.showTargetCount),
+        shuffleBank: obj.shuffleBank !== false,
         steps,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
@@ -109,6 +122,9 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
         fuzzy: obj.fuzzy !== false,
         caseSensitive: Boolean(obj.caseSensitive),
         allowNoError: Boolean(obj.allowNoError),
+        requireFix: Boolean(obj.requireFix),
+        shuffleBank: obj.shuffleBank !== false,
+        distractorsText: Array.isArray(obj.distractors) ? obj.distractors.map((d) => String(d ?? "")).join("\n") : "",
         placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
         headers,
         alignments,
@@ -141,6 +157,8 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
         style: RELABEL_STYLES.has(rawStyle) ? rawStyle : "solid",
         fuzzy: obj.fuzzy !== false,
         caseSensitive: Boolean(obj.caseSensitive),
+        uniformMaskWidth: Boolean(obj.uniformMaskWidth),
+        shuffleBank: obj.shuffleBank !== false,
         useMasksSidecar,
         masksPath,
         includeText: include.join("\n"),
@@ -157,12 +175,17 @@ export function parseInteractiveQuizForm(t, obj, subtype = "") {
 export function serializeInteractiveQuizForm(t, data) {
   if (t === "match") {
     const out = {
-      pairs: (data.pairs || []).map((p) => ({
-        left: String(p.left || ""),
-        right: String(p.right || "")
-      }))
+      pairs: (data.pairs || []).map((p) => {
+        const item = { left: String(p.left || ""), right: String(p.right || "") };
+        if (p.leftImagePath?.trim()) item.leftImagePath = p.leftImagePath.trim();
+        if (p.rightImagePath?.trim()) item.rightImagePath = p.rightImagePath.trim();
+        return item;
+      })
     };
     if (data.title?.trim()) out.title = data.title.trim();
+    if (data.leftHeader?.trim()) out.leftHeader = data.leftHeader.trim();
+    if (data.rightHeader?.trim()) out.rightHeader = data.rightHeader.trim();
+    if (data.shuffleBank === false) out.shuffleBank = false;
     const distractors = String(data.distractorsText || "")
       .split(/\r?\n/)
       .map((s) => s.trim())
@@ -176,12 +199,16 @@ export function serializeInteractiveQuizForm(t, data) {
     const buckets = (data.buckets || []).map((b) => String(b || "").trim()).filter(Boolean);
     const out = {
       buckets,
-      items: (data.items || []).map((it) => ({
-        bucket: String(it.bucket || buckets[0] || ""),
-        text: String(it.text || "")
-      }))
+      items: (data.items || []).map((it) => {
+        const item = { text: String(it.text || "") };
+        if (it.imagePath?.trim()) item.imagePath = it.imagePath.trim();
+        if (it.isDistractor) item.isDistractor = true;
+        else item.bucket = String(it.bucket || buckets[0] || "");
+        return item;
+      })
     };
     if (data.title?.trim()) out.title = data.title.trim();
+    if (data.shuffleBank === false) out.shuffleBank = false;
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
   }
@@ -200,6 +227,9 @@ export function serializeInteractiveQuizForm(t, data) {
       })
     };
     if (data.title?.trim()) out.title = data.title.trim();
+    if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
+    if (data.showTargetCount) out.showTargetCount = true;
+    if (data.shuffleBank === false) out.shuffleBank = false;
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
   }
@@ -227,6 +257,10 @@ export function serializeInteractiveQuizForm(t, data) {
     if (data.fuzzy === false) out.fuzzy = false;
     if (data.caseSensitive) out.caseSensitive = true;
     if (data.allowNoError) out.allowNoError = true;
+    if (data.requireFix) out.requireFix = true;
+    if (data.shuffleBank === false) out.shuffleBank = false;
+    const distractors = String(data.distractorsText || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (distractors.length > 0) out.distractors = distractors;
     if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
@@ -239,6 +273,8 @@ export function serializeInteractiveQuizForm(t, data) {
       style: RELABEL_STYLES.has(data.style) ? data.style : "solid"
     };
     if (data.prompt?.trim()) out.prompt = data.prompt.trim();
+    if (data.uniformMaskWidth) out.uniformMaskWidth = true;
+    if (data.shuffleBank === false) out.shuffleBank = false;
     const useMasks = Boolean(data.useMasksSidecar);
     if (useMasks) {
       if (data.masksPath?.trim()) out.masksPath = data.masksPath.trim();

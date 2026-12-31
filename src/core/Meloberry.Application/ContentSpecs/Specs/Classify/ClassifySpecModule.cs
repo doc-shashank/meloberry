@@ -16,29 +16,32 @@ public sealed class ClassifySpecModule : IContentSpecModule
         {
             ["classifyItem"] =
             [
-                new("bucket", "string", true, "Target bucket name matching an entry in 'buckets'."),
-                new("text", "string", true, "Sortable item chip Markdown/KaTeX text.")
+                new("bucket", "string", false, "Target bucket name matching an entry in 'buckets' (required unless isDistractor is true)."),
+                new("text", "string", false, "Sortable item chip Markdown/KaTeX text (text or imagePath required)."),
+                new("imagePath", "string", false, "Optional image asset path for image classification."),
+                new("isDistractor", "boolean", false, "Marks a decoy item that should remain unsorted (default false).")
             ]
         };
-    public string AuthoringHint => "Provide 2..4 buckets[] and items [{bucket, text}] with optional title and explanation.";
+    public string AuthoringHint => "Provide 2..4 buckets[] (empty buckets allowed) and items [{bucket?, text?, imagePath?, isDistractor?}] with optional shuffleBank, title, and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "classify",
             CompactSignature: """
-                // Quiz spec: classify (sort shuffled chips into 2-4 named category buckets)
-                { id?:string, topic:"classify", data:{ title?:string, buckets:string[], items:[{bucket:string,text:string}], explanation?:string }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: classify (sort chips/images into 2-4 category buckets; empty buckets & distractors supported)
+                { id?:string, topic:"classify", data:{ title?:string, buckets:string[], items:[{bucket?:string,text?:string,imagePath?:string,isDistractor?:bool}], shuffleBank?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "Interactive multi-bucket classification / grouping drill with click-to-sort and drag-and-drop.",
+            Summary: "Interactive multi-bucket classification / grouping drill supporting text/image chips, empty buckets, and distractors.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 SpecModuleHelpers.RefField,
                 SpecModuleHelpers.TopicField("classify"),
                 new("title", "string", false, "Optional prompt/heading."),
-                new("buckets", "array<string>", true, "2 to 4 bucket names."),
-                new("items", "array<classifyItem>", true, "Items mapped via bucket name."),
+                new("buckets", "array<string>", true, "2 to 4 bucket names (empty buckets allowed)."),
+                new("items", "array<classifyItem>", true, "Items mapped via bucket name or marked isDistractor."),
+                new("shuffleBank", "boolean", false, "Shuffle item pool on each WebApp opening (default true)."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
@@ -87,26 +90,19 @@ public sealed class ClassifySpecModule : IContentSpecModule
         }
         if (p.Items.Count > PayloadRules.MaxClassifyItems)
             context.AddWarning("Lint.ExcessiveClassifyItems", pq.Id, $"Classify question has {p.Items.Count} items (recommended max {PayloadRules.MaxClassifyItems}).");
-        var itemCounts = bucketIds.ToDictionary(id => id, _ => 0);
         var seenItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var it in p.Items)
         {
-            if (it is null || string.IsNullOrWhiteSpace(it.Text))
+            if (it is null || (string.IsNullOrWhiteSpace(it.Text) && string.IsNullOrWhiteSpace(it.ImagePath)))
             {
-                context.AddError("Lint.EmptyClassifyItem", pq.Id, "Classify question contains an item with empty text.");
+                context.AddError("Lint.EmptyClassifyItem", pq.Id, "Classify question contains an item with neither text nor imagePath.");
                 continue;
             }
-            if (!seenItems.Add(it.Text.Trim()))
-                context.AddError("Lint.DuplicateClassifyItem", pq.Id, $"Classify question contains duplicate item '{it.Text.Trim()}'.");
-            if (!bucketIds.Contains(it.BucketId))
-                context.AddError("Lint.InvalidQuestionPayload", pq.Id, $"Classify item '{it.Text}' references unknown bucketId {it.BucketId}.");
-            else
-                itemCounts[it.BucketId]++;
-        }
-        foreach (var b in p.Buckets)
-        {
-            if (b is not null && itemCounts.TryGetValue(b.BucketId, out int cnt) && cnt == 0)
-                context.AddError("Lint.EmptyClassifyBucket", pq.Id, $"Classify bucket '{b.Name}' has 0 items assigned.");
+            var dedupKey = $"{it.Text?.Trim() ?? string.Empty}|{it.ImagePath?.Trim() ?? string.Empty}";
+            if (!seenItems.Add(dedupKey))
+                context.AddError("Lint.DuplicateClassifyItem", pq.Id, $"Classify question contains duplicate item '{it.Text?.Trim() ?? it.ImagePath}'.");
+            if (!it.IsDistractor && (!it.BucketId.HasValue || !bucketIds.Contains(it.BucketId.Value)))
+                context.AddError("Lint.InvalidQuestionPayload", pq.Id, $"Classify item '{it.Text ?? it.ImagePath}' references unknown bucketId {it.BucketId}.");
         }
         return Task.CompletedTask;
     }

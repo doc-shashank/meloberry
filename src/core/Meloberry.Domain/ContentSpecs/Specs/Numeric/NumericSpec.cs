@@ -15,7 +15,9 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string? Unit,
         string? Placeholder,
         string? Explanation,
-        string? ImagePath = null);
+        string? ImagePath = null,
+        IReadOnlyList<string>? UnitAliases = null,
+        string ImagePosition = "above");
 
     public static partial class PayloadRules
     {
@@ -27,6 +29,11 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             string.Equals(mode?.Trim(), "percent", StringComparison.OrdinalIgnoreCase)
                 ? "percent"
                 : "absolute";
+
+        public static string NormalizeNumericImagePosition(string? position) =>
+            string.Equals(position?.Trim(), "below", StringComparison.OrdinalIgnoreCase)
+                ? "below"
+                : "above";
     }
 }
 
@@ -96,8 +103,10 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Numeric
                 ["toleranceMode"] = PayloadRules.NormalizeToleranceMode(nm.ToleranceMode)
             };
             if (!string.IsNullOrWhiteSpace(nm.Unit)) obj["unit"] = nm.Unit;
+            if (nm.UnitAliases is { Count: > 0 }) obj["unitAliases"] = new JsonArray(nm.UnitAliases.Select(u => (JsonNode)u).ToArray());
             if (!string.IsNullOrWhiteSpace(nm.Placeholder)) obj["placeholder"] = nm.Placeholder;
             if (!string.IsNullOrWhiteSpace(nm.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(nm.ImagePath);
+            if (string.Equals(nm.ImagePosition, "below", StringComparison.OrdinalIgnoreCase)) obj["imagePosition"] = "below";
             if (!string.IsNullOrWhiteSpace(nm.Explanation)) obj["explanation"] = nm.Explanation;
             return obj;
         }

@@ -8,11 +8,13 @@
     if (!ctx.gradedStateMap.has(slide.id)) {
       const initRearr = (d.rowsHtml || []).map((row, rIdx) => {
         const cols = row.slice(1).map((html, offset) => ({ colIdx: offset + 1, html, raw: d.rowsRaw?.[rIdx]?.[offset + 1] ?? '' }));
-        const shuffled = d.mode === 'rearrange' ? MBY.helpers.deterministicShuffle(cols, `${slide.id}:r${rIdx}`, x => x.raw) : cols;
-        return [ { colIdx: 0, html: row[0], raw: d.rowsRaw?.[rIdx]?.[0] ?? '' }, ...shuffled ];
+        const shuffled = d.mode === 'rearrange'
+          ? MBY.helpers.shuffleArray(cols, d.shuffleBank !== false, x => x.raw)
+          : cols;
+        return [{ colIdx: 0, html: row[0], raw: d.rowsRaw?.[rIdx]?.[0] ?? '' }, ...shuffled];
       });
       ctx.gradedStateMap.set(slide.id, {
-        values: {}, bankPickedChipIdx: null, chipBySlot: {},
+        values: {}, fixValues: {}, bankPickedChipIdx: null, chipBySlot: {},
         selectedCells: new Set(), pickedNoError: false,
         rearrRows: initRearr, swapSrc: null,
         checked: false, isCorrect: null, overridden: false
@@ -27,27 +29,46 @@
       wrap.appendChild(titleEl);
     }
 
-    const specialByCell = new Map((d.specialCells || []).map(sc => [`${sc.rowIndex}:${sc.colIndex}`, sc]));
-    const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
-    const overrideBtn = mk('button', 'mby-override-btn hidden', 'Override: Mark Correct'); overrideBtn.type = 'button';
-    const feedback = mk('span');
+    const specialsByCell = new Map();
+    (d.specialCells || []).forEach(sc => {
+      const key = `${sc.rowIndex}:${sc.colIndex}`;
+      if (!specialsByCell.has(key)) specialsByCell.set(key, []);
+      specialsByCell.get(key).push(sc);
+    });
+    const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
+    const overrideBtn = mk('button', 'mby-override-btn hidden', 'Override'); overrideBtn.type = 'button';
+    const feedback = mk('span', 'mby-feedback-inline');
     const explanationBox = MBY.helpers.createExplanationBox(d.explanationHtml, st.checked, ctx);
 
     const blankInputs = new Map();
     const expectedEls = new Map();
     const bankChips = [];
     const spotButtons = new Map();
+    const fixInputs = new Map();
     let noErrorBtn = null;
     const rearrButtons = new Map();
+    const rowTrs = [];
     const correctionsBox = mk('div', 'mby-diff-corrections hidden');
 
     const blankSpecs = (d.specialCells || []).filter(sc => sc.isBlank && sc.answers?.length);
-    const bankItems = blankSpecs.map((sc, idx) => ({
-      idx,
-      label: sc.answers[0],
-      answers: sc.answers,
-      html: sc.primaryAnswerHtml || escapeHtml(sc.answers[0])
-    }));
+    const distractorRawList = Array.isArray(d.distractorsRaw) ? d.distractorsRaw : [];
+    const distractorHtmlList = Array.isArray(d.distractorsHtml) ? d.distractorsHtml : [];
+    const bankItems = [
+      ...blankSpecs.map((sc, idx) => ({
+        idx,
+        label: sc.answers[0],
+        answers: sc.answers,
+        html: sc.primaryAnswerHtml || escapeHtml(sc.answers[0]),
+        isDistractor: false
+      })),
+      ...distractorRawList.map((raw, dIdx) => ({
+        idx: blankSpecs.length + dIdx,
+        label: raw,
+        answers: [raw],
+        html: distractorHtmlList[dIdx] || escapeHtml(raw),
+        isDistractor: true
+      }))
+    ];
     const itemMatchesNorm = (bankItem, rawVal) => {
       const normVal = MBY.helpers.normalizeRecallAnswer(rawVal, d.caseSensitive);
       if (!normVal) return false;
@@ -55,7 +76,7 @@
     };
 
     if (d.mode === 'fill' && d.bank) {
-      const shuffledBank = MBY.helpers.deterministicShuffle(bankItems, `${slide.id}:bank`, x => x.label);
+      const shuffledBank = MBY.helpers.shuffleArray(bankItems, d.shuffleBank !== false, x => x.label);
       const bankRow = mk('div', 'mby-diff-bank');
       shuffledBank.forEach(item => {
         const chip = mk('button', 'mby-diff-bank-chip mby-draggable'); chip.type = 'button';
@@ -139,100 +160,170 @@
     thead.appendChild(headTr);
     tableEl.appendChild(thead);
 
+    const tbody = mk('tbody');
+    const setActiveRearrRow = (rowIndex) => {
+      tbody.classList.toggle('is-rearr-active', rowIndex !== null && rowIndex !== undefined);
+      rowTrs.forEach((tr, idx) => tr.classList.toggle('is-active-row', idx === rowIndex));
+    };
+
     const swapRearrCells = (r, c1, c2) => {
       const rowArr = st.rearrRows[r];
-      const tmp = rowArr[c1]; rowArr[c1] = rowArr[c2]; rowArr[c2] = tmp;
       const b1 = rearrButtons.get(`${r}:${c1}`), b2 = rearrButtons.get(`${r}:${c2}`);
-      if (b1 && b2) {
-        const tmpHtml = b1.innerHTML;
-        b1.innerHTML = b2.innerHTML;
-        b2.innerHTML = tmpHtml;
+      const performSwap = () => {
+        const tmp = rowArr[c1]; rowArr[c1] = rowArr[c2]; rowArr[c2] = tmp;
+        if (b1 && b2) {
+          const l1 = b1.querySelector('.mby-rearr-label'), l2 = b2.querySelector('.mby-rearr-label');
+          if (l1 && l2) {
+            const tmpHtml = l1.innerHTML;
+            l1.innerHTML = l2.innerHTML;
+            l2.innerHTML = tmpHtml;
+          }
+        }
+      };
+      if (b1 && b2 && MBY.helpers.flipAnimate) {
+        const r1 = b1.getBoundingClientRect(), r2 = b2.getBoundingClientRect();
+        performSwap();
+        const dx = r2.left - r1.left;
+        b1.style.transition = 'none'; b2.style.transition = 'none';
+        b1.style.transform = `translate3d(${dx}px, 0, 0)`;
+        b2.style.transform = `translate3d(${-dx}px, 0, 0)`;
+        requestAnimationFrame(() => {
+          b1.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+          b2.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+          b1.style.transform = ''; b2.style.transform = '';
+          setTimeout(() => { b1.style.transition = ''; b2.style.transition = ''; }, 240);
+        });
+      } else {
+        performSwap();
       }
       st.swapSrc = null;
       rearrButtons.forEach(b => b.classList.remove('swap-selected'));
+      setActiveRearrRow(null);
     };
 
-    const tbody = mk('tbody');
     const renderTableBody = () => {
       tbody.innerHTML = '';
-      blankInputs.clear(); expectedEls.clear(); spotButtons.clear(); rearrButtons.clear();
+      rowTrs.length = 0;
+      blankInputs.clear(); expectedEls.clear(); spotButtons.clear(); fixInputs.clear(); rearrButtons.clear();
       const rowCount = (d.rowsHtml || []).length;
       const fillPlaceholderAttr = d.placeholder ? ` placeholder="${escapeHtml(d.placeholder)}"` : '';
       for (let r = 0; r < rowCount; r++) {
         const tr = mk('tr');
+        rowTrs.push(tr);
         const cols = d.mode === 'rearrange' ? st.rearrRows[r] : (d.rowsHtml[r] || []).map((html, c) => ({ colIdx: c, html }));
         for (let c = 0; c < cols.length; c++) {
           const td = mk('td');
           if (d.alignments?.[c]) td.style.textAlign = d.alignments[c];
-          const spec = specialByCell.get(`${r}:${c}`);
+          const cellSpecials = specialsByCell.get(`${r}:${c}`) || [];
+          const blankCellSpecs = cellSpecials.filter(sc => sc.isBlank);
 
-          if (d.mode === 'fill' && spec && spec.isBlank) {
-            const sIdx = spec.slotIndex;
-            const cellHtml = (cols[c].html || '').replace(`MBYDIFFSLOT${sIdx}END`, `<span class="mby-blank-wrap"><input type="text" class="mby-blank-input" data-diff-slot="${sIdx}" autocomplete="off" spellcheck="false"${fillPlaceholderAttr} /><span class="mby-blank-expected hidden" data-diff-exp="${sIdx}"></span></span>`);
+          if (d.mode === 'fill' && blankCellSpecs.length > 0) {
+            let cellHtml = cols[c].html || '';
+            blankCellSpecs.forEach(sc => {
+              const sIdx = sc.slotIndex;
+              cellHtml = cellHtml.replace(
+                `MBYDIFFSLOT${sIdx}END`,
+                `<span class="mby-blank-wrap"><input type="text" class="mby-blank-input" data-diff-slot="${sIdx}" autocomplete="off" spellcheck="false"${fillPlaceholderAttr} /><span class="mby-blank-expected" data-diff-exp="${sIdx}"></span></span>`
+              );
+            });
             const host = mk('div'); host.innerHTML = cellHtml; ctx.renderMathIn(host);
-            const inp = host.querySelector('.mby-blank-input');
-            const expEl = host.querySelector('.mby-blank-expected');
-            if (inp) {
-              if (st.values[sIdx] !== undefined) inp.value = st.values[sIdx];
-              inp.addEventListener('input', () => {
-                st.values[sIdx] = inp.value;
-                delete st.chipBySlot[sIdx];
-                refreshBankUsed();
-              });
-              inp.addEventListener('click', () => {
-                if (d.bank && st.bankPickedChipIdx !== null) {
-                  applyBankChipToSlot(st.bankPickedChipIdx, sIdx, inp);
-                }
-              });
-              if (d.bank) {
-                MBY.helpers.bindDropTarget(inp, ['application/x-mby-diff-bank', 'text/plain'], e => {
-                  const rawChipId = e.dataTransfer?.getData('application/x-mby-diff-bank');
-                  if (rawChipId !== undefined && rawChipId !== '') {
-                    const chipIdx = Number(rawChipId);
-                    if (!Number.isNaN(chipIdx)) { applyBankChipToSlot(chipIdx, sIdx, inp); return; }
-                  }
-                  const droppedText = e.dataTransfer?.getData('text/plain');
-                  if (droppedText) {
-                    inp.value = droppedText;
-                    st.values[sIdx] = inp.value;
-                    delete st.chipBySlot[sIdx];
-                    refreshBankUsed();
+            blankCellSpecs.forEach(sc => {
+              const sIdx = sc.slotIndex;
+              const inp = host.querySelector(`.mby-blank-input[data-diff-slot="${sIdx}"]`);
+              const expEl = host.querySelector(`.mby-blank-expected[data-diff-exp="${sIdx}"]`);
+              if (inp) {
+                if (st.values[sIdx] !== undefined) inp.value = st.values[sIdx];
+                inp.addEventListener('input', () => {
+                  st.values[sIdx] = inp.value;
+                  delete st.chipBySlot[sIdx];
+                  refreshBankUsed();
+                });
+                inp.addEventListener('click', () => {
+                  if (d.bank && st.bankPickedChipIdx !== null) {
+                    applyBankChipToSlot(st.bankPickedChipIdx, sIdx, inp);
                   }
                 });
+                if (d.bank) {
+                  MBY.helpers.bindDropTarget(inp, ['application/x-mby-diff-bank', 'text/plain'], e => {
+                    const rawChipId = e.dataTransfer?.getData('application/x-mby-diff-bank');
+                    if (rawChipId !== undefined && rawChipId !== '') {
+                      const chipIdx = Number(rawChipId);
+                      if (!Number.isNaN(chipIdx)) { applyBankChipToSlot(chipIdx, sIdx, inp); return; }
+                    }
+                    const droppedText = e.dataTransfer?.getData('text/plain');
+                    if (droppedText) {
+                      inp.value = droppedText;
+                      st.values[sIdx] = inp.value;
+                      delete st.chipBySlot[sIdx];
+                      refreshBankUsed();
+                    }
+                  });
+                }
+                inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+                blankInputs.set(sIdx, inp);
               }
-              inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
-              blankInputs.set(sIdx, inp);
-            }
-            if (expEl) expectedEls.set(sIdx, expEl);
+              if (expEl) expectedEls.set(sIdx, expEl);
+            });
             td.appendChild(host);
           } else if (d.mode === 'spot-wrong' && c > 0) {
             const key = `${r}:${c}`;
+            const cellWrap = mk('div', 'mby-diff-spot-wrap');
             const btn = mk('button', 'mby-diff-cell-btn' + (st.selectedCells.has(key) ? ' selected' : ''));
             btn.type = 'button';
             btn.innerHTML = cols[c].html; ctx.renderMathIn(btn);
+            let fixInp = null;
+            if (d.requireFix) {
+              fixInp = mk('input', 'mby-diff-fix-input' + (st.selectedCells.has(key) ? '' : ' hidden'));
+              fixInp.type = 'text';
+              fixInp.placeholder = 'Type correction...';
+              fixInp.autocomplete = 'off';
+              fixInp.spellcheck = false;
+              if (st.fixValues[key] !== undefined) fixInp.value = st.fixValues[key];
+              fixInp.addEventListener('input', () => { st.fixValues[key] = fixInp.value; });
+              fixInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+              fixInputs.set(key, fixInp);
+            }
             btn.addEventListener('click', () => {
               st.pickedNoError = false;
               if (noErrorBtn) noErrorBtn.classList.remove('selected');
-              if (st.selectedCells.has(key)) { st.selectedCells.delete(key); btn.classList.remove('selected'); }
-              else { st.selectedCells.add(key); btn.classList.add('selected'); }
+              if (st.selectedCells.has(key)) {
+                st.selectedCells.delete(key);
+                btn.classList.remove('selected');
+                if (fixInp) fixInp.classList.add('hidden');
+              } else {
+                st.selectedCells.add(key);
+                btn.classList.add('selected');
+                if (fixInp) { fixInp.classList.remove('hidden'); fixInp.focus(); }
+              }
             });
             spotButtons.set(key, btn);
-            td.appendChild(btn);
+            cellWrap.appendChild(btn);
+            if (fixInp) cellWrap.appendChild(fixInp);
+            td.appendChild(cellWrap);
           } else if (d.mode === 'rearrange' && c > 0) {
             const key = `${r}:${c}`;
             const isSrc = st.swapSrc && st.swapSrc.r === r && st.swapSrc.c === c;
             const btn = mk('button', 'mby-diff-cell-btn mby-draggable' + (isSrc ? ' swap-selected' : ''));
             btn.type = 'button';
             btn.draggable = true;
-            btn.innerHTML = cols[c].html; ctx.renderMathIn(btn);
+            btn.title = 'Swap horizontally within this row';
+            const grip = mk('span', 'mby-rearr-grip', '↔');
+            const lbl = mk('span', 'mby-rearr-label');
+            lbl.innerHTML = cols[c].html; ctx.renderMathIn(lbl);
+            btn.appendChild(grip);
+            btn.appendChild(lbl);
             btn.addEventListener('dragstart', e => {
               if (e.dataTransfer) {
                 e.dataTransfer.setData('application/x-mby-diff-rearr', JSON.stringify({ r, c }));
                 e.dataTransfer.effectAllowed = 'move';
               }
               btn.classList.add('is-dragging');
+              setActiveRearrRow(r);
             });
-            btn.addEventListener('dragend', () => btn.classList.remove('is-dragging'));
+            btn.addEventListener('dragend', () => {
+              btn.classList.remove('is-dragging');
+              setActiveRearrRow(st.swapSrc ? st.swapSrc.r : null);
+            });
             MBY.helpers.bindDropTarget(btn, 'application/x-mby-diff-rearr', e => {
               try {
                 const src = JSON.parse(e.dataTransfer?.getData('application/x-mby-diff-rearr') || 'null');
@@ -243,9 +334,11 @@
               if (!st.swapSrc || st.swapSrc.r !== r) {
                 st.swapSrc = { r, c };
                 rearrButtons.forEach((b, k) => b.classList.toggle('swap-selected', k === key));
+                setActiveRearrRow(r);
               } else if (st.swapSrc.c === c) {
                 st.swapSrc = null;
                 btn.classList.remove('swap-selected');
+                setActiveRearrRow(null);
               } else {
                 swapRearrCells(r, st.swapSrc.c, c);
               }
@@ -270,7 +363,7 @@
     wrap.appendChild(correctionsBox);
 
     if (d.mode === 'spot-wrong' && d.allowNoError) {
-      noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No error in this table');
+      noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No Error');
       noErrorBtn.type = 'button';
       noErrorBtn.addEventListener('click', () => {
         st.pickedNoError = !st.pickedNoError;
@@ -278,12 +371,14 @@
         if (st.pickedNoError) {
           st.selectedCells.clear();
           spotButtons.forEach(b => b.classList.remove('selected'));
+          fixInputs.forEach(inp => inp.classList.add('hidden'));
         }
       });
     }
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
       st.values = {};
+      st.fixValues = {};
       st.bankPickedChipIdx = null;
       st.chipBySlot = {};
       st.selectedCells.clear();
@@ -291,12 +386,15 @@
       st.swapSrc = null;
       st.rearrRows = (d.rowsHtml || []).map((row, rIdx) => {
         const cols = row.slice(1).map((html, offset) => ({ colIdx: offset + 1, html, raw: d.rowsRaw?.[rIdx]?.[offset + 1] ?? '' }));
-        const shuffled = d.mode === 'rearrange' ? MBY.helpers.deterministicShuffle(cols, `${slide.id}:r${rIdx}`, x => x.raw) : cols;
+        const shuffled = d.mode === 'rearrange'
+          ? MBY.helpers.shuffleArray(cols, d.shuffleBank !== false, x => x.raw)
+          : cols;
         return [{ colIdx: 0, html: row[0], raw: d.rowsRaw?.[rIdx]?.[0] ?? '' }, ...shuffled];
       });
       st.checked = false;
       st.isCorrect = null;
       st.overridden = false;
+      setActiveRearrRow(null);
       wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
       correctionsBox.innerHTML = '';
       correctionsBox.classList.add('hidden');
@@ -311,7 +409,8 @@
           const [rStr, cStr] = key.split(':');
           const cell = st.rearrRows[Number(rStr)]?.[Number(cStr)];
           btn.classList.remove('correct', 'wrong', 'swap-selected');
-          if (cell) { btn.innerHTML = cell.html; ctx.renderMathIn(btn); }
+          const lbl = btn.querySelector('.mby-rearr-label');
+          if (cell && lbl) { lbl.innerHTML = cell.html; ctx.renderMathIn(lbl); }
         });
       } else {
         renderTableBody();
@@ -327,6 +426,7 @@
       wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
       correctionsBox.innerHTML = '';
       correctionsBox.classList.add('hidden');
+      setActiveRearrRow(null);
 
       if (d.mode === 'fill') {
         (d.specialCells || []).filter(sc => sc.isBlank).forEach(sc => {
@@ -335,15 +435,15 @@
           st.values[sIdx] = val;
           const verdict = MBY.helpers.evaluateRecallMatch(val, sc.answers || [], d.fuzzy, d.caseSensitive);
           if (inp) inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
-          if (verdict === 'exact') { inp?.classList.add('correct'); expEl?.classList.add('hidden'); }
-          else if (verdict === 'fuzzy') { inp?.classList.add('fuzzy-ok'); anyFuzzy = true; if (expEl) { expEl.innerHTML = 'Accepted: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(expEl); expEl.classList.remove('hidden'); } }
-          else { inp?.classList.add('wrong'); allOk = false; if (expEl) { expEl.innerHTML = 'Answer: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(expEl); expEl.classList.remove('hidden'); } }
+          if (verdict === 'exact') { inp?.classList.add('correct'); expEl?.classList.remove('is-shown'); }
+          else if (verdict === 'fuzzy') { inp?.classList.add('fuzzy-ok'); anyFuzzy = true; if (expEl) { expEl.innerHTML = 'Accepted: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(expEl); expEl.classList.add('is-shown'); } }
+          else { inp?.classList.add('wrong'); allOk = false; if (expEl) { expEl.innerHTML = 'Answer: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(expEl); expEl.classList.add('is-shown'); } }
           const rowLbl = ctx.htmlToPlainText(d.rowsHtml[sc.rowIndex]?.[0] || `Row ${sc.rowIndex + 1}`);
           const colLbl = ctx.htmlToPlainText(d.headersHtml[sc.colIndex] || `Col ${sc.colIndex + 1}`);
-          subResults.push({ subItemId: `cell-${sc.rowIndex}-${sc.colIndex}`, label: `${rowLbl} · ${colLbl}`, passed: verdict !== 'wrong', selectedValue: val });
+          subResults.push({ subItemId: `cell-${sc.rowIndex}-${sc.colIndex}-${sIdx}`, label: `${rowLbl} · ${colLbl}`, passed: verdict !== 'wrong', selectedValue: val });
         });
         overrideBtn.classList.toggle('hidden', allOk);
-        feedback.textContent = allOk ? (anyFuzzy ? 'Almost Correct!' : 'Correct!') : 'Review highlighted cells.';
+        feedback.textContent = allOk ? (anyFuzzy ? 'Almost Correct!' : 'Correct!') : '';
       } else if (d.mode === 'spot-wrong') {
         const errorCells = (d.specialCells || []).filter(sc => sc.isError);
         const fixItems = [];
@@ -360,15 +460,32 @@
           else noErrorBtn?.classList.remove('wrong', 'correct');
           spotButtons.forEach((btn, key) => {
             const picked = st.selectedCells.has(key);
-            const sc = specialByCell.get(key);
+            const sc = (specialsByCell.get(key) || []).find(x => x.isError);
+            const fixInp = fixInputs.get(key);
             btn.classList.remove('correct', 'wrong', 'missed-error');
+            fixInp?.classList.remove('correct', 'fuzzy-ok', 'wrong');
             if (sc && sc.isError) {
-              if (picked) btn.classList.add('correct');
-              else { btn.classList.add('missed-error'); allOk = false; }
+              let cellPassed = picked;
+              if (picked) {
+                if (d.requireFix && sc.corrections?.length) {
+                  const fixVal = fixInp ? fixInp.value : (st.fixValues[key] || '');
+                  st.fixValues[key] = fixVal;
+                  const fixVerdict = MBY.helpers.evaluateRecallMatch(fixVal, sc.corrections, d.fuzzy, d.caseSensitive);
+                  if (fixVerdict === 'exact') { btn.classList.add('correct'); fixInp?.classList.add('correct'); }
+                  else if (fixVerdict === 'fuzzy') { btn.classList.add('correct'); fixInp?.classList.add('fuzzy-ok'); anyFuzzy = true; }
+                  else { btn.classList.add('wrong'); fixInp?.classList.add('wrong'); cellPassed = false; allOk = false; }
+                } else {
+                  btn.classList.add('correct');
+                }
+              } else {
+                btn.classList.add('missed-error');
+                cellPassed = false;
+                allOk = false;
+              }
               if (sc.primaryCorrectionHtml) fixItems.push(sc);
               const rowLbl = ctx.htmlToPlainText(d.rowsHtml[sc.rowIndex]?.[0] || `Row ${sc.rowIndex + 1}`);
               const colLbl = ctx.htmlToPlainText(d.headersHtml[sc.colIndex] || `Col ${sc.colIndex + 1}`);
-              subResults.push({ subItemId: `err-${sc.rowIndex}-${sc.colIndex}`, label: `${rowLbl} · ${colLbl}`, passed: picked, selectedValue: picked ? 'flagged' : 'missed' });
+              subResults.push({ subItemId: `err-${sc.rowIndex}-${sc.colIndex}`, label: `${rowLbl} · ${colLbl}`, passed: cellPassed, selectedValue: picked ? (d.requireFix ? (st.fixValues[key] || 'flagged') : 'flagged') : 'missed' });
             } else if (picked) {
               btn.classList.add('wrong');
               allOk = false;
@@ -397,7 +514,8 @@
           correctionsBox.appendChild(ul);
           correctionsBox.classList.remove('hidden');
         }
-        feedback.textContent = allOk ? 'Correct!' : 'Review highlighted cells.';
+        overrideBtn.classList.toggle('hidden', allOk || !d.requireFix);
+        feedback.textContent = allOk ? (anyFuzzy ? 'Almost Correct!' : 'Correct!') : '';
       } else if (d.mode === 'rearrange') {
         for (let r = 0; r < (d.rowsRaw || []).length; r++) {
           for (let c = 1; c < (d.rowsRaw[r] || []).length; c++) {
@@ -418,7 +536,7 @@
             subResults.push({ subItemId: `cell-${r}-${c}`, label: `${rowLbl} · ${colLbl}`, passed: cellOk, selectedValue: currentVal });
           }
         }
-        feedback.textContent = allOk ? 'Correct!' : 'Review swapped cells.';
+        feedback.textContent = allOk ? 'Correct!' : '';
       }
 
       MBY.helpers.setFeedbackMessage(feedback, feedback.textContent, allOk);
@@ -434,6 +552,7 @@
     overrideBtn.addEventListener('click', () => {
       st.isCorrect = true; st.overridden = true;
       blankInputs.forEach(inp => { inp.classList.remove('wrong'); inp.classList.add('correct'); });
+      fixInputs.forEach(inp => { inp.classList.remove('wrong'); inp.classList.add('correct'); });
       if (m) m.isCorrect = true;
       feedback.textContent = 'Marked correct (self-override).';
       feedback.style.color = 'var(--ok)';
@@ -442,8 +561,8 @@
       if (onAnswered) onAnswered();
     });
 
-    const actionRowItems = noErrorBtn ? [noErrorBtn, checkBtn, overrideBtn, retryBtn, feedback] : [checkBtn, overrideBtn, retryBtn, feedback];
-    card.appendChild(mk('div', 'mby-card-body', null, [wrap, mk('div', 'mby-action-row', null, actionRowItems), explanationBox]));
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn, noErrorBtn });
+    card.appendChild(mk('div', 'mby-card-body', null, [wrap, feedback, explanationBox]));
     return card;
   }
 

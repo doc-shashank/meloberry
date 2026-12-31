@@ -28,11 +28,11 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
         new(
             Topic: "assertion-reason",
             CompactSignature: """
-                // Quiz spec: assertion-reason (auto-generates standard 4- or 5-option choices from canonical answer enum)
-                { id?:string, topic:"assertion-reason", data:{ assertion:string, reason:string, answer:"both-explain"|"both-no-explain"|"a-true-r-false"|"a-false-r-true"|"both-false", scheme?:"4opt"|"5opt", explanation?:string }, layoutOverrides?:Record<string,string> }
+                // Quiz spec: assertion-reason (auto-generates 4/5-option choices or uses customOptions[])
+                { id?:string, topic:"assertion-reason", data:{ assertion:string, reason:string, answer:string, scheme?:"4opt"|"5opt", imagePath?:string, customOptions?:[{code:string,label:string}], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "Standardized Assertion (A) & Reason (R) question without repetitive option boilerplate.",
+            Summary: "Standardized Assertion (A) & Reason (R) question with optional prompt image and custom exam-specific option sets.",
             DisallowUnmappedProperties: true,
             Fields:
             [
@@ -40,8 +40,10 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
                 SpecModuleHelpers.TopicField("assertion-reason"),
                 new("assertion", "string", true, "Assertion (A) statement Markdown/KaTeX."),
                 new("reason", "string", true, "Reason (R) statement Markdown/KaTeX."),
-                new("answer", "string", true, "Canonical answer enum.", ["both-explain", "both-no-explain", "a-true-r-false", "a-false-r-true", "both-false"]),
-                new("scheme", "string", false, "Option scheme (defaults to '5opt' when answer is 'both-false', else '4opt'; explicit '4opt' with 'both-false' fails lint).", ["4opt", "5opt"]),
+                new("answer", "string", true, "Canonical answer enum or matching customOptions[].code."),
+                new("scheme", "string", false, "Option scheme ('4opt'|'5opt'; ignored when customOptions is set).", ["4opt", "5opt"]),
+                new("imagePath", "string", false, "Optional prompt image path rendered above Assertion/Reason."),
+                new("customOptions", "array<{code,label}>", false, "Optional 2..6 custom exam-specific options overriding 4opt/5opt."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
@@ -62,13 +64,31 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
         if (!SpecModuleHelpers.TryDeserializePayload<AssertionReasonPayload>(pq, "Assertion-Reason", context, out var p)) return Task.CompletedTask;
         if (string.IsNullOrWhiteSpace(p.Assertion) || string.IsNullOrWhiteSpace(p.Reason))
             context.AddError("Lint.EmptyAssertionOrReason", pq.Id, "Assertion-Reason question requires non-empty Assertion (A) and Reason (R).");
-        if (!PayloadRules.IsValidAssertionReasonAnswer(p.Answer))
-            context.AddError("Lint.InvalidAssertionReasonAnswer", pq.Id, $"Invalid Assertion-Reason answer '{p.Answer}'. Allowed: {string.Join(", ", PayloadRules.AssertionReasonAnswers)}.");
-        if (!PayloadRules.IsValidAssertionReasonScheme(p.Scheme) ||
-            (string.Equals(p.Answer?.Trim(), "both-false", StringComparison.OrdinalIgnoreCase) &&
-             string.Equals(p.Scheme?.Trim(), "4opt", StringComparison.OrdinalIgnoreCase)))
+        if (p.CustomOptions is { Count: > 0 })
         {
-            context.AddError("Lint.InvalidAssertionReasonScheme", pq.Id, $"Invalid Assertion-Reason scheme '{p.Scheme}' for answer '{p.Answer}'. Use '5opt' when answer is 'both-false'.");
+            if (p.CustomOptions.Count < 2 || p.CustomOptions.Count > 6)
+                context.AddError("Lint.InvalidAssertionReasonOptions", pq.Id, "Assertion-Reason customOptions must contain between 2 and 6 options.");
+            var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var opt in p.CustomOptions)
+            {
+                if (opt is null || string.IsNullOrWhiteSpace(opt.Code) || string.IsNullOrWhiteSpace(opt.Label))
+                    context.AddError("Lint.InvalidAssertionReasonOptions", pq.Id, "Each custom option requires non-empty 'code' and 'label'.");
+                else if (!codes.Add(opt.Code.Trim()))
+                    context.AddError("Lint.InvalidAssertionReasonOptions", pq.Id, $"Duplicate custom option code '{opt.Code}'.");
+            }
+            if (!codes.Contains(p.Answer?.Trim() ?? string.Empty))
+                context.AddError("Lint.InvalidAssertionReasonAnswer", pq.Id, $"Assertion-Reason answer '{p.Answer}' does not match any code in customOptions.");
+        }
+        else
+        {
+            if (!PayloadRules.IsValidAssertionReasonAnswer(p.Answer))
+                context.AddError("Lint.InvalidAssertionReasonAnswer", pq.Id, $"Invalid Assertion-Reason answer '{p.Answer}'. Allowed: {string.Join(", ", PayloadRules.AssertionReasonAnswers)}.");
+            if (!PayloadRules.IsValidAssertionReasonScheme(p.Scheme) ||
+                (string.Equals(p.Answer?.Trim(), "both-false", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(p.Scheme?.Trim(), "4opt", StringComparison.OrdinalIgnoreCase)))
+            {
+                context.AddError("Lint.InvalidAssertionReasonScheme", pq.Id, $"Invalid Assertion-Reason scheme '{p.Scheme}' for answer '{p.Answer}'. Use '5opt' when answer is 'both-false'.");
+            }
         }
         return Task.CompletedTask;
     }

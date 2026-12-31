@@ -13,4 +13,6 @@
 .mby-zoom-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.12); color: #ffffff; font-weight: 700; cursor: pointer; }
 .mby-zoom-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: grab; }
 .mby-zoom-stage:active { cursor: grabbing; }
-.mby-zoom-img { max-width: 90vw; max-height: 82vh; object-fit: contain; user-select: none; transform-origin: center center; }
+.mby-zoom-target-wrap { position: relative; display: inline-flex; line-height: 0; transform-origin: center center; }
+.mby-zoom-img { max-width: 90vw; max-height: 82vh; object-fit: contain; user-select: none; display: block; }
+.mby-zoom-overlay-host { position: absolute; inset: 0; pointer-events: none; }

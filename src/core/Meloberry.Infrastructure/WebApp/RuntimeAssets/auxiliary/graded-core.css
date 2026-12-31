@@ -1,7 +1,22 @@
 .mby-prompt-media { margin-bottom: 16px; }
+.mby-card-edge-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 0 var(--card-padding, 32px); }
+.mby-card-edge-bar > .mby-type-tab { margin-left: 0; }
+.mby-card-edge-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-left: auto; }
+.mby-card-edge-top { display: flex; align-items: stretch; gap: 6px; }
+.mby-card-edge-sub { display: flex; align-items: center; gap: 6px; }
+.mby-edge-badge-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 14px; font-size: var(--type-tab-font-size, 11px); font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid var(--border); border-top: none; border-radius: 0 0 10px 10px; cursor: pointer; user-select: none; transition: background 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease; }
+.mby-edge-check-btn { background: var(--check-btn-bg, var(--accent)); border-color: var(--check-btn-bg, var(--accent)); color: #ffffff; }
+.mby-edge-check-btn:hover { filter: brightness(1.06); }
+.mby-edge-noerr-btn { background: var(--bg); color: var(--text); }
+.mby-edge-noerr-btn.selected { background: var(--select-soft); border-color: var(--select); color: var(--select); }
+.mby-edge-noerr-btn.correct { background: rgba(25, 135, 84, 0.14); border-color: var(--ok); color: var(--ok); }
+.mby-edge-noerr-btn.wrong { background: rgba(220, 53, 69, 0.14); border-color: var(--bad); color: var(--bad); }
+.mby-edge-slide-btn { padding: 4px 11px !important; font-size: 11px !important; font-weight: 750 !important; border-radius: 8px !important; animation: mbySlideDownFade 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes mbySlideDownFade { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+html[data-grading-mode="deferred"] .mby-edge-check-btn { display: none !important; }
 .mby-action-row { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .mby-check-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 18px; border-radius: var(--action-btn-radius, 10px); border: 1px solid var(--check-btn-bg, var(--accent)); background: var(--check-btn-bg, var(--accent)); color: #ffffff; font-weight: 600; cursor: pointer; user-select: none; }
-.mby-explanation-box { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--explanation-accent, var(--accent)); background: var(--bg); font-size: var(--explanation-size, 15px); line-height: 1.5; }
+.mby-explanation-box { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--explanation-accent, var(--accent)); background: var(--bg); font-size: var(--explanation-size, 15px); line-height: 1.5; animation: mbySlideDownFade 200ms ease; }
 .mby-explanation-title { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--explanation-accent, var(--accent)); margin-bottom: 6px; }
 .mby-override-btn { padding: 7px 13px; border-radius: var(--action-btn-radius, 9px); border: 1.5px solid var(--ok); background: rgba(25, 135, 84, 0.1); color: var(--ok); font-size: 13px; font-weight: 700; cursor: pointer; }
 .mby-mech-badge { min-width: 26px; height: 26px; border-radius: 8px; background: var(--mech-badge-bg, var(--accent-soft)); color: var(--mech-badge-color, var(--accent)); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }

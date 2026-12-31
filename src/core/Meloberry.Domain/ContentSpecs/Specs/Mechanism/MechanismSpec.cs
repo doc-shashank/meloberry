@@ -15,7 +15,10 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
     public sealed record MechanismPayload(
         string? Title,
         IReadOnlyList<MechanismStep> Steps,
-        string? Explanation);
+        string? Explanation,
+        string? ImagePath = null,
+        bool ShowTargetCount = false,
+        bool ShuffleBank = true);
 }
 
 namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
@@ -31,6 +34,16 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
         public bool IsCompositeQuestion => true;
         public long EasyCeilingMs => 35_000;
         public long HardFloorMs => 180_000;
+
+        public void CollectQuestionAssets(Question question, List<string> assets)
+        {
+            if (question is PayloadQuestion pq &&
+                PayloadCodec.TryDeserialize<MechanismPayload>(pq.PayloadJson, out var mp) &&
+                !string.IsNullOrWhiteSpace(mp?.ImagePath))
+            {
+                assets.Add(mp.ImagePath);
+            }
+        }
 
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
@@ -77,6 +90,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
 
             var obj = new JsonObject();
             if (!string.IsNullOrWhiteSpace(mp.Title)) obj["title"] = mp.Title;
+            if (!string.IsNullOrWhiteSpace(mp.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(mp.ImagePath);
+            if (mp.ShowTargetCount) obj["showTargetCount"] = true;
+            if (!mp.ShuffleBank) obj["shuffleBank"] = false;
             var steps = new JsonArray();
             foreach (var st in mp.Steps ?? [])
             {
@@ -96,6 +112,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
             PayloadCodec.TryDeserialize<MechanismPayload>(payloadJson, out var mp) &&
             mp is not null &&
             mp.Steps is { Count: >= 2 } &&
-            mp.Steps.All(s => s is not null && !string.IsNullOrWhiteSpace(s.Text));
+            mp.Steps.All(s => s is not null && !string.IsNullOrWhiteSpace(s.Text)) &&
+            isSafeRelativeAssetPath(mp.ImagePath);
     }
 }

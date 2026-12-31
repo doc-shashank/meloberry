@@ -473,7 +473,8 @@ public sealed class WorkspaceSessionDbStore
             m.IsMultiCorrect,
             m.ImagePath,
             m.Explanation,
-            m.Options.Select(o => new PersistedMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList())),
+            m.Options.Select(o => new PersistedMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect, o.Explanation)).ToList(),
+            m.ShuffleOptions)),
         FlashcardQuestion f => PayloadCodec.Serialize(new PersistedFlashcardPayload(
             new PersistedFlashcardSide(f.Front.Text, f.Front.ImagePath, f.Front.Position, f.Front.IsPositionExplicit),
             new PersistedFlashcardSide(f.Back.Text, f.Back.ImagePath, f.Back.Position, f.Back.IsPositionExplicit))),
@@ -597,9 +598,9 @@ public sealed class WorkspaceSessionDbStore
         if (!PayloadCodec.TryDeserialize<PersistedMcqPayload>(payloadJson, out var p) || p is null)
             throw new InvalidDataException($"Malformed persisted MCQ payload on question '{qid}'.");
         var opts = (p.Options ?? [])
-            .Select(o => McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect))
+            .Select(o => McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect, o.Explanation))
             .ToList();
-        return McqQuestion.Rehydrate(qid, cid, idx, p.Text ?? string.Empty, p.MaxOptions, p.IsMultiCorrect, opts, ov, p.ImagePath, p.Explanation, refKey);
+        return McqQuestion.Rehydrate(qid, cid, idx, p.Text ?? string.Empty, p.MaxOptions, p.IsMultiCorrect, opts, ov, p.ImagePath, p.Explanation, refKey, p.ShuffleOptions);
     }
 
     private static FlashcardQuestion RehydrateFlashcardRow(
@@ -644,8 +645,8 @@ public sealed class WorkspaceSessionDbStore
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private sealed record PersistedMcqOption(int Index, string? Text, string? ImagePath, bool IsCorrect);
-    private sealed record PersistedMcqPayload(string? Text, int MaxOptions, bool IsMultiCorrect, string? ImagePath, string? Explanation, List<PersistedMcqOption>? Options);
+    private sealed record PersistedMcqOption(int Index, string? Text, string? ImagePath, bool IsCorrect, string? Explanation = null);
+    private sealed record PersistedMcqPayload(string? Text, int MaxOptions, bool IsMultiCorrect, string? ImagePath, string? Explanation, List<PersistedMcqOption>? Options, bool ShuffleOptions = false);
     private sealed record PersistedFlashcardSide(string? Text, string? ImagePath, MediaPosition Position, bool IsPositionExplicit);
     private sealed record PersistedFlashcardPayload(PersistedFlashcardSide Front, PersistedFlashcardSide Back);
 }

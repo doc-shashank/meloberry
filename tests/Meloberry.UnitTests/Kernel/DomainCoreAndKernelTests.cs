@@ -117,8 +117,8 @@ public sealed class DomainAndOrderingTests
         var profile = LayoutProfile.CreateDefault("mcq").Value;
         Assert.Equal("840", profile.GetValue("cardMaxWidthPx"));
         Assert.Equal("Layout.OutOfBounds", profile.SetProperty("cardMaxWidthPx", "5000").Error!.Code);
-        Assert.Equal("Layout.OutOfBounds", profile.SetProperty("optionColumns", "3").Error!.Code);
-        Assert.Equal("2", profile.SetProperty("optionColumns", "2").Value);
+        Assert.Equal("Layout.OutOfBounds", profile.SetProperty("optionGapPx", "999").Error!.Code);
+        Assert.Equal("16", profile.SetProperty("optionGapPx", "16").Value);
     }
 
     [Fact]

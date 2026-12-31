@@ -4,7 +4,7 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs;
 
-public sealed record JsonMcqOptionSpec(int Index, string? Text, string? ImagePath, bool IsCorrect);
+public sealed record JsonMcqOptionSpec(int Index, string? Text, string? ImagePath, bool IsCorrect, string? Explanation = null);
 public sealed record JsonFlashcardSideSpec(string? Text, string? ImagePath, string? TextPosition);
 
 public sealed record JsonQuestionSpec(
@@ -21,7 +21,8 @@ public sealed record JsonQuestionSpec(
     string? Ref = null,
     string? PayloadJson = null,
     SourceCitation? SourceCitation = null,
-    int StageIndex = 0);
+    int StageIndex = 0,
+    bool ShuffleOptions = false);
 
 public sealed record DeclarativeArticleBlockSpec(
     string Kind,

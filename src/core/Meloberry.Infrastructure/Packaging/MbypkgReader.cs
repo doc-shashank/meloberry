@@ -1140,7 +1140,7 @@ internal static class MbypkgReader
                         return new Error("Package.InvalidWorkspace", $"Invalid MCQ option index {o.Index} on '{q.Id}'.", ErrorType.Validation);
                     if (!IsSafeRelativeAssetPath(o.ImagePath, storageDir))
                         return new Error("Package.InvalidWorkspace", $"Unsafe option imagePath '{o.ImagePath}'.", ErrorType.Validation);
-                    opts.Add(McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect));
+                    opts.Add(McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect, o.Explanation));
                 }
 
                 if (q.MaxOptions is < 2 or > 26)
@@ -1148,7 +1148,7 @@ internal static class MbypkgReader
 
                 questions.Add(McqQuestion.Rehydrate(q.Id, dto.Id, q.Index, q.PromptText ?? string.Empty,
                     q.MaxOptions, q.IsMultiCorrect, opts, ovRes.Value,
-                    q.PromptImagePath, q.Explanation, qRefRes.Value));
+                    q.PromptImagePath, q.Explanation, qRefRes.Value, q.ShuffleOptions));
             }
             else if (parsedQType == QuestionType.Flashcard)
             {

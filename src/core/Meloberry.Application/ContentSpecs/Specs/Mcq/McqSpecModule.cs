@@ -28,20 +28,21 @@ public sealed class McqSpecModule : IContentSpecModule
                 new("index", "integer", false, "Optional 1-based option slot index (auto-assigned if omitted).", null, null, null, 1, 26),
                 new("text", "string", false, "Option Markdown/KaTeX text (provide text and/or imagePath)."),
                 new("imagePath", "string", false, "Optional option image path (provide text and/or imagePath)."),
-                new("isCorrect", "boolean", false, "Marks this option as a correct answer (default false).")
+                new("isCorrect", "boolean", false, "Marks this option as a correct answer (default false)."),
+                new("explanation", "string", false, "Optional per-option explanation shown inline after grading.")
             ]
         };
-    public string AuthoringHint => "Provide prompt text and/or imagePath, 2..26 options [{text?, imagePath?, isCorrect}], optional isMultiCorrect, maxOptions, and explanation.";
+    public string AuthoringHint => "Provide prompt text and/or imagePath, 2..26 options [{text?, imagePath?, isCorrect, explanation?}], optional isMultiCorrect, shuffleOptions, maxOptions, and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "mcq",
             CompactSignature: """
                 // Quiz spec: mcq (options: 2..26, >=1 isCorrect; stem requires text and/or imagePath)
-                { id?:string, topic:"mcq", data:{ text?:string, imagePath?:string, explanation?:string, isMultiCorrect?:bool, maxOptions?:2..26, options:[{index?:int,text?:string,imagePath?:string,isCorrect?:bool}] }, layoutOverrides?:Record<string,string> }
+                { id?:string, topic:"mcq", data:{ text?:string, imagePath?:string, explanation?:string, isMultiCorrect?:bool, shuffleOptions?:bool, maxOptions?:2..26, options:[{index?:int,text?:string,imagePath?:string,isCorrect?:bool,explanation?:string}] }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz or caseStudy specs[]",
-            Summary: "MCQ question with optional image & explanation.",
+            Summary: "MCQ question with optional image, per-option explanations, and author-controlled option shuffling.",
             DisallowUnmappedProperties: true,
             Fields:
             [
@@ -51,8 +52,9 @@ public sealed class McqSpecModule : IContentSpecModule
                 new("imagePath", "string", false, "Optional prompt image (provide text and/or imagePath)."),
                 new("explanation", "string", false, "Optional explanation Markdown."),
                 new("isMultiCorrect", "boolean", false, "Multiple correct answers (default false)."),
+                new("shuffleOptions", "boolean", false, "Shuffle options on each WebApp opening (default false)."),
                 new("maxOptions", "integer", false, "Option slot cap (2..26, default 4; auto-expands up to 26 when omitted and >4 options provided).", null, null, null, 2, 26),
-                new("options", "array<mcqOption>", true, "2..26 options with text/imagePath + isCorrect."),
+                new("options", "array<mcqOption>", true, "2..26 options with text/imagePath + isCorrect + optional explanation."),
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
             Example: new

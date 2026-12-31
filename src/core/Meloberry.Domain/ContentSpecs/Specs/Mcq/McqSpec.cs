@@ -26,7 +26,10 @@ public sealed class McqSpecDescriptor : IContentSpecDescriptor
         if (question is not McqQuestion mcq) yield break;
         if (!string.IsNullOrWhiteSpace(mcq.Text)) yield return mcq.Text;
         foreach (var opt in mcq.Options)
+        {
             if (!string.IsNullOrWhiteSpace(opt.Text)) yield return opt.Text;
+            if (!string.IsNullOrWhiteSpace(opt.Explanation)) yield return opt.Explanation;
+        }
         if (!string.IsNullOrWhiteSpace(mcq.Explanation)) yield return mcq.Explanation;
     }
 
@@ -66,6 +69,7 @@ public sealed class McqSpecDescriptor : IContentSpecDescriptor
         if (!string.IsNullOrWhiteSpace(mcq.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(mcq.ImagePath);
         if (!string.IsNullOrWhiteSpace(mcq.Explanation)) obj["explanation"] = mcq.Explanation;
         if (mcq.IsMultiCorrect) obj["isMultiCorrect"] = true;
+        if (mcq.ShuffleOptions) obj["shuffleOptions"] = true;
         if (mcq.MaxOptions != McqQuestion.DefaultMaxOptions) obj["maxOptions"] = mcq.MaxOptions;
         var opts = new JsonArray();
         foreach (var o in mcq.Options.OrderBy(x => x.Index))
@@ -73,6 +77,7 @@ public sealed class McqSpecDescriptor : IContentSpecDescriptor
             var optObj = new JsonObject { ["index"] = o.Index };
             if (!string.IsNullOrWhiteSpace(o.Text)) optObj["text"] = o.Text;
             if (!string.IsNullOrWhiteSpace(o.ImagePath)) optObj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(o.ImagePath);
+            if (!string.IsNullOrWhiteSpace(o.Explanation)) optObj["explanation"] = o.Explanation;
             optObj["isCorrect"] = o.IsCorrect;
             opts.Add(optObj);
         }

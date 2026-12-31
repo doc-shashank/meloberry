@@ -5,11 +5,12 @@
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'mechanism'));
 
     if (!ctx.gradedStateMap.has(slide.id)) {
-      const shuffled = MBY.helpers.deterministicShuffle(mech.steps || [], `${slide.id}:mech`, s => String(s.stepId));
+      const shuffled = MBY.helpers.shuffleArray(mech.steps || [], mech.shuffleBank !== false, s => String(s.stepId));
       ctx.gradedStateMap.set(slide.id, { bankIds: shuffled.map(s => s.stepId), placedIds: [], checked: false, isCorrect: null });
     }
     const st = ctx.gradedStateMap.get(slide.id);
     const stepById = new Map((mech.steps || []).map(s => [s.stepId, s]));
+    const targetCount = (mech.steps || []).filter(s => !s.isDistractor).length;
 
     const layout = mk('div', 'mby-mech-layout');
     if (mech.titleHtml) {
@@ -17,12 +18,15 @@
       titleEl.innerHTML = mech.titleHtml; ctx.renderMathIn(titleEl);
       layout.appendChild(titleEl);
     }
+    if (mech.imagePath) {
+      layout.appendChild(ctx.makeZoomImg(mech.imagePath, ctx.htmlToPlainText(mech.titleHtml) || 'Mechanism diagram'));
+    }
 
     const bankEl = mk('div', 'mby-mech-bank');
     const seqEl = mk('div', 'mby-mech-seq');
     const canonicalBox = mk('div', 'mby-mech-canonical hidden');
-    const checkBtn = mk('button', 'mby-check-btn', 'Check Sequence'); checkBtn.type = 'button';
-    const feedback = mk('span');
+    const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
+    const feedback = mk('span', 'mby-feedback-inline');
     const explanationBox = MBY.helpers.createExplanationBox(mech.explanationHtml, st.checked, ctx);
 
     const animateSeqUpdate = mutateFn => {
@@ -212,12 +216,12 @@
     renderZones();
     layout.appendChild(mk('div', 'mby-mech-section-label', 'Available Steps'));
     layout.appendChild(bankEl);
-    layout.appendChild(mk('div', 'mby-mech-section-label', 'Your Sequence'));
+    layout.appendChild(mk('div', 'mby-mech-section-label', mech.showTargetCount ? `Your Sequence (${targetCount} steps expected)` : 'Your Sequence'));
     layout.appendChild(seqEl);
     layout.appendChild(canonicalBox);
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
-      const reshuffled = MBY.helpers.deterministicShuffle(mech.steps || [], `${slide.id}:mech`, s => String(s.stepId));
+      const reshuffled = MBY.helpers.shuffleArray(mech.steps || [], mech.shuffleBank !== false, s => String(s.stepId));
       st.bankIds = reshuffled.map(s => s.stepId);
       st.placedIds = [];
       st.checked = false;
@@ -263,7 +267,7 @@
       }
 
       if (!allOk) {
-        canonicalBox.innerHTML = '<strong>Canonical Order:</strong>';
+        canonicalBox.innerHTML = '<strong>Correct Order:</strong>';
         const ol = mk('ol');
         canonicalSteps.forEach(cs => { const li = mk('li'); li.innerHTML = cs.html; ctx.renderMathIn(li); ol.appendChild(li); });
         canonicalBox.appendChild(ol);
@@ -275,14 +279,15 @@
       st.checked = true; st.isCorrect = allOk;
       if (m) m.subItemResults = subResults;
       MBY.helpers.recordGradeAttempt(m, allOk);
-      MBY.helpers.setFeedbackMessage(feedback, allOk ? 'Sequence correct!' : 'Review highlighted steps.', allOk);
+      MBY.helpers.setFeedbackMessage(feedback, allOk ? 'Sequence correct!' : '', allOk);
       retryBtn.classList.remove('hidden');
       if (explanationBox) explanationBox.classList.remove('hidden');
       if (onAnswered) onAnswered();
       requestAnimationFrame(ctx.updateScrollDownHint);
     });
 
-    card.appendChild(mk('div', 'mby-card-body', null, [layout, mk('div', 'mby-action-row', null, [checkBtn, retryBtn, feedback]), explanationBox]));
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
+    card.appendChild(mk('div', 'mby-card-body', null, [layout, feedback, explanationBox]));
     return card;
   }
 

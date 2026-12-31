@@ -92,13 +92,15 @@ internal sealed record QuestionPackageDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceWorkspaceId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceQuestionId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceRefKey = null,
-    int StageIndex = 0);
+    int StageIndex = 0,
+    bool ShuffleOptions = false);
 
 internal sealed record OptionPackageDto(
     int Index,
     string? Text,
     string? ImagePath,
-    bool IsCorrect);
+    bool IsCorrect,
+    string? Explanation = null);
 
 internal sealed record SidePackageDto(
     string? Text,
