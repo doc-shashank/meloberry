@@ -10,7 +10,7 @@
     const stmtEl = mk('div', 'mby-spot-statement');
     const chipByIdx = new Map();
     const fixRow = mk('div', 'mby-fix-input-row hidden');
-    const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
+    const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
 
     function rebuildFixInputs() {
       if (!se.requireFix) return;
@@ -142,8 +142,9 @@
 
     checkBtn.addEventListener('click', () => runGrade(false));
     ctx.questionGraders?.set(slide.id, runGrade);
-    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn, noErrorBtn });
-    card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, stmtEl, fixRow, explanationBox]));
+    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn });
+    const noErrorRow = noErrorBtn ? mk('div', 'mby-no-error-row', null, [noErrorBtn]) : null;
+    card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, stmtEl, noErrorRow, fixRow, explanationBox]));
     return card;
   }
 

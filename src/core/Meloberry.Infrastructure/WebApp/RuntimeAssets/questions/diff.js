@@ -366,7 +366,6 @@
     tableEl.appendChild(tbody);
     scroll.appendChild(tableEl);
     wrap.appendChild(scroll);
-    wrap.appendChild(correctionsBox);
 
     if (d.mode === 'spot-wrong' && d.allowNoError) {
       noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No Error');
@@ -381,7 +380,9 @@
         }
         ctx.refreshBottomQuestionStrip?.();
       });
+      wrap.appendChild(mk('div', 'mby-no-error-row', null, [noErrorBtn]));
     }
+    wrap.appendChild(correctionsBox);
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
       st.values = {};
@@ -589,7 +590,7 @@
       ctx.notifyProgressChanged?.();
     });
 
-    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn, noErrorBtn });
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn });
     card.appendChild(mk('div', 'mby-card-body', null, [wrap, feedback, explanationBox]));
     return card;
   }

@@ -945,15 +945,44 @@
       }
     }
 
-    function appendGradedFooter(body, checkBtn, extraNodes) {
-      const row = tagZone(mk('div', 'mby-action-row', null, [checkBtn, ...(extraNodes || [])]), 'action-bar');
-      body.appendChild(row);
+    function mountGradedEdgeActions(targetCard, targetBody, checkBtn, opts) {
+      const { showRetry = false, showOverride = false, inlineNodes = [] } = opts || {};
+      let headerRow = targetCard.querySelector(':scope > .mby-card-edge-bar');
+      const existingTab = targetCard.querySelector(':scope > .mby-type-tab');
+      if (!headerRow) {
+        headerRow = mk('div', 'mby-card-edge-bar');
+        if (existingTab) {
+          existingTab.replaceWith(headerRow);
+          headerRow.appendChild(existingTab);
+        } else {
+          targetCard.prepend(headerRow);
+        }
+      }
+      const actions = tagZone(mk('div', 'mby-card-edge-actions'), 'action-bar');
+      if (showOverride) {
+        const ovBtn = mk('button', 'mby-override-btn mby-edge-badge-btn mby-edge-override-btn', 'Override');
+        ovBtn.type = 'button';
+        actions.appendChild(ovBtn);
+      }
+      if (showRetry) {
+        const retryBtn = mk('button', 'mby-retry-btn mby-edge-badge-btn mby-edge-retry-btn', 'Retry');
+        retryBtn.type = 'button';
+        actions.appendChild(retryBtn);
+      }
+      if (checkBtn) {
+        checkBtn.type = 'button';
+        checkBtn.textContent = 'Check';
+        checkBtn.classList.add('mby-edge-badge-btn', 'mby-edge-check-btn');
+        actions.appendChild(checkBtn);
+      }
+      headerRow.appendChild(actions);
+      inlineNodes.forEach(n => { if (n) targetBody.appendChild(n); });
       if (activeComponentId === 'mcq' || showPreviewExplanation) {
         const exp = tagZone(mk('div', 'mby-explanation-box', null, [
           mk('div', 'mby-explanation-title', 'Explanation'),
           mk('div', null, 'The proximal convoluted tubule (PCT) reabsorbs approximately 65% of filtered sodium and water iso-osmotically via Na+/H+ exchange and Na+/glucose cotransport.')
         ]), 'explanation-box');
-        body.appendChild(exp);
+        targetBody.appendChild(exp);
       }
     }
 
@@ -1162,11 +1191,11 @@
           btn.addEventListener('click', () => { previewMcqSelected.clear(); previewMcqSelected.add(opt.idx); previewMcqChecked = false; renderPreview(); });
           grid.appendChild(btn);
         });
-        const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
+        const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
         checkBtn.addEventListener('click', () => { previewMcqChecked = !previewMcqChecked; renderPreview(); });
         const fb = mk('span'); if (previewMcqChecked) renderMcqFeedback(fb, previewMcqSelected.has(1));
         body.appendChild(grid);
-        appendGradedFooter(body, checkBtn, [fb]);
+        mountGradedEdgeActions(card, body, checkBtn, { showRetry: previewMcqChecked, inlineNodes: previewMcqChecked ? [fb] : [] });
       } else if (comp.id === 'fill-blank') {
         card.appendChild(tagZone(createUpperTab('FILL IN THE BLANK'), 'type-tab'));
         const prompt = tagZone(mk('div', 'mby-blank-prompt'), 'heading');
@@ -1178,7 +1207,7 @@
         prompt.appendChild(wrap2);
         prompt.append(' valve opens for ejection.');
         body.appendChild(prompt);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation, showOverride: showPreviewExplanation });
       } else if (comp.id === 'assertion-reason') {
         card.appendChild(tagZone(createUpperTab('ASSERTION-REASON'), 'type-tab'));
         body.appendChild(tagZone(mk('div', 'mby-ar-stack', null, [
@@ -1193,7 +1222,7 @@
           grid.appendChild(btn);
         });
         body.appendChild(grid);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation });
       } else if (comp.id === 'spot-error') {
         card.appendChild(tagZone(createUpperTab('SPOT THE ERROR'), 'type-tab'));
         const stmt = tagZone(mk('div', 'mby-spot-statement'), 'heading');
@@ -1209,10 +1238,11 @@
           }
         });
         body.appendChild(stmt);
-        const noErrBtn = tagZone(mk('button', 'mby-no-error-btn' + (previewSpotNoError ? ' selected' : ''), 'No Error in Statement'), 'error-chip');
+        const noErrBtn = tagZone(mk('button', 'mby-no-error-btn' + (previewSpotNoError ? ' selected' : ''), 'No Error'), 'error-chip');
         noErrBtn.type = 'button';
         noErrBtn.addEventListener('click', () => { previewSpotNoError = !previewSpotNoError; renderPreview(); });
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'), [noErrBtn]);
+        body.appendChild(mk('div', 'mby-no-error-row', null, [noErrBtn]));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation });
       } else if (comp.id === 'diff') {
         card.appendChild(tagZone(createUpperTab('DIFFERENTIATION'), 'type-tab'));
         const wrap = mk('div', 'mby-diff-wrap');
@@ -1228,7 +1258,7 @@
         scroll.appendChild(tbl); wrap.appendChild(scroll);
         wrap.appendChild(tagZone(mk('div', 'mby-diff-bank', null, [mk('button', 'mby-diff-bank-chip selected', 'Norepinephrine'), mk('button', 'mby-diff-bank-chip', 'Dopamine')]), 'diff-bank'));
         body.appendChild(wrap);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation, showOverride: showPreviewExplanation });
       } else if (comp.id === 'mechanism') {
         card.appendChild(tagZone(createUpperTab('MECHANISM'), 'type-tab'));
         const layout = mk('div', 'mby-mech-layout');
@@ -1253,7 +1283,7 @@
         });
         layout.appendChild(seq);
         body.appendChild(layout);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Sequence'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation });
       } else if (comp.id === 'relabel') {
         card.appendChild(tagZone(createUpperTab('RELABEL'), 'type-tab'));
         const layout = mk('div', 'mby-relabel-layout');
@@ -1286,7 +1316,7 @@
           mk('button', 'mby-relabel-bank-chip', 'Loop of Henle')
         ]), 'relabel-bank'));
         body.appendChild(layout);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation, showOverride: showPreviewExplanation });
       } else if (comp.id === 'classify') {
         card.appendChild(tagZone(createUpperTab('CLASSIFICATION'), 'type-tab'));
         const wrap = mk('div', 'mby-classify-wrap');
@@ -1302,7 +1332,7 @@
         });
         wrap.appendChild(buckets);
         body.appendChild(wrap);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation });
       } else if (comp.id === 'match') {
         card.appendChild(tagZone(createUpperTab('MATCHING'), 'type-tab'));
         const wrap = mk('div', 'mby-match-wrap');
@@ -1321,7 +1351,7 @@
           mk('button', 'mby-match-chip', 'Parasympathetic viscera')
         ]), 'match-bank'));
         body.appendChild(wrap);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation });
       } else if (comp.id === 'numeric') {
         card.appendChild(tagZone(createUpperTab('NUMERIC'), 'type-tab'));
         body.appendChild(tagZone(mk('div', 'mby-prompt', 'Calculate Mean Arterial Pressure (MAP) for a blood pressure of 120/80 mmHg.'), 'heading'));
@@ -1330,7 +1360,7 @@
           tagZone(mk('span', 'mby-numeric-unit', 'mmHg'), 'numeric-unit')
         ]);
         body.appendChild(row);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
+        mountGradedEdgeActions(card, body, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation });
       } else if (comp.id === 'case') {
         card.appendChild(tagZone(createUpperTab('CASE STUDY'), 'type-tab'));
         const caseLayout = mk('div', 'mby-case-layout has-split');
@@ -1348,23 +1378,25 @@
           tabs.appendChild(tb);
         });
         mainCol.appendChild(tabs);
-        const subCard = mk('div', 'mby-card');
+        const subCard = mk('div', 'mby-card', null, [tagZone(createUpperTab(previewCasePart === 0 ? 'MCQ' : 'NUMERIC'), 'type-tab')]);
+        const subBody = mk('div', 'mby-card-body');
         if (previewCasePart === 0) {
-          subCard.appendChild(tagZone(mk('div', 'mby-prompt', 'Which compensatory hormone is elevated first in response to reduced renal perfusion?'), 'heading'));
+          subBody.appendChild(tagZone(mk('div', 'mby-prompt', 'Which compensatory hormone is elevated first in response to reduced renal perfusion?'), 'heading'));
           const subGrid = mk('div', 'mby-options-grid');
           ['A. Renin', 'B. Calcitonin', 'C. Erythropoietin'].forEach((optTxt, i) => {
             const ob = mk('button', 'mby-option-btn' + (i === 0 ? ' selected' : ''), optTxt);
             ob.type = 'button';
             subGrid.appendChild(ob);
           });
-          subCard.appendChild(subGrid);
+          subBody.appendChild(subGrid);
         } else {
-          subCard.appendChild(tagZone(mk('div', 'mby-prompt', 'If stroke volume is 55 mL and heart rate is 90 bpm, what is cardiac output (L/min)?'), 'heading'));
+          subBody.appendChild(tagZone(mk('div', 'mby-prompt', 'If stroke volume is 55 mL and heart rate is 90 bpm, what is cardiac output (L/min)?'), 'heading'));
         }
+        mountGradedEdgeActions(subCard, subBody, mk('button', 'mby-check-btn', 'Check'), { showRetry: showPreviewExplanation });
+        subCard.appendChild(subBody);
         mainCol.appendChild(mk('div', 'mby-case-subhost', null, [subCard]));
         caseLayout.appendChild(stem); caseLayout.appendChild(mainCol);
         body.appendChild(caseLayout);
-        appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Part'));
       }
 
       card.appendChild(body);

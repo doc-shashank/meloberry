@@ -1304,21 +1304,46 @@ document.addEventListener('keydown', e => {
   if (MBY.helpers.isZoomOpen?.()) { if (e.key === 'Escape') MBY.helpers.closeZoomLightbox?.(); return; }
   if (!earlyFinishModal.classList.contains('hidden')) { if (e.key === 'Escape') earlyFinishModal.classList.add('hidden'); return; }
   if (printModal && !printModal.classList.contains('hidden')) { if (e.key === 'Escape') closePrintModal(); return; }
-  if (readerControlsPopover && !readerControlsPopover.classList.contains('hidden') && e.key === 'Escape') { closeReaderPopover(); return; }
-  if (!prevCompMenu.classList.contains('hidden') && e.key === 'Escape') { closePrevCompMenu(); return; }
-  if (!isTyping && greetingScreen.classList.contains('hidden') && !isFinished) {
-    if (e.key === 'ArrowLeft') navigatePrevious();
-    if (e.key === 'ArrowRight') navigateNext();
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
-      const leafId = getActiveLeafId();
-      const fcState = leafId ? flashcardStateMap.get(leafId) : null;
-      if (fcState && fcState.flipped && typeof fcState.rateFn === 'function') {
-        e.preventDefault();
-        const isTwoState = document.documentElement.dataset.fcMode === '2-state';
-        const keyMap = isTwoState
-          ? { '1': 'needsReview', '2': 'known', '3': 'known', '4': 'known' }
-          : { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' };
-        fcState.rateFn(keyMap[e.key]);
+  if (readerControlsPopover && !readerControlsPopover.classList.contains('hidden')) { if (e.key === 'Escape') closeReaderPopover(); return; }
+  if (!prevCompMenu.classList.contains('hidden')) { if (e.key === 'Escape') closePrevCompMenu(); return; }
+  if (greetingScreen.classList.contains('hidden') && !isFinished) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.altKey && !e.defaultPrevented) {
+      if ((document.documentElement.dataset.gradingMode || 'immediate') !== 'deferred') {
+        const leafId = getActiveLeafId();
+        const gradeFn = leafId ? questionGraders.get(leafId) : null;
+        if (typeof gradeFn === 'function') {
+          e.preventDefault();
+          gradeFn(false);
+        }
+      }
+      return;
+    }
+    if (!isTyping) {
+      if (e.key === 'ArrowLeft') navigatePrevious();
+      if (e.key === 'ArrowRight') navigateNext();
+      if (e.key === 'Enter' && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        const interactive = tag === 'button' || tag === 'a' || tag === 'select' || tag === 'summary' ||
+          !!e.target?.closest?.('button, a, select, summary, [role="button"]');
+        if (!interactive && (document.documentElement.dataset.gradingMode || 'immediate') !== 'deferred') {
+          const leafId = getActiveLeafId();
+          const gradeFn = leafId ? questionGraders.get(leafId) : null;
+          if (typeof gradeFn === 'function') {
+            e.preventDefault();
+            gradeFn(false);
+          }
+        }
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+        const leafId = getActiveLeafId();
+        const fcState = leafId ? flashcardStateMap.get(leafId) : null;
+        if (fcState && fcState.flipped && typeof fcState.rateFn === 'function') {
+          e.preventDefault();
+          const isTwoState = document.documentElement.dataset.fcMode === '2-state';
+          const keyMap = isTwoState
+            ? { '1': 'needsReview', '2': 'known', '3': 'known', '4': 'known' }
+            : { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' };
+          fcState.rateFn(keyMap[e.key]);
+        }
       }
     }
   }

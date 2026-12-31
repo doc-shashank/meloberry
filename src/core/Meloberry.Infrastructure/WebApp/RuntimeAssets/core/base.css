@@ -9,10 +9,10 @@
 html, body { margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
 .hidden { display: none !important; }
 .mby-greeting-card, .mby-card, .mby-flashcard-face { background: var(--card-bg, var(--surface)); border: var(--card-border-width, 1px) solid var(--card-border-color, var(--border)); border-radius: var(--card-radius, 18px); box-shadow: var(--card-shadow, none); overflow: hidden; }
-.mby-card { width: 100%; max-width: var(--card-max-width, 840px); display: flex; flex-direction: column; text-align: var(--content-align, left); font-size: calc(var(--body-font-size, 16px) * var(--mby-reader-scale, 1)); font-family: var(--body-font-family, inherit); line-height: var(--body-line-height, 1.55); color: var(--body-color, var(--text)); }
+.mby-card { width: 100%; max-width: var(--card-max-width, 840px); display: flex; flex-direction: column; text-align: var(--content-align, left); font-size: calc(var(--body-font-size, 16px) * var(--mby-reader-scale, 1)); font-family: var(--body-font-family, inherit); line-height: var(--body-line-height, 1.55); color: var(--body-color, var(--text)); overflow: clip; }
 html[data-reading-width="wide"] .mby-card { max-width: min(1240px, calc(var(--card-max-width, 840px) + 260px)); }
 .mby-type-tab { display: inline-block; align-self: flex-start; width: fit-content; margin-left: var(--card-padding, 32px); padding: 5px 14px; background: var(--type-tab-bg, var(--accent-soft)); color: var(--type-tab-color, var(--accent)); font-size: var(--type-tab-font-size, 11px); font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid var(--border); border-top: none; border-radius: 0 0 10px 10px; }
-[data-show-type-tab="false"] > .mby-type-tab, [data-show-type-tab="false"] .mby-flashcard-face > .mby-type-tab { display: none; }
+[data-show-type-tab="false"] > .mby-type-tab, [data-show-type-tab="false"] > .mby-card-edge-bar > .mby-type-tab, [data-show-type-tab="false"] .mby-flashcard-face > .mby-type-tab { display: none; }
 .mby-card-body { padding: 16px var(--card-padding, 32px) var(--card-padding, 32px); }
 .mby-prompt { font-size: calc(var(--prompt-font-size, 22px) * var(--mby-reader-scale, 1)); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 700); margin-bottom: 18px; line-height: var(--prompt-line-height, 1.45); color: var(--prompt-color, var(--text)); }
 .mby-prompt p:first-child { margin-top: 0; }

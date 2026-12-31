@@ -37,7 +37,7 @@
     el.classList.add('hidden');
   }
 
-  function mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn, noErrorBtn } = {}) {
+  function mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn } = {}) {
     if (!card) return null;
     let headerRow = card.querySelector(':scope > .mby-card-edge-bar');
     const existingTab = card.querySelector(':scope > .mby-type-tab');
@@ -51,29 +51,22 @@
       }
     }
     const rightWrap = mk('div', 'mby-card-edge-actions');
-    const topRow = mk('div', 'mby-card-edge-top');
-    const subRow = mk('div', 'mby-card-edge-sub');
 
-    if (noErrorBtn) {
-      noErrorBtn.classList.add('mby-edge-badge-btn', 'mby-edge-noerr-btn');
-      topRow.appendChild(noErrorBtn);
+    if (overrideBtn) {
+      overrideBtn.textContent = 'Override';
+      overrideBtn.classList.add('mby-edge-badge-btn', 'mby-edge-override-btn');
+      rightWrap.appendChild(overrideBtn);
+    }
+    if (retryBtn) {
+      retryBtn.classList.add('mby-edge-badge-btn', 'mby-edge-retry-btn');
+      rightWrap.appendChild(retryBtn);
     }
     if (checkBtn) {
       checkBtn.textContent = 'Check';
+      checkBtn.title = 'Check answer (Ctrl+Enter)';
       checkBtn.classList.add('mby-edge-badge-btn', 'mby-edge-check-btn');
-      topRow.appendChild(checkBtn);
+      rightWrap.appendChild(checkBtn);
     }
-    if (overrideBtn) {
-      overrideBtn.textContent = 'Override';
-      overrideBtn.classList.add('mby-edge-slide-btn');
-      subRow.appendChild(overrideBtn);
-    }
-    if (retryBtn) {
-      retryBtn.classList.add('mby-edge-slide-btn');
-      subRow.appendChild(retryBtn);
-    }
-    rightWrap.appendChild(topRow);
-    if (subRow.childElementCount > 0) rightWrap.appendChild(subRow);
     headerRow.appendChild(rightWrap);
     return rightWrap;
   }

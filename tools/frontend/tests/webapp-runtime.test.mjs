@@ -495,6 +495,10 @@ function createDomSandbox() {
     listenerCount(type) {
       return (docListeners.get(type) || []).length;
     },
+    dispatchEvent(evt) {
+      const list = docListeners.get(evt?.type) || [];
+      for (const fn of [...list]) fn(evt);
+    },
     registerId(id, tag = "div") {
       const el = new MockElement(tag, document);
       el.id = id;
@@ -801,7 +805,7 @@ test("relabel.js (reveal mode): mounts ratingRow.row, grades needsReview as fals
   assert.equal(metric.isCorrect, false);
 
   // Clicking card-top Retry must not throw TypeError (ratingRow.clearSelection)
-  const topRetry = card.querySelector(".mby-card-edge-sub .mby-retry-btn");
+  const topRetry = card.querySelector(".mby-card-edge-actions .mby-retry-btn");
   assert.ok(topRetry);
   assert.doesNotThrow(() => topRetry.click(), "Retry in relabel reveal mode must not throw");
   assert.equal(st.rating, null);
@@ -1285,3 +1289,219 @@ test("player.js: tryRestoreSavedProgress preserves MCQ shuffled order instead of
   const restoredOrder = vm.runInContext("mcqStateMap.get('mcq_only')?.order", env.context);
   assert.deepEqual(restoredOrder, [4, 2, 1, 3], "tryRestoreSavedProgress must restore saved MCQ option order");
 });
+
+test("card edge actions: single-row flush top-right tabs, inline No Error in spot-error/diff, CSS cascade/print/sticky contracts, and Ctrl+Enter / Enter check shortcuts", () => {
+  const env = createDomSandbox();
+  env.loadScript(readAsset("core", "shared-vars.js"), "shared-vars.js");
+  const gradedCore = readAsset("auxiliary", "graded-core.js").replace(
+    "/*!__EDITOR_GRADED_FEEDBACK_JS__*/",
+    readAsset("auxiliary", "editor-graded-feedback.js") + "\n"
+  );
+  env.loadScript(gradedCore, "graded-core.js");
+  env.loadScript(readAsset("auxiliary", "dnd-shuffle.js"), "dnd-shuffle.js");
+  env.loadScript(readAsset("questions", "recall-utils.js"), "recall-utils.js");
+  env.loadScript(readAsset("questions", "fill-blank.js"), "fill-blank.js");
+  env.loadScript(readAsset("questions", "spot-error.js"), "spot-error.js");
+  env.loadScript(readAsset("questions", "diff.js"), "diff.js");
+
+  const ctx = {
+    metricById: new Map(),
+    gradedStateMap: new Map(),
+    questionGraders: new Map(),
+    renderMathIn: () => {},
+    makeZoomImg: () => env.document.createElement("img"),
+    htmlToPlainText: (h) => String(h || "").replace(/<[^>]+>/g, ""),
+    getGradingMode: () => "immediate",
+    notifyProgressChanged: () => {},
+    refreshBottomQuestionStrip: () => {},
+    updateScrollDownHint: () => {}
+  };
+
+  // 1. Fill-in-the-blank: Override, Retry, and Check live on ONE row in .mby-card-edge-actions
+  const fbSlide = {
+    id: "q_fb_edge",
+    kind: "fill-blank",
+    fillBlank: {
+      promptHtml: "The MBYBLANKSLOT0END pumps blood.",
+      blanks: [{ answers: ["heart"], primaryAnswerHtml: "heart" }],
+      fuzzy: true,
+      caseSensitive: false
+    }
+  };
+  const fbCard = env.window.MBY.questions["fill-blank"](fbSlide, ctx);
+  const edgeBar = fbCard.querySelector(":scope > .mby-card-edge-bar");
+  assert.ok(edgeBar, "fill-blank card must mount a .mby-card-edge-bar");
+  assert.equal(edgeBar.querySelector(".mby-card-edge-sub"), null, "edge actions must not stack a second .mby-card-edge-sub row");
+  const actions = edgeBar.querySelector(".mby-card-edge-actions");
+  assert.ok(actions, "edge bar must contain .mby-card-edge-actions");
+  assert.equal(actions.children.length, 3, "Override, Retry, and Check should all be direct children of .mby-card-edge-actions");
+  assert.ok(actions.children[0].classList.contains("mby-edge-override-btn"));
+  assert.ok(actions.children[1].classList.contains("mby-edge-retry-btn"));
+  assert.ok(actions.children[2].classList.contains("mby-edge-check-btn"));
+  for (const btn of actions.children) {
+    assert.ok(btn.classList.contains("mby-edge-badge-btn"), `button ${btn.className} must carry .mby-edge-badge-btn`);
+  }
+  assert.equal(actions.children[2].textContent, "Check");
+  assert.equal(actions.children[2].title, "Check answer (Ctrl+Enter)");
+
+  // 2. Spot-error: No Error sits inline inside .mby-card-body (.mby-no-error-row), NOT in .mby-card-edge-actions
+  const seSlide = {
+    id: "q_se_edge",
+    kind: "spot-error",
+    spotError: {
+      allowNoError: true,
+      noError: true,
+      requireFix: false,
+      segments: [
+        { isCandidate: false, html: "Hemoglobin " },
+        { isCandidate: true, spanIndex: 0, html: "binds oxygen", isError: false }
+      ]
+    }
+  };
+  const seCard = env.window.MBY.questions["spot-error"](seSlide, ctx);
+  const seEdgeActions = seCard.querySelector(".mby-card-edge-actions");
+  const seBody = seCard.querySelector(".mby-card-body");
+  assert.equal(seEdgeActions.querySelector(".mby-no-error-btn"), null, "No Error must not be mounted in top-right edge bar");
+  assert.ok(seBody.querySelector(".mby-no-error-row .mby-no-error-btn"), "No Error must sit inline in .mby-no-error-row inside .mby-card-body");
+  assert.equal(seEdgeActions.querySelector(".mby-check-btn")?.textContent, "Check");
+
+  // 3. Diff (spot-wrong with allowNoError): No Error sits inline inside .mby-card-body, NOT in edge bar
+  const diffSlide = {
+    id: "q_diff_edge",
+    kind: "diff",
+    differentiation: {
+      mode: "spot-wrong",
+      allowNoError: true,
+      noError: true,
+      titleHtml: "Compare",
+      headersHtml: ["Feature", "A"],
+      rowsHtml: [["Tone", "Normal"]],
+      rowsRaw: [["Tone", "Normal"]],
+      specialCells: []
+    }
+  };
+  const diffCard = env.window.MBY.questions["diff"](diffSlide, ctx);
+  assert.equal(diffCard.querySelector(".mby-card-edge-actions .mby-no-error-btn"), null, "Diff No Error must not be in top-right edge bar");
+  assert.ok(diffCard.querySelector(".mby-card-body .mby-no-error-row .mby-no-error-btn"), "Diff No Error must sit inside .mby-no-error-row in card body");
+
+  // 4. CSS contracts: specificity order, sticky header, overflow: clip, data-show-type-tab, and @media print
+  const baseCss = readAsset("core", "base.css");
+  const gradedCss = readAsset("auxiliary", "graded-core.css");
+  const playerCss = readAsset("core", "player.css");
+  assert.match(baseCss, /\.mby-card\s*\{[^}]*overflow:\s*clip;/, "base.css must use overflow: clip on .mby-card for sticky edge bars");
+  assert.match(baseCss, /\[data-show-type-tab="false"\]\s*>\s*\.mby-card-edge-bar\s*>\s*\.mby-type-tab/, "base.css must hide .mby-type-tab inside .mby-card-edge-bar when data-show-type-tab=false");
+  assert.match(gradedCss, /\.mby-card-edge-bar\s*\{[^}]*position:\s*sticky;\s*top:\s*0;/, "graded-core.css must make .mby-card-edge-bar sticky");
+  assert.ok(
+    gradedCss.indexOf(".mby-check-btn {") < gradedCss.indexOf(".mby-card-edge-bar .mby-edge-badge-btn {"),
+    "graded-core.css must declare .mby-card-edge-bar .mby-edge-badge-btn after .mby-check-btn"
+  );
+  assert.match(gradedCss, /\.mby-card-edge-bar\s+\.mby-edge-badge-btn\s*\{[^}]*border-top:\s*none;/, "edge badge buttons must sit flush with border-top: none");
+  assert.match(playerCss, /@media print\s*\{[\s\S]*\.mby-card-edge-actions[\s\S]*\.mby-no-error-row[\s\S]*display:\s*none\s*!important/, "@media print must hide .mby-card-edge-actions and .mby-no-error-row");
+  assert.match(playerCss, /@media print\s*\{[\s\S]*\.mby-card-edge-bar\s*\{\s*position:\s*static\s*!important;\s*\}/, "@media print must reset sticky .mby-card-edge-bar to static");
+
+  // 5. player.js Ctrl+Enter and bare Enter keyboard check shortcuts
+  const playerPayload = {
+    id: "sess_kbd_check",
+    title: "Keyboard Check",
+    slides: [
+      {
+        id: "mcq_kbd",
+        kind: "mcq",
+        mcq: {
+          promptHtml: "Pick A",
+          isMultiCorrect: false,
+          shuffleOptions: false,
+          options: [
+            { index: 1, textHtml: "A", isCorrect: true },
+            { index: 2, textHtml: "B", isCorrect: false }
+          ]
+        }
+      }
+    ]
+  };
+  const pEnv = createFullPlayerEnv(playerPayload);
+  pEnv.document.getElementById("startSessionBtn").click();
+  // Select option 1
+  pEnv.document.querySelector(".mby-option-btn").click();
+  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+
+  // Bare Enter on a focused <button> should NOT hijack the button click to grade
+  let prevented = false;
+  pEnv.document.dispatchEvent({
+    type: "keydown",
+    key: "Enter",
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    target: { tagName: "BUTTON" },
+    preventDefault: () => { prevented = true; }
+  });
+  assert.equal(prevented, false, "bare Enter on a focused <button> must not trigger card Check");
+  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+
+  // Ctrl+Enter works even when focus is inside an <input>
+  pEnv.document.dispatchEvent({
+    type: "keydown",
+    key: "Enter",
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    target: { tagName: "INPUT" },
+    preventDefault: () => { prevented = true; }
+  });
+  assert.equal(prevented, true, "Ctrl+Enter must preventDefault and grade active question");
+  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), true);
+
+  // Retry, then bare Enter on document.body grades immediately
+  pEnv.document.querySelector(".mby-retry-btn").click();
+  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+  pEnv.document.querySelector(".mby-option-btn").click();
+  prevented = false;
+  pEnv.document.dispatchEvent({
+    type: "keydown",
+    key: "Enter",
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    target: { tagName: "BODY" },
+    preventDefault: () => { prevented = true; }
+  });
+  assert.equal(prevented, true, "bare Enter on non-interactive target must grade active question");
+  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), true);
+
+  // Already-handled (defaultPrevented) Ctrl+Enter from an input must not double-grade
+  pEnv.document.querySelector(".mby-retry-btn").click();
+  pEnv.document.querySelector(".mby-option-btn").click();
+  pEnv.document.dispatchEvent({
+    type: "keydown",
+    key: "Enter",
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    defaultPrevented: true,
+    target: { tagName: "INPUT" },
+    preventDefault: () => {}
+  });
+  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false, "defaultPrevented Ctrl+Enter must not double-grade");
+
+  // Deferred mode suppresses Ctrl+Enter grading
+  vm.runInContext("applyReaderPrefs({ gradingMode: 'deferred' }, false);", pEnv.context);
+  prevented = false;
+  pEnv.document.dispatchEvent({
+    type: "keydown",
+    key: "Enter",
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    target: { tagName: "BODY" },
+    preventDefault: () => { prevented = true; }
+  });
+  assert.equal(prevented, false, "Ctrl+Enter must not grade in deferred mode");
+  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+});
+

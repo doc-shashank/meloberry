@@ -247,7 +247,8 @@ html, body { height: 100%; overflow: hidden; }
   @page { margin: 14mm; }
   html, body { height: auto !important; overflow: visible !important; background: #ffffff !important; color: #141414 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   :root, html[data-theme] { --bg: #ffffff !important; --surface: #ffffff !important; --text: #141414 !important; --muted: #4a4a4a !important; --border: #c8c8c8 !important; --accent: #141414 !important; --accent-soft: #f2f2f2 !important; --select: #141414 !important; --select-soft: #f2f2f2 !important; }
-  .mby-topbar, .mby-controls, .mby-greeting, .mby-finish-viewport, .mby-modal, .mby-scroll-down-btn, .mby-resume-banner, .mby-reader-popover, .mby-zoom-modal, .mby-link-popover, .mby-action-row, .mby-quiz-pills, .mby-reveal-actions, .mby-reveal-unlock-btn, .mby-rating-row, .mby-zoom-btn { display: none !important; }
+  .mby-topbar, .mby-controls, .mby-greeting, .mby-finish-viewport, .mby-modal, .mby-scroll-down-btn, .mby-resume-banner, .mby-reader-popover, .mby-zoom-modal, .mby-link-popover, .mby-action-row, .mby-card-edge-actions, .mby-no-error-row, .mby-quiz-pills, .mby-reveal-actions, .mby-reveal-unlock-btn, .mby-rating-row, .mby-zoom-btn { display: none !important; }
+  .mby-card-edge-bar { position: static !important; }
   .mby-shell { display: block !important; height: auto !important; overflow: visible !important; }
   .mby-viewport { display: block !important; height: auto !important; overflow: visible !important; }
   .mby-slides-track { display: block !important; width: auto !important; height: auto !important; transform: none !important; transition: none !important; }
