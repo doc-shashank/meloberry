@@ -24,7 +24,8 @@
     if (num.unit) rowChildren.push(mk('span', 'mby-numeric-unit', num.unit));
     const rangeEl = mk('span', 'mby-numeric-range');
     rowChildren.push(rangeEl);
-    body.appendChild(mk('div', 'mby-numeric-row', null, rowChildren));
+    const numericRow = mk('div', 'mby-numeric-row', null, rowChildren);
+    body.appendChild(numericRow);
 
     const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
     const feedback = mk('span', 'mby-feedback-inline');
@@ -37,26 +38,32 @@
       return Math.abs(rounded) < 1e-12 ? '0' : String(rounded);
     };
 
-    function syncVisual() {
-      input.classList.remove('correct', 'wrong');
-      rangeEl.textContent = '';
-      if (st.checked) {
-        input.classList.add(st.isCorrect ? 'correct' : 'wrong');
-        const unitTxt = num.unit ? ` ${num.unit}` : '';
-        if (tolRadius > 0) rangeEl.textContent = `Accepted: ${fmtNum(num.answer - tolRadius)} .. ${fmtNum(num.answer + tolRadius)}${unitTxt}`;
-        else rangeEl.textContent = `Exact answer: ${fmtNum(num.answer)}${unitTxt}`;
-        let msg = st.isCorrect ? 'Correct!' : 'Out of accepted range.';
-        if (!st.isCorrect && Number.isFinite(st.parsedValue) && num.answer !== 0) {
-          const pctOff = Math.abs((st.parsedValue - num.answer) / num.answer) * 100;
-          msg = `Out of accepted range (off by ${pctOff.toFixed(1)}%).`;
+    function syncVisual(animate = true) {
+      const updateRange = () => {
+        input.classList.remove('correct', 'wrong');
+        if (st.checked) {
+          input.classList.add(st.isCorrect ? 'correct' : 'wrong');
+          const unitTxt = num.unit ? ` ${num.unit}` : '';
+          if (tolRadius > 0) rangeEl.textContent = `Accepted: ${fmtNum(num.answer - tolRadius)} .. ${fmtNum(num.answer + tolRadius)}${unitTxt}`;
+          else rangeEl.textContent = `Exact answer: ${fmtNum(num.answer)}${unitTxt}`;
+          rangeEl.classList.add('is-visible');
+          let msg = st.isCorrect ? 'Correct!' : 'Out of accepted range.';
+          if (!st.isCorrect && Number.isFinite(st.parsedValue) && num.answer !== 0) {
+            const pctOff = Math.abs((st.parsedValue - num.answer) / num.answer) * 100;
+            msg = `Out of accepted range (off by ${pctOff.toFixed(1)}%).`;
+          }
+          MBY.helpers.setFeedbackMessage(feedback, msg, st.isCorrect);
+          if (explanationBox) explanationBox.classList.remove('hidden');
+        } else {
+          rangeEl.textContent = '';
+          rangeEl.classList.remove('is-visible');
+          feedback.textContent = '';
+          if (explanationBox) explanationBox.classList.add('hidden');
         }
-        MBY.helpers.setFeedbackMessage(feedback, msg, st.isCorrect);
-        if (explanationBox) explanationBox.classList.remove('hidden');
-      } else {
-        feedback.textContent = '';
-        if (explanationBox) explanationBox.classList.add('hidden');
-      }
-      retryBtn.classList.toggle('hidden', !st.checked);
+        retryBtn.classList.toggle('hidden', !st.checked);
+      };
+      if (animate && typeof animateLayoutHeights === 'function') animateLayoutHeights(numericRow, updateRange, { durationMs: 200 });
+      else updateRange();
     }
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
@@ -102,7 +109,7 @@
     checkBtn.addEventListener('click', () => runGrade(false));
     ctx.questionGraders?.set(slide.id, runGrade);
 
-    syncVisual();
+    syncVisual(false);
     MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
     body.appendChild(feedback);
     if (explanationBox) body.appendChild(explanationBox);

@@ -30,6 +30,9 @@
     const feedback = mk('span', 'mby-feedback-inline');
     const explanationBox = MBY.helpers.createExplanationBox(cl.explanationHtml, st.checked, ctx);
 
+    let bucketEntries = [];
+    const getResizeEls = () => [poolEl, ...bucketEntries.map(b => b.box)];
+
     function assignItem(itemId, bucketId) {
       const doMutate = () => {
         if (bucketId === null || bucketId === undefined) delete st.placements[itemId];
@@ -42,20 +45,24 @@
         renderClassifyUi();
         ctx.refreshBottomQuestionStrip?.();
       };
-      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(classifyWrap, '.mby-classify-chip', el => el.dataset.flipKey, doMutate);
+      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(classifyWrap, '.mby-classify-chip', el => el.dataset.flipKey, doMutate, 220, { resizeEls: getResizeEls() });
       else doMutate();
     }
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
-      st.placements = {};
-      st.selectedItemId = null;
-      st.checked = false;
-      st.isCorrect = null;
-      st.order = MBY.helpers.shuffleArray(cl.items, cl.shuffleBank !== false, it => String(it.itemId)).map(it => it.itemId);
-      feedback.textContent = '';
-      if (explanationBox) explanationBox.classList.add('hidden');
-      retryBtn.classList.add('hidden');
-      renderClassifyUi();
+      const doRetry = () => {
+        st.placements = {};
+        st.selectedItemId = null;
+        st.checked = false;
+        st.isCorrect = null;
+        st.order = MBY.helpers.shuffleArray(cl.items, cl.shuffleBank !== false, it => String(it.itemId)).map(it => it.itemId);
+        feedback.textContent = '';
+        if (explanationBox) explanationBox.classList.add('hidden');
+        retryBtn.classList.add('hidden');
+        renderClassifyUi();
+      };
+      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(classifyWrap, '.mby-classify-chip', el => el.dataset.flipKey, doRetry, 240, { resizeEls: getResizeEls() });
+      else doRetry();
       const m = ctx.metricById.get(slide.id); if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
       ctx.notifyProgressChanged?.();
@@ -98,7 +105,7 @@
       chipEntryMap.set(it.itemId, { item: it, chip, fixSpan });
     });
 
-    const bucketEntries = cl.buckets.map(b => {
+    bucketEntries = cl.buckets.map(b => {
       const box = mk('div', 'mby-classify-bucket');
       const bTitle = mk('div', 'mby-classify-bucket-title');
       bTitle.innerHTML = b.nameHtml;
@@ -173,7 +180,8 @@
       MBY.helpers.recordGradeAttempt(m, ok);
       MBY.helpers.setFeedbackMessage(feedback, ok ? `Correct! All ${cl.items.length} items sorted.` : `${okCount} / ${cl.items.length} correct.`, ok);
       if (explanationBox) explanationBox.classList.remove('hidden');
-      renderClassifyUi();
+      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(classifyWrap, '.mby-classify-chip', el => el.dataset.flipKey, renderClassifyUi, 220, { resizeEls: getResizeEls() });
+      else renderClassifyUi();
       if (onAnswered) onAnswered();
     };
     checkBtn.addEventListener('click', () => runGrade(false));

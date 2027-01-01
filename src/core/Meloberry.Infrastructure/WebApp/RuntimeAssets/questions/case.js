@@ -26,7 +26,10 @@
       const el = ctx.renderArticleBlock ? ctx.renderArticleBlock(b, slide) : null;
       if (el) vignetteBody.appendChild(el);
     });
-    vignettePane.appendChild(vignetteBody);
+    const vignetteCollapse = mk('div', 'mby-case-vignette-collapse', null, [
+      mk('div', 'mby-case-vignette-collapse-inner', null, [vignetteBody])
+    ]);
+    vignettePane.appendChild(vignetteCollapse);
     splitGrid.appendChild(vignettePane);
 
     let vignetteCollapsed = false;

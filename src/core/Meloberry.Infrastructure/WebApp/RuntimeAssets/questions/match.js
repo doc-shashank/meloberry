@@ -60,7 +60,19 @@
     const feedback = mk('span', 'mby-feedback-inline');
     const explanationBox = MBY.helpers.createExplanationBox(mt.explanationHtml, st.checked, ctx);
 
+    let pairEntries = [];
+    const chipNodeMap = new Map();
+
     function assignOption(pairId, optId) {
+      let fromRect = null;
+      if (optId !== null && optId !== undefined) {
+        const prevPair = pairEntries.find(e => st.assignments[e.pair.pairId] === optId);
+        if (prevPair && prevPair.pair.pairId !== pairId) {
+          fromRect = prevPair.valSpan.getBoundingClientRect();
+        } else {
+          fromRect = chipNodeMap.get(optId)?.getBoundingClientRect() || null;
+        }
+      }
       const doMutate = () => {
         if (optId !== null && optId !== undefined) {
           for (const [k, v] of Object.entries(st.assignments)) {
@@ -78,26 +90,39 @@
         renderMatchUi();
         ctx.refreshBottomQuestionStrip?.();
       };
-      if (MBY.helpers.flipAnimate) MBY.helpers.flipAnimate(wrap, '.mby-match-chip', el => el.dataset.flipKey, doMutate);
-      else doMutate();
+      const resizeTargets = [rowsEl, ...pairEntries.map(e => e.slotCol)];
+      if (typeof animateLayoutHeights === 'function') {
+        animateLayoutHeights(resizeTargets, doMutate, { durationMs: 220, clip: false });
+      } else {
+        doMutate();
+      }
+      if (fromRect && typeof flipElementFromRect === 'function') {
+        const destEntry = pairEntries.find(e => e.pair.pairId === pairId);
+        if (destEntry) requestAnimationFrame(() => flipElementFromRect(destEntry.valSpan, fromRect, 220));
+      }
     }
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
-      st.assignments = {};
-      st.selectedOptId = null;
-      st.checked = false;
-      st.isCorrect = null;
-      feedback.textContent = '';
-      if (explanationBox) explanationBox.classList.add('hidden');
-      retryBtn.classList.add('hidden');
-      renderMatchUi();
+      const doRetry = () => {
+        st.assignments = {};
+        st.selectedOptId = null;
+        st.checked = false;
+        st.isCorrect = null;
+        feedback.textContent = '';
+        if (explanationBox) explanationBox.classList.add('hidden');
+        retryBtn.classList.add('hidden');
+        renderMatchUi();
+      };
+      const resizeTargets = [rowsEl, ...pairEntries.map(e => e.slotCol)];
+      if (typeof animateLayoutHeights === 'function') animateLayoutHeights(resizeTargets, doRetry, { durationMs: 220, clip: false });
+      else doRetry();
       const m = ctx.metricById.get(slide.id); if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
       ctx.notifyProgressChanged?.();
       ctx.refreshBottomQuestionStrip?.();
     }, st.checked);
 
-    const pairEntries = mt.pairs.map(pair => {
+    pairEntries = mt.pairs.map(pair => {
       const row = mk('div', 'mby-match-row');
       const left = mk('div', 'mby-match-left');
       renderRichContent(left, pair.leftHtml, pair.leftImagePath);
@@ -110,13 +135,16 @@
       const clrSpan = mk('span', 'mby-diff-subnote mby-match-clr', '✕');
       clrSpan.addEventListener('click', e => { e.stopPropagation(); assignOption(pair.pairId, null); });
       const phSpan = mk('span', 'mby-diff-subnote', '(Click or drop match)');
-      const fixSpan = mk('span', 'mby-diff-fix-badge hidden');
+      const fixSpan = mk('span', 'mby-diff-fix-badge');
       if (pair.rightHtml) {
         fixSpan.innerHTML = '→ ' + pair.rightHtml;
         ctx.renderMathIn(fixSpan);
       } else if (pair.rightImagePath) {
         fixSpan.textContent = '→ (See image)';
       }
+      const fixWrap = mk('div', 'mby-match-fix-wrap mby-collapse hidden', null, [
+        mk('div', 'mby-collapse-inner', null, [fixSpan])
+      ]);
 
       MBY.helpers.bindDropTarget(slot, 'application/x-mby-match-opt', e => {
         const raw = e.dataTransfer?.getData('application/x-mby-match-opt');
@@ -127,13 +155,12 @@
         else if (st.assignments[pair.pairId] !== undefined) assignOption(pair.pairId, null);
       });
       slotCol.appendChild(slot);
-      slotCol.appendChild(fixSpan);
+      slotCol.appendChild(fixWrap);
       row.appendChild(slotCol);
       rowsEl.appendChild(row);
-      return { pair, slot, valSpan, clrSpan, phSpan, fixSpan };
+      return { pair, slotCol, slot, valSpan, clrSpan, phSpan, fixWrap };
     });
 
-    const chipNodeMap = new Map();
     st.poolOrder.map(id => optById.get(id)).filter(Boolean).forEach(opt => {
       const chip = mk('button', 'mby-match-chip' + (opt.imagePath ? ' has-img' : ''));
       chip.type = 'button';
@@ -152,7 +179,7 @@
     });
 
     function renderMatchUi() {
-      pairEntries.forEach(({ pair, slot, valSpan, clrSpan, phSpan, fixSpan }) => {
+      pairEntries.forEach(({ pair, slot, valSpan, clrSpan, phSpan, fixWrap }) => {
         const optId = st.assignments[pair.pairId];
         const assigned = optId !== undefined ? optById.get(optId) : null;
         slot.classList.toggle('filled', !!assigned);
@@ -171,9 +198,9 @@
         if (st.checked) {
           const ok = !!(assigned && assigned.correctPairId === pair.pairId);
           slot.classList.add(ok ? 'correct' : 'wrong');
-          fixSpan.classList.toggle('hidden', ok);
+          fixWrap.classList.toggle('hidden', ok);
         } else {
-          fixSpan.classList.add('hidden');
+          fixWrap.classList.add('hidden');
         }
       });
 

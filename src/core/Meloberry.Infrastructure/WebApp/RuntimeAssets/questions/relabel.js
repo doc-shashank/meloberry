@@ -214,37 +214,101 @@
       const chipById = new Map(st.bankPool.map(it => [it.chipId, it]));
       const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
       const feedback = mk('span', 'mby-feedback-inline');
+      const assignRowMap = new Map();
+      const bankChipElMap = new Map();
+
+      boxes.forEach(b => {
+        const row = mk('div', 'mby-relabel-assign-row');
+        row.appendChild(mk('span', 'mby-mech-badge', String(b.index)));
+        const valSpan = mk('span', 'mby-relabel-assign-val', '(Click or drag a label below)');
+        row.appendChild(valSpan);
+        const fixBadge = mk('span', 'mby-diff-fix-badge', 'Answer: ' + b.label);
+        const fixWrap = mk('div', 'mby-relabel-fix-wrap mby-collapse hidden', null, [
+          mk('div', 'mby-collapse-inner', null, [fixBadge])
+        ]);
+        row.appendChild(fixWrap);
+        row.addEventListener('click', () => {
+          st.activeBoxIdx = b.index;
+          syncBoxVisuals();
+          renderBankUi();
+        });
+        MBY.helpers.bindDropTarget(row, 'application/x-mby-relabel-chip', e => {
+          const raw = e.dataTransfer?.getData('application/x-mby-relabel-chip');
+          if (raw !== undefined && raw !== '') {
+            const cid = Number(raw);
+            if (!Number.isNaN(cid)) assignChipToBox(cid, b.index);
+          }
+        });
+        assignListEl.appendChild(row);
+        assignRowMap.set(b.index, { box: b, row, valSpan, fixWrap });
+      });
+
+      st.bankPool.forEach(item => {
+        const chip = mk('button', 'mby-relabel-bank-chip mby-draggable', item.label);
+        chip.type = 'button';
+        chip.draggable = true;
+        chip.addEventListener('dragstart', e => {
+          if (e.dataTransfer) {
+            e.dataTransfer.setData('application/x-mby-relabel-chip', String(item.chipId));
+            e.dataTransfer.effectAllowed = 'copyMove';
+          }
+          chip.classList.add('is-dragging');
+        });
+        chip.addEventListener('dragend', () => chip.classList.remove('is-dragging'));
+        chip.addEventListener('click', () => assignChipToBox(item.chipId, null));
+        bankEl.appendChild(chip);
+        bankChipElMap.set(item.chipId, chip);
+      });
 
       assignChipToBox = (chipId, targetBoxIdx) => {
         const destIdx = targetBoxIdx ?? st.activeBoxIdx ?? boxes[0]?.index ?? null;
         if (destIdx === null) return;
+        let fromRect = null;
         for (const [k, v] of Object.entries(st.assignedChipByBox)) {
-          if (v === chipId) delete st.assignedChipByBox[k];
+          if (v === chipId && Number(k) !== destIdx) {
+            fromRect = assignRowMap.get(Number(k))?.valSpan.getBoundingClientRect() || null;
+          }
         }
-        st.assignedChipByBox[destIdx] = chipId;
-        st.checked = false;
-        st.isCorrect = null;
-        callout.clearAllStates(['correct', 'wrong']);
-        feedback.textContent = '';
-        if (explanationBox) explanationBox.classList.add('hidden');
-        const nextEmpty = boxes.find(b => st.assignedChipByBox[b.index] === undefined);
-        if (nextEmpty) st.activeBoxIdx = nextEmpty.index;
-        syncBoxVisuals();
-        renderBankUi();
-        ctx.refreshBottomQuestionStrip?.();
+        if (!fromRect) fromRect = bankChipElMap.get(chipId)?.getBoundingClientRect() || null;
+        const doAssign = () => {
+          for (const [k, v] of Object.entries(st.assignedChipByBox)) {
+            if (v === chipId) delete st.assignedChipByBox[k];
+          }
+          st.assignedChipByBox[destIdx] = chipId;
+          st.checked = false;
+          st.isCorrect = null;
+          callout.clearAllStates(['correct', 'wrong']);
+          feedback.textContent = '';
+          if (explanationBox) explanationBox.classList.add('hidden');
+          const nextEmpty = boxes.find(b => st.assignedChipByBox[b.index] === undefined);
+          if (nextEmpty) st.activeBoxIdx = nextEmpty.index;
+          syncBoxVisuals();
+          renderBankUi();
+          ctx.refreshBottomQuestionStrip?.();
+        };
+        if (typeof animateLayoutHeights === 'function') animateLayoutHeights(assignListEl, doAssign, { durationMs: 210, clip: false });
+        else doAssign();
+        if (fromRect && typeof flipElementFromRect === 'function') {
+          const destEntry = assignRowMap.get(destIdx);
+          if (destEntry) requestAnimationFrame(() => flipElementFromRect(destEntry.valSpan, fromRect, 220));
+        }
       };
 
       const retryBtn = MBY.helpers.createRetryBtn(() => {
-        st.assignedChipByBox = {};
-        st.activeBoxIdx = boxes[0]?.index ?? null;
-        st.checked = false;
-        st.isCorrect = null;
-        callout.clearAllStates(['correct', 'wrong', 'revealed']);
-        feedback.textContent = '';
-        if (explanationBox) explanationBox.classList.add('hidden');
-        retryBtn.classList.add('hidden');
-        syncBoxVisuals();
-        renderBankUi();
+        const doRetry = () => {
+          st.assignedChipByBox = {};
+          st.activeBoxIdx = boxes[0]?.index ?? null;
+          st.checked = false;
+          st.isCorrect = null;
+          callout.clearAllStates(['correct', 'wrong', 'revealed']);
+          feedback.textContent = '';
+          if (explanationBox) explanationBox.classList.add('hidden');
+          retryBtn.classList.add('hidden');
+          syncBoxVisuals();
+          renderBankUi();
+        };
+        if (typeof animateLayoutHeights === 'function') animateLayoutHeights(assignListEl, doRetry, { durationMs: 220, clip: false });
+        else doRetry();
         if (m) { m.isCorrect = null; m.subItemResults = null; }
         if (onAnswered) onAnswered();
         ctx.notifyProgressChanged?.();
@@ -253,49 +317,24 @@
       }, st.checked);
 
       renderBankUi = () => {
-        assignListEl.innerHTML = '';
-        boxes.forEach(b => {
+        assignRowMap.forEach(({ box: b, row, valSpan, fixWrap }) => {
           const assignedId = st.assignedChipByBox[b.index];
           const assignedItem = assignedId !== undefined ? chipById.get(assignedId) : null;
-          const row = mk('div', 'mby-relabel-assign-row' + (st.activeBoxIdx === b.index ? ' active' : ''));
-          row.appendChild(mk('span', 'mby-mech-badge', String(b.index)));
-          row.appendChild(mk('span', null, assignedItem ? assignedItem.label : '(Click or drag a label below)'));
+          row.classList.toggle('active', st.activeBoxIdx === b.index);
+          row.classList.remove('correct', 'wrong');
+          valSpan.textContent = assignedItem ? assignedItem.label : '(Click or drag a label below)';
           if (st.checked) {
-            const ok = assignedItem && MBY.helpers.evaluateRecallMatch(assignedItem.label, [b.label, ...(b.aliases || [])], false, rel.caseSensitive) !== 'wrong';
+            const ok = !!(assignedItem && MBY.helpers.evaluateRecallMatch(assignedItem.label, [b.label, ...(b.aliases || [])], false, rel.caseSensitive) !== 'wrong');
             row.classList.add(ok ? 'correct' : 'wrong');
-            if (!ok) row.appendChild(mk('span', 'mby-diff-fix-badge', 'Answer: ' + b.label));
+            fixWrap.classList.toggle('hidden', ok);
+          } else {
+            fixWrap.classList.add('hidden');
           }
-          row.addEventListener('click', () => {
-            st.activeBoxIdx = b.index;
-            syncBoxVisuals();
-            renderBankUi();
-          });
-          MBY.helpers.bindDropTarget(row, 'application/x-mby-relabel-chip', e => {
-            const raw = e.dataTransfer?.getData('application/x-mby-relabel-chip');
-            if (raw !== undefined && raw !== '') {
-              const cid = Number(raw);
-              if (!Number.isNaN(cid)) assignChipToBox(cid, b.index);
-            }
-          });
-          assignListEl.appendChild(row);
         });
 
         const usedIds = new Set(Object.values(st.assignedChipByBox).filter(v => v !== undefined && v !== null));
-        bankEl.innerHTML = '';
-        st.bankPool.forEach(item => {
-          const chip = mk('button', 'mby-relabel-bank-chip mby-draggable' + (usedIds.has(item.chipId) ? ' used' : ''), item.label);
-          chip.type = 'button';
-          chip.draggable = true;
-          chip.addEventListener('dragstart', e => {
-            if (e.dataTransfer) {
-              e.dataTransfer.setData('application/x-mby-relabel-chip', String(item.chipId));
-              e.dataTransfer.effectAllowed = 'copyMove';
-            }
-            chip.classList.add('is-dragging');
-          });
-          chip.addEventListener('dragend', () => chip.classList.remove('is-dragging'));
-          chip.addEventListener('click', () => assignChipToBox(item.chipId, null));
-          bankEl.appendChild(chip);
+        bankChipElMap.forEach((chip, chipId) => {
+          chip.classList.toggle('used', usedIds.has(chipId));
         });
       };
 
@@ -344,9 +383,10 @@
         inp.addEventListener('focus', () => { st.activeBoxIdx = b.index; syncBoxVisuals(); });
         inp.addEventListener('input', () => { st.recallValues[b.index] = inp.value; ctx.refreshBottomQuestionStrip?.(); });
         inp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
-        const expEl = mk('span', 'mby-blank-expected');
+        const expInner = mk('span');
+        const expEl = mk('span', 'mby-blank-expected mby-blank-expected-anim', null, [expInner]);
         recallInputMap.set(b.index, inp);
-        recallExpectedMap.set(b.index, expEl);
+        recallExpectedMap.set(b.index, { wrap: expEl, inner: expInner });
         row.appendChild(inp);
         row.appendChild(expEl);
         recallPanel.appendChild(row);
@@ -358,9 +398,9 @@
         st.checked = false;
         st.isCorrect = null;
         boxes.forEach(b => {
-          const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index);
+          const inp = recallInputMap.get(b.index), exp = recallExpectedMap.get(b.index);
           if (inp) { inp.value = ''; inp.classList.remove('correct', 'fuzzy-ok', 'wrong'); }
-          if (expEl) { expEl.textContent = ''; expEl.classList.remove('is-shown'); }
+          if (exp) { exp.wrap.classList.remove('is-open'); }
         });
         callout.clearAllStates(['correct', 'wrong', 'revealed']);
         syncBoxVisuals();
@@ -380,19 +420,19 @@
         let allOk = true, anyFuzzy = false;
         const subResults = [];
         boxes.forEach(b => {
-          const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index);
+          const inp = recallInputMap.get(b.index), exp = recallExpectedMap.get(b.index);
           const val = inp?.value || '';
           st.recallValues[b.index] = val;
           const verdict = MBY.helpers.evaluateRecallMatch(val, [b.label, ...(b.aliases || [])], rel.fuzzy, rel.caseSensitive);
           inp?.classList.remove('correct', 'fuzzy-ok', 'wrong');
           if (verdict === 'exact') {
-            inp?.classList.add('correct'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false }); expEl?.classList.remove('is-shown');
+            inp?.classList.add('correct'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false }); exp?.wrap.classList.remove('is-open');
           } else if (verdict === 'fuzzy') {
             anyFuzzy = true; inp?.classList.add('fuzzy-ok'); callout.setSlotState(b.index, { correct: true, wrong: false, revealed: false });
-            if (expEl) { expEl.textContent = 'Accepted: ' + b.label; expEl.classList.add('is-shown'); }
+            if (exp) { exp.inner.textContent = 'Accepted: ' + b.label; exp.wrap.classList.add('is-open'); }
           } else {
             allOk = false; inp?.classList.add('wrong'); callout.setSlotState(b.index, { correct: false, wrong: true, revealed: false });
-            if (expEl) { expEl.textContent = 'Answer: ' + b.label; expEl.classList.add('is-shown'); }
+            if (exp) { exp.inner.textContent = 'Answer: ' + b.label; exp.wrap.classList.add('is-open'); }
           }
           subResults.push({ subItemId: `pin-${b.index}`, label: b.label || `Pin #${b.index}`, passed: verdict !== 'wrong', selectedValue: val });
         });

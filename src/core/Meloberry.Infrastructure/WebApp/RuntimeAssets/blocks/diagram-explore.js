@@ -76,44 +76,51 @@
       wrap.appendChild(cap);
     }
 
-    const cardHost = mk('div');
+    const cardHost = mk('div', 'mby-diagram-card-host');
     wrap.appendChild(cardHost);
 
-    function syncView() {
+    function syncView(animate = true) {
       hotspots.forEach((_, idx) => callout.setSlotState(idx, { active: !showAll && idx === activeIdx }));
       showAllBtn.textContent = showAll ? 'Active Only' : 'Show All';
-      cardHost.innerHTML = '';
-      if (hotspots.length === 0) return;
+      const doRender = () => {
+        cardHost.innerHTML = '';
+        if (hotspots.length === 0) return;
 
-      if (showAll) {
-        const list = mk('div', 'mby-diagram-all-list');
-        hotspots.forEach((hs, idx) => {
+        if (showAll) {
+          const list = mk('div', 'mby-diagram-all-list');
+          hotspots.forEach((hs, idx) => {
+            const c = mk('div', 'mby-diagram-card');
+            c.appendChild(mk('div', 'mby-diagram-card-title', `${idx + 1}. ${hs.label}`));
+            const body = mk('div', 'mby-diagram-card-body');
+            body.innerHTML = hs.noteHtml || '';
+            ctx.renderMathIn(body);
+            c.appendChild(body);
+            list.appendChild(c);
+          });
+          cardHost.appendChild(list);
+        } else {
+          const hs = hotspots[Math.max(0, Math.min(activeIdx, hotspots.length - 1))];
           const c = mk('div', 'mby-diagram-card');
-          c.appendChild(mk('div', 'mby-diagram-card-title', `${idx + 1}. ${hs.label}`));
+          c.appendChild(mk('div', 'mby-diagram-card-title', `${activeIdx + 1} / ${hotspots.length} • ${hs.label}`));
           const body = mk('div', 'mby-diagram-card-body');
           body.innerHTML = hs.noteHtml || '';
           ctx.renderMathIn(body);
           c.appendChild(body);
-          list.appendChild(c);
-        });
-        cardHost.appendChild(list);
+          cardHost.appendChild(c);
+        }
+      };
+      if (animate && typeof animateLayoutHeights === 'function') {
+        animateLayoutHeights(cardHost, doRender, { durationMs: 240, onDone: () => requestAnimationFrame(ctx.updateScrollDownHint) });
       } else {
-        const hs = hotspots[Math.max(0, Math.min(activeIdx, hotspots.length - 1))];
-        const c = mk('div', 'mby-diagram-card');
-        c.appendChild(mk('div', 'mby-diagram-card-title', `${activeIdx + 1} / ${hotspots.length} • ${hs.label}`));
-        const body = mk('div', 'mby-diagram-card-body');
-        body.innerHTML = hs.noteHtml || '';
-        ctx.renderMathIn(body);
-        c.appendChild(body);
-        cardHost.appendChild(c);
+        doRender();
       }
       requestAnimationFrame(ctx.updateScrollDownHint);
     }
 
-    prevSpotBtn.addEventListener('click', () => { if (hotspots.length) { showAll = false; activeIdx = (activeIdx - 1 + hotspots.length) % hotspots.length; syncView(); } });
-    nextSpotBtn.addEventListener('click', () => { if (hotspots.length) { showAll = false; activeIdx = (activeIdx + 1) % hotspots.length; syncView(); } });
-    showAllBtn.addEventListener('click', () => { showAll = !showAll; syncView(); });
-    syncView();
+    prevSpotBtn.addEventListener('click', () => { if (hotspots.length) { showAll = false; activeIdx = (activeIdx - 1 + hotspots.length) % hotspots.length; syncView(true); } });
+    nextSpotBtn.addEventListener('click', () => { if (hotspots.length) { showAll = false; activeIdx = (activeIdx + 1) % hotspots.length; syncView(true); } });
+    showAllBtn.addEventListener('click', () => { showAll = !showAll; syncView(true); });
+    syncView(false);
     return wrap;
   }
 

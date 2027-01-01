@@ -3,9 +3,16 @@
 .mby-reveal-title { font-size: var(--reveal-title-size, 15px); font-weight: 800; color: var(--reveal-title-color, var(--text)); }
 .mby-reveal-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .mby-reveal-steps { display: flex; flex-direction: column; gap: var(--reveal-step-gap, 8px); }
-.mby-reveal-step { border-radius: var(--reveal-step-radius, 12px); border: 1px solid var(--border); background: var(--surface); padding: var(--reveal-step-padding, 12px); transition: border-color 140ms ease, opacity 140ms ease; }
+.mby-reveal-step { border-radius: var(--reveal-step-radius, 12px); border: 1px solid var(--border); background: var(--surface); padding: var(--reveal-step-padding, 12px); transition: border-color 180ms ease, background 180ms ease, opacity 180ms ease; }
 .mby-reveal-step.is-locked { opacity: var(--reveal-locked-opacity, 0.55); border-style: dashed; }
 .mby-reveal-step.is-next { opacity: 1; border-color: var(--reveal-next-accent, var(--select)); background: var(--select-soft); }
 .mby-reveal-step-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 700; font-size: 14px; color: var(--text); }
+.mby-reveal-step-body-wrap, .mby-reveal-step-body-wrap.mby-print-reveal-body { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, visibility 0ms linear 240ms; }
+.mby-reveal-step.is-unlocked > .mby-reveal-step-body-wrap { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, visibility 0ms linear 0ms; }
+.mby-reveal-step-body-inner { overflow: hidden; min-height: 0; }
 .mby-reveal-step-body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 14px; line-height: 1.55; }
-.mby-reveal-unlock-btn { margin-top: 6px; padding: 6px 12px; border-radius: var(--reveal-unlock-radius, 999px); border: 1.5px solid var(--reveal-unlock-color, var(--select)); background: var(--surface); color: var(--reveal-unlock-color, var(--select)); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.mby-reveal-unlock-wrap { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0ms linear 220ms; }
+.mby-reveal-step.is-next > .mby-reveal-unlock-wrap { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0ms linear 0ms; }
+.mby-reveal-unlock-inner { overflow: hidden; min-height: 0; }
+.mby-reveal-unlock-btn, .mby-reveal-unlock-btn-idle { margin-top: 6px; padding: 6px 12px; border-radius: var(--reveal-unlock-radius, 999px); border: 1.5px solid var(--reveal-unlock-color, var(--select)); background: var(--surface); color: var(--reveal-unlock-color, var(--select)); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background 140ms ease, color 140ms ease, border-color 140ms ease; }
+.mby-reveal-unlock-btn:hover { background: var(--select-soft); }

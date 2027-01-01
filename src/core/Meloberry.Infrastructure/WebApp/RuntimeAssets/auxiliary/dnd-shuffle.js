@@ -50,14 +50,24 @@
     return out;
   }
 
-  function flipAnimate(container, selector, keyFn, mutateFn, durationMs = 220) {
+  const _flipTimers = new WeakMap();
+
+  function flipAnimate(container, selector, keyFn, mutateFn, durationMs = 220, opts = null) {
     if (!container || typeof mutateFn !== 'function') return;
+    if (typeof prefersReducedMotion === 'function' && prefersReducedMotion()) {
+      mutateFn();
+      return;
+    }
     const firstRects = new Map();
     container.querySelectorAll(selector).forEach(el => {
       const k = keyFn(el);
       if (k !== null && k !== undefined) firstRects.set(String(k), el.getBoundingClientRect());
     });
-    mutateFn();
+    if (opts?.resizeEls && typeof animateLayoutHeights === 'function') {
+      animateLayoutHeights(opts.resizeEls, mutateFn, { durationMs, clip: opts.clip ?? false });
+    } else {
+      mutateFn();
+    }
     requestAnimationFrame(() => {
       container.querySelectorAll(selector).forEach(el => {
         const k = keyFn(el);
@@ -67,12 +77,19 @@
         const dx = first.left - last.left;
         const dy = first.top - last.top;
         if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+        const prevTimer = _flipTimers.get(el);
+        if (prevTimer) clearTimeout(prevTimer);
         el.style.transition = 'none';
-        el.style.transform = `translate(${dx}px, ${dy}px)`;
+        el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
         el.getBoundingClientRect();
         el.style.transition = `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
-        el.style.transform = 'translate(0, 0)';
-        setTimeout(() => { el.style.transition = ''; el.style.transform = ''; }, durationMs + 30);
+        el.style.transform = 'translate3d(0, 0, 0)';
+        const t = setTimeout(() => {
+          el.style.transition = '';
+          el.style.transform = '';
+          _flipTimers.delete(el);
+        }, durationMs + 30);
+        _flipTimers.set(el, t);
       });
     });
   }

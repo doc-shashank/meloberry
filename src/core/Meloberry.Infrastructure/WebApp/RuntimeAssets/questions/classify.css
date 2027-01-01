@@ -2,7 +2,7 @@
 .mby-classify-pool { display: flex; flex-wrap: wrap; gap: 8px; min-height: 44px; padding: 10px 12px; border-radius: 12px; border: 1.5px dashed var(--border); background: var(--bg); align-items: center; }
 .mby-classify-buckets { display: grid; grid-template-columns: repeat(var(--bucket-columns, 2), minmax(0, 1fr)); gap: var(--bucket-gap, 10px); }
 @media (max-width: 560px) { .mby-classify-buckets { grid-template-columns: 1fr; } }
-.mby-classify-bucket { display: flex; flex-direction: column; gap: 8px; min-height: var(--bucket-min-h, 96px); padding: 10px 12px; border-radius: var(--bucket-radius, 12px); border: 1.5px solid var(--border); background: var(--bucket-bg, var(--bg)); cursor: pointer; }
+.mby-classify-bucket { display: flex; flex-direction: column; gap: 8px; min-height: var(--bucket-min-h, 96px); padding: 10px 12px; border-radius: var(--bucket-radius, 12px); border: 1.5px solid var(--border); background: var(--bucket-bg, var(--bg)); cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
 .mby-classify-bucket.target-ready { border-color: var(--select); background: var(--select-soft); }
 .mby-classify-bucket-title { font-size: 13px; font-weight: 800; color: var(--bucket-title-color, var(--select)); text-transform: uppercase; letter-spacing: 0.03em; }
 .mby-classify-bucket-items { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -12,4 +12,5 @@
 .mby-classify-chip.selected { border-color: var(--select); background: var(--select-soft); }
 .mby-classify-chip.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); }
 .mby-classify-chip.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); }
-.mby-classify-fix { font-size: 11px; font-weight: 700; color: var(--ok); }
+.mby-classify-fix { font-size: 11px; font-weight: 700; color: var(--ok); display: inline-block; max-width: 240px; overflow: hidden; white-space: nowrap; opacity: 1; transition: max-width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-left 220ms ease; }
+.mby-classify-fix.hidden { display: inline-block !important; max-width: 0; opacity: 0; margin-left: -6px; pointer-events: none; }

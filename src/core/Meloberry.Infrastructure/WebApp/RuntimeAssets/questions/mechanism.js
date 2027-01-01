@@ -24,48 +24,73 @@
 
     const bankEl = mk('div', 'mby-mech-bank');
     const seqEl = mk('div', 'mby-mech-seq');
-    const canonicalBox = mk('div', 'mby-mech-canonical hidden');
+    const canonicalCard = mk('div', 'mby-mech-canonical-card');
+    const canonicalBox = mk('div', 'mby-mech-canonical mby-collapse hidden', null, [mk('div', 'mby-collapse-inner', null, [canonicalCard])]);
     const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
     const feedback = mk('span', 'mby-feedback-inline');
     const explanationBox = MBY.helpers.createExplanationBox(mech.explanationHtml, st.checked, ctx);
+    const _mechFlipTimers = new WeakMap();
 
-    const animateSeqUpdate = mutateFn => {
+    const animateSeqUpdate = (mutateFn, durationMs = 220) => {
+      const reduced = typeof prefersReducedMotion === 'function' && prefersReducedMotion();
       const firstRects = new Map();
-      seqEl.querySelectorAll('.mby-mech-slot[data-step-id]').forEach(el => {
-        firstRects.set(el.dataset.stepId, el.getBoundingClientRect());
-      });
-      mutateFn();
-      if (st.checked) {
-        st.checked = false;
-        st.isCorrect = null;
-        slotEntryMap.forEach(({ slot }) => slot.classList.remove('correct', 'wrong', 'distractor-wrong'));
-        canonicalBox.innerHTML = '';
-        canonicalBox.classList.add('hidden');
-        if (explanationBox) explanationBox.classList.add('hidden');
-        retryBtn.classList.add('hidden');
-        feedback.textContent = '';
+      if (!reduced) {
+        bankEl.querySelectorAll('.mby-mech-chip[data-step-id]').forEach(el => {
+          firstRects.set(el.dataset.stepId, el.getBoundingClientRect());
+        });
+        seqEl.querySelectorAll('.mby-mech-slot[data-step-id]').forEach(el => {
+          firstRects.set(el.dataset.stepId, el.getBoundingClientRect());
+        });
       }
-      renderZones();
+      const doAll = () => {
+        mutateFn();
+        if (st.checked) {
+          st.checked = false;
+          st.isCorrect = null;
+          slotEntryMap.forEach(({ slot }) => slot.classList.remove('correct', 'wrong', 'distractor-wrong'));
+          canonicalBox.classList.add('hidden');
+          if (explanationBox) explanationBox.classList.add('hidden');
+          retryBtn.classList.add('hidden');
+          feedback.textContent = '';
+        }
+        renderZones();
+      };
+      if (!reduced && typeof animateLayoutHeights === 'function') {
+        animateLayoutHeights([bankEl, seqEl], doAll, { durationMs, clip: false });
+      } else {
+        doAll();
+      }
       ctx.refreshBottomQuestionStrip?.();
       requestAnimationFrame(() => {
-        seqEl.querySelectorAll('.mby-mech-slot[data-step-id]').forEach(el => {
-          const first = firstRects.get(el.dataset.stepId);
-          if (!first) return;
-          const last = el.getBoundingClientRect();
-          const dy = first.top - last.top;
-          if (Math.abs(dy) < 1) return;
-          el.style.transition = 'none';
-          el.style.transform = `translateY(${dy}px)`;
-          el.classList.add('is-moving');
-          el.getBoundingClientRect();
-          el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
-          el.style.transform = 'translateY(0)';
-          setTimeout(() => {
-            el.style.transition = '';
-            el.style.transform = '';
-            el.classList.remove('is-moving');
-          }, 240);
-        });
+        if (!reduced) {
+          const targets = [
+            ...bankEl.querySelectorAll('.mby-mech-chip[data-step-id]'),
+            ...seqEl.querySelectorAll('.mby-mech-slot[data-step-id]')
+          ];
+          targets.forEach(el => {
+            const first = firstRects.get(el.dataset.stepId);
+            if (!first) return;
+            const last = el.getBoundingClientRect();
+            const dx = first.left - last.left;
+            const dy = first.top - last.top;
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+            const prevTimer = _mechFlipTimers.get(el);
+            if (prevTimer) clearTimeout(prevTimer);
+            el.style.transition = 'none';
+            el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+            el.classList.add('is-moving');
+            el.getBoundingClientRect();
+            el.style.transition = `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+            el.style.transform = 'translate3d(0, 0, 0)';
+            const t = setTimeout(() => {
+              el.style.transition = '';
+              el.style.transform = '';
+              el.classList.remove('is-moving');
+              _mechFlipTimers.delete(el);
+            }, durationMs + 30);
+            _mechFlipTimers.set(el, t);
+          });
+        }
         ctx.updateScrollDownHint();
       });
     };
@@ -117,6 +142,7 @@
       const sid = s.stepId;
       const chip = mk('button', 'mby-mech-chip mby-draggable'); chip.type = 'button';
       chip.draggable = true;
+      chip.dataset.stepId = String(sid);
       chip.innerHTML = s.html; ctx.renderMathIn(chip);
       chip.addEventListener('dragstart', e => {
         if (e.dataTransfer) {
@@ -232,23 +258,21 @@
     layout.appendChild(canonicalBox);
 
     const retryBtn = MBY.helpers.createRetryBtn(() => {
-      const reshuffled = MBY.helpers.shuffleArray(mech.steps || [], mech.shuffleBank !== false, s => String(s.stepId));
-      st.bankIds = reshuffled.map(s => s.stepId);
-      st.placedIds = [];
-      st.checked = false;
-      st.isCorrect = null;
-      canonicalBox.innerHTML = '';
-      canonicalBox.classList.add('hidden');
-      slotEntryMap.forEach(({ slot }) => slot.classList.remove('correct', 'wrong', 'distractor-wrong'));
-      feedback.textContent = '';
-      if (explanationBox) explanationBox.classList.add('hidden');
-      retryBtn.classList.add('hidden');
-      renderZones();
+      animateSeqUpdate(() => {
+        const reshuffled = MBY.helpers.shuffleArray(mech.steps || [], mech.shuffleBank !== false, s => String(s.stepId));
+        st.bankIds = reshuffled.map(s => s.stepId);
+        st.placedIds = [];
+        st.checked = false;
+        st.isCorrect = null;
+        canonicalBox.classList.add('hidden');
+        slotEntryMap.forEach(({ slot }) => slot.classList.remove('correct', 'wrong', 'distractor-wrong'));
+        feedback.textContent = '';
+        if (explanationBox) explanationBox.classList.add('hidden');
+        retryBtn.classList.add('hidden');
+      }, 240);
       if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
       ctx.notifyProgressChanged?.();
-      ctx.refreshBottomQuestionStrip?.();
-      requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 
     const runGrade = (deferredAuto = false) => {
@@ -281,10 +305,10 @@
       }
 
       if (!allOk) {
-        canonicalBox.innerHTML = '<strong>Correct Order:</strong>';
+        canonicalCard.innerHTML = '<strong>Correct Order:</strong>';
         const ol = mk('ol');
         canonicalSteps.forEach(cs => { const li = mk('li'); li.innerHTML = cs.html; ctx.renderMathIn(li); ol.appendChild(li); });
-        canonicalBox.appendChild(ol);
+        canonicalCard.appendChild(ol);
         canonicalBox.classList.remove('hidden');
       } else {
         canonicalBox.classList.add('hidden');

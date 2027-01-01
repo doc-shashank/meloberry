@@ -9,9 +9,9 @@
   const startBtn = document.getElementById('startSessionBtn');
   if (!startBtn) { out.consoleErrors.push('#startSessionBtn missing'); return out; }
 
-  // Eliminate slide/quiz track transition lag so layout measurements never occur mid-animation
+  // Eliminate transition/animation lag so layout measurements never occur mid-animation
   const verifyStyle = document.createElement('style');
-  verifyStyle.textContent = '.mby-slides-track, .mby-quiz-track, .mby-quiz-viewport { transition-duration: 0ms !important; }';
+  verifyStyle.textContent = '*, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } .mby-slides-track, .mby-quiz-track, .mby-quiz-viewport { transition-duration: 0ms !important; }';
   document.head.appendChild(verifyStyle);
 
   startBtn.click();

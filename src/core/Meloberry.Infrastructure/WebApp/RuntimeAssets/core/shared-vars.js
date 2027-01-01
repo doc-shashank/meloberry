@@ -8,6 +8,106 @@ function mk(tag, cls, text, children) {
 function escapeHtml(value) {
   return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
+const _mbyHeightAnimState = new WeakMap();
+const _mbyFlipAnimState = new WeakMap();
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function animateLayoutHeights(targets, mutateFn, opts) {
+  const els = (Array.isArray(targets) ? targets : [targets]).filter(Boolean);
+  if (typeof mutateFn !== 'function') return;
+  if (els.length === 0 || prefersReducedMotion()) {
+    mutateFn();
+    opts?.onDone?.();
+    return;
+  }
+  const durationMs = opts?.durationMs ?? 220;
+  const clip = opts?.clip !== false;
+  const snapshots = els.map(el => {
+    const prev = _mbyHeightAnimState.get(el);
+    if (prev) {
+      clearTimeout(prev.timer);
+      if (prev.onEnd) el.removeEventListener('transitionend', prev.onEnd);
+      _mbyHeightAnimState.delete(el);
+    }
+    const startH = el.getBoundingClientRect().height;
+    el.style.transition = '';
+    el.style.height = '';
+    el.style.overflow = '';
+    return { el, startH };
+  });
+  mutateFn();
+  const animated = [];
+  snapshots.forEach(({ el, startH }) => {
+    const endH = el.getBoundingClientRect().height;
+    if (Math.abs(endH - startH) >= 1) {
+      animated.push({ el, startH, endH });
+    }
+  });
+  if (animated.length === 0) {
+    opts?.onDone?.();
+    return;
+  }
+  animated.forEach(({ el, startH }) => {
+    el.style.transition = 'none';
+    el.style.height = startH + 'px';
+    if (clip) el.style.overflow = 'hidden';
+  });
+  void animated[0].el.offsetHeight;
+  let remaining = animated.length;
+  const finishOne = () => {
+    remaining -= 1;
+    if (remaining <= 0) opts?.onDone?.();
+  };
+  animated.forEach(({ el, endH }) => {
+    el.style.transition = 'height ' + durationMs + 'ms cubic-bezier(0.22, 1, 0.36, 1)';
+    el.style.height = endH + 'px';
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      const cur = _mbyHeightAnimState.get(el);
+      if (cur) {
+        clearTimeout(cur.timer);
+        if (cur.onEnd) el.removeEventListener('transitionend', cur.onEnd);
+        _mbyHeightAnimState.delete(el);
+      }
+      el.style.height = '';
+      el.style.transition = '';
+      el.style.overflow = '';
+      finishOne();
+    };
+    const onEnd = e => {
+      if (e.target === el && e.propertyName === 'height') cleanup();
+    };
+    el.addEventListener('transitionend', onEnd);
+    const timer = setTimeout(cleanup, durationMs + 50);
+    _mbyHeightAnimState.set(el, { timer, onEnd });
+  });
+}
+function flipElementFromRect(el, fromRect, durationMs = 220) {
+  if (!el || !fromRect || prefersReducedMotion()) return;
+  const prev = _mbyFlipAnimState.get(el);
+  if (prev) {
+    clearTimeout(prev);
+    _mbyFlipAnimState.delete(el);
+  }
+  const toRect = el.getBoundingClientRect();
+  const dx = fromRect.left - toRect.left;
+  const dy = fromRect.top - toRect.top;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+  el.style.transition = 'none';
+  el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+  void el.offsetHeight;
+  el.style.transition = `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+  el.style.transform = 'translate3d(0, 0, 0)';
+  const timer = setTimeout(() => {
+    el.style.transition = '';
+    el.style.transform = '';
+    _mbyFlipAnimState.delete(el);
+  }, durationMs + 30);
+  _mbyFlipAnimState.set(el, timer);
+}
 const MBY_FONT_STACKS = {
   system: '',
   serif: "Georgia, Cambria, 'Times New Roman', serif",

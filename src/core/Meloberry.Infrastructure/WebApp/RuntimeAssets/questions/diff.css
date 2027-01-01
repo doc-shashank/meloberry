@@ -23,13 +23,15 @@
 .mby-diff-table tbody.is-rearr-active tr { opacity: 0.42; transition: opacity 160ms ease; }
 .mby-diff-table tbody.is-rearr-active tr.is-active-row { opacity: 1; }
 .mby-diff-table tbody.is-rearr-active tr.is-active-row .mby-diff-cell-btn:not(.swap-selected) { border-color: var(--select); border-style: dashed; }
-.mby-diff-fix-input { width: 100%; margin-top: 6px; padding: 5px 8px; border-radius: 7px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 0.9em; outline: none; transition: border-color 140ms ease; }
+.mby-diff-fix-wrap { --mby-collapse-closed-mt: 0px; }
+.mby-diff-fix-input { width: 100%; margin-top: 6px; padding: 5px 8px; border-radius: 7px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 0.9em; outline: none; transition: border-color 140ms ease, background 140ms ease; }
 .mby-diff-fix-input:focus { border-color: var(--select); }
 .mby-diff-fix-input.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.1); }
 .mby-diff-fix-input.fuzzy-ok { border-color: var(--warn, #d97706); background: rgba(217, 119, 6, 0.1); }
 .mby-diff-fix-input.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.1); }
-.mby-diff-fix-badge { margin-top: 5px; font-size: 0.86em; font-weight: 700; color: var(--ok); }
-.mby-diff-corrections { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--ok); background: var(--bg); font-size: 0.94em; }
+.mby-diff-fix-badge { margin-top: 5px; font-size: 0.86em; font-weight: 700; color: var(--ok); animation: mbyInlinePop 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+.mby-diff-corrections { --mby-collapse-closed-mt: -12px; }
+.mby-diff-corrections-card { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--ok); background: var(--bg); font-size: 0.94em; }
 .mby-diff-corrections-title { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ok); margin-bottom: 6px; }
 .mby-diff-correction-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .mby-diff-correction-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; line-height: 1.4; }

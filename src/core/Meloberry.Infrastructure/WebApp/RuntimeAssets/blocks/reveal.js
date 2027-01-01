@@ -27,49 +27,61 @@
     const listEl = mk('div', 'mby-reveal-steps');
     wrap.appendChild(listEl);
 
-    function renderSteps(shouldPersist) {
+    const stepNodes = steps.map((st, idx) => {
+      const row = mk('div', 'mby-reveal-step');
+      const sHead = mk('div', 'mby-reveal-step-head');
+      const titleSpan = mk('span');
+      titleSpan.innerHTML = st.headingHtml || `Step ${idx + 1}`;
+      ctx.renderMathIn(titleSpan);
+      sHead.appendChild(titleSpan);
+      sHead.appendChild(mk('span', 'mby-step-counter', `${idx + 1}/${steps.length}`));
+      row.appendChild(sHead);
+
+      const unlockBtn = mk('button', 'mby-reveal-unlock-btn-idle', `Reveal Step ${idx + 1}`);
+      unlockBtn.type = 'button';
+      unlockBtn.addEventListener('click', () => {
+        unlocked = Math.min(steps.length, Math.max(unlocked + 1, idx + 1));
+        syncSteps(true);
+      });
+      const unlockWrap = mk('div', 'mby-reveal-unlock-wrap', null, [
+        mk('div', 'mby-reveal-unlock-inner', null, [unlockBtn])
+      ]);
+      row.appendChild(unlockWrap);
+
+      const sBody = mk('div', 'mby-reveal-step-body');
+      sBody.innerHTML = st.bodyHtml || '';
+      ctx.renderMathIn(sBody);
+      const bodyWrap = mk('div', 'mby-reveal-step-body-wrap', null, [
+        mk('div', 'mby-reveal-step-body-inner', null, [sBody])
+      ]);
+      row.appendChild(bodyWrap);
+
+      listEl.appendChild(row);
+      return { row, unlockBtn, bodyWrap };
+    });
+
+    function syncSteps(shouldPersist) {
       if (shouldPersist) {
         ctx.revealStateMap?.set(b.id, unlocked);
         ctx.notifyProgressChanged?.();
       }
-      listEl.innerHTML = '';
-      steps.forEach((st, idx) => {
+      stepNodes.forEach(({ row, unlockBtn, bodyWrap }, idx) => {
         const isUnlocked = idx < unlocked;
         const isNext = idx === unlocked;
-        const row = mk('div', 'mby-reveal-step ' + (isUnlocked ? 'is-unlocked' : (isNext ? 'is-next' : 'is-locked')));
-        const sHead = mk('div', 'mby-reveal-step-head');
-        const titleSpan = mk('span');
-        titleSpan.innerHTML = st.headingHtml || `Step ${idx + 1}`;
-        ctx.renderMathIn(titleSpan);
-        sHead.appendChild(titleSpan);
-        sHead.appendChild(mk('span', 'mby-step-counter', `${idx + 1}/${steps.length}`));
-        row.appendChild(sHead);
-
-        if (isUnlocked) {
-          const sBody = mk('div', 'mby-reveal-step-body');
-          sBody.innerHTML = st.bodyHtml || '';
-          ctx.renderMathIn(sBody);
-          row.appendChild(sBody);
-        } else {
-          if (isNext) {
-            const unlockBtn = mk('button', 'mby-reveal-unlock-btn', `Reveal Step ${idx + 1}`);
-            unlockBtn.type = 'button';
-            unlockBtn.addEventListener('click', () => { unlocked = Math.min(steps.length, unlocked + 1); renderSteps(true); });
-            row.appendChild(unlockBtn);
-          }
-          const printBody = mk('div', 'mby-reveal-step-body mby-print-reveal-body');
-          printBody.innerHTML = st.bodyHtml || '';
-          ctx.renderMathIn(printBody);
-          row.appendChild(printBody);
-        }
-        listEl.appendChild(row);
+        row.classList.toggle('is-unlocked', isUnlocked);
+        row.classList.toggle('is-next', isNext);
+        row.classList.toggle('is-locked', !isUnlocked && !isNext);
+        unlockBtn.className = isNext ? 'mby-reveal-unlock-btn' : 'mby-reveal-unlock-btn-idle';
+        unlockBtn.disabled = !isNext;
+        unlockBtn.tabIndex = isNext ? 0 : -1;
+        bodyWrap.classList.toggle('mby-print-reveal-body', !isUnlocked);
       });
       requestAnimationFrame(ctx.updateScrollDownHint);
     }
 
-    revAllBtn.addEventListener('click', () => { unlocked = steps.length; renderSteps(true); });
-    resetBtn.addEventListener('click', () => { unlocked = rev.showFirst ? Math.min(1, steps.length) : 0; renderSteps(true); });
-    renderSteps(false);
+    revAllBtn.addEventListener('click', () => { unlocked = steps.length; syncSteps(true); });
+    resetBtn.addEventListener('click', () => { unlocked = rev.showFirst ? Math.min(1, steps.length) : 0; syncSteps(true); });
+    syncSteps(false);
     return wrap;
   }
 

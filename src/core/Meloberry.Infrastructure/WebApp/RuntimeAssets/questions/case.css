@@ -56,9 +56,24 @@
   .mby-case-vignette-pane {
     max-height: var(--case-stem-max-height, 320px);
     overflow-y: auto;
+    transition: gap 220ms cubic-bezier(0.22, 1, 0.36, 1), padding-bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .mby-case-vignette-pane.is-collapsed .mby-case-vignette-body {
-    display: none;
+  .mby-case-vignette-collapse {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease;
+  }
+  .mby-case-vignette-collapse-inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+  .mby-case-vignette-pane.is-collapsed {
+    gap: 0;
+  }
+  .mby-case-vignette-pane.is-collapsed .mby-case-vignette-collapse {
+    grid-template-rows: 0fr;
+    opacity: 0;
   }
 }
 .mby-case-vignette-pane {

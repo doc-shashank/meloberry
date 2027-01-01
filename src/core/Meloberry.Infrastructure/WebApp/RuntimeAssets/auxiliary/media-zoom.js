@@ -54,9 +54,23 @@
     if (zoomStage) {
       zoomStage.addEventListener('wheel', e => { e.preventDefault(); zoomScale = Math.max(1, Math.min(5, zoomScale + (e.deltaY < 0 ? 0.25 : -0.25))); updateZoomTransform(); }, { passive: false });
       zoomStage.addEventListener('dblclick', () => { zoomScale = zoomScale > 1.05 ? 1 : 2.5; updateZoomTransform(); });
-      zoomStage.addEventListener('pointerdown', e => { if (zoomScale <= 1) return; isDraggingZoom = true; dragStartX = e.clientX - zoomTx; dragStartY = e.clientY - zoomTy; zoomStage.setPointerCapture(e.pointerId); });
+      zoomStage.addEventListener('pointerdown', e => {
+        if (zoomScale <= 1) return;
+        isDraggingZoom = true;
+        dragStartX = e.clientX - zoomTx;
+        dragStartY = e.clientY - zoomTy;
+        const wrap = document.getElementById('zoomTargetWrap') || document.getElementById('zoomTargetImg');
+        wrap?.classList.add('is-dragging-zoom');
+        zoomStage.setPointerCapture(e.pointerId);
+      });
       zoomStage.addEventListener('pointermove', e => { if (!isDraggingZoom) return; zoomTx = e.clientX - dragStartX; zoomTy = e.clientY - dragStartY; updateZoomTransform(); });
-      zoomStage.addEventListener('pointerup', () => { isDraggingZoom = false; });
+      const endZoomDrag = () => {
+        isDraggingZoom = false;
+        const wrap = document.getElementById('zoomTargetWrap') || document.getElementById('zoomTargetImg');
+        wrap?.classList.remove('is-dragging-zoom');
+      };
+      zoomStage.addEventListener('pointerup', endZoomDrag);
+      zoomStage.addEventListener('pointercancel', endZoomDrag);
     }
   }
 

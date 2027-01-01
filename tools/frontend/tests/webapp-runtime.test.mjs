@@ -1505,3 +1505,264 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
   assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
 });
 
+// ===========================================================================
+// 9. Layout-change animations: collapse wrappers, persistent DOM, FLIP, CSS contracts
+// ===========================================================================
+test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-bank, animated expected labels in diff/relabel-recall, and CSS contracts", () => {
+  const env = loadWidgetRuntime();
+  env.loadScript(readAsset("blocks", "reveal.js"), "reveal.js");
+  env.loadScript(readAsset("blocks", "diagram-explore.js"), "diagram-explore.js");
+
+  // 1. Explanation box mounts .mby-collapse > .mby-collapse-inner > .mby-explanation-card
+  const expBox = env.window.MBY.helpers.createExplanationBox("<p>Why</p>", false, { renderMathIn: () => {} });
+  assert.ok(expBox.classList.contains("mby-collapse"), "explanationBox must use .mby-collapse");
+  assert.ok(expBox.classList.contains("hidden"), "initially hidden explanationBox must have .hidden");
+  assert.ok(expBox.querySelector(".mby-collapse-inner > .mby-explanation-card"), "explanationBox must nest card inside .mby-collapse-inner");
+
+  // 2. reveal.js preserves persistent step DOM nodes across Reveal Step, Reveal All, and Reset
+  const revCtx = makeWidgetCtx(env, []);
+  const revBlock = env.window.MBY.blocks["reveal"](
+    {
+      id: "rev_1",
+      kind: "reveal",
+      reveal: {
+        titleHtml: "Steps",
+        showFirst: false,
+        steps: [
+          { headingHtml: "Step 1", bodyHtml: "Body 1" },
+          { headingHtml: "Step 2", bodyHtml: "Body 2" }
+        ]
+      }
+    },
+    revCtx
+  );
+  const initialSteps = revBlock.querySelectorAll(".mby-reveal-step");
+  assert.equal(initialSteps.length, 2);
+  assert.ok(initialSteps[0].classList.contains("is-next"));
+  assert.ok(initialSteps[1].classList.contains("is-locked"));
+  assert.equal(revBlock.querySelectorAll(".mby-reveal-unlock-btn").length, 1, "only next step should carry .mby-reveal-unlock-btn");
+
+  revBlock.querySelector(".mby-reveal-unlock-btn").click();
+  const afterStepSteps = revBlock.querySelectorAll(".mby-reveal-step");
+  assert.strictEqual(afterStepSteps[0], initialSteps[0], "reveal.js must keep persistent step DOM nodes so CSS grid-template-rows transitions run");
+  assert.strictEqual(afterStepSteps[1], initialSteps[1]);
+  assert.ok(initialSteps[0].classList.contains("is-unlocked"));
+  assert.ok(initialSteps[1].classList.contains("is-next"));
+  assert.equal(revBlock.querySelectorAll(".mby-reveal-unlock-btn").length, 1);
+
+  // 3. diagram-explore.js mounts .mby-diagram-card-host and switches between single and show-all cleanly
+  const diagBlock = env.window.MBY.blocks["diagram-explore"](
+    {
+      id: "diag_1",
+      kind: "diagram-explore",
+      diagramExplore: {
+        titleHtml: "Heart",
+        imagePath: "assets/heart.png",
+        hotspots: [
+          { label: "LA", noteHtml: "Left atrium", x: 0.1, y: 0.1, w: 0.2, h: 0.1 },
+          { label: "LV", noteHtml: "Left ventricle", x: 0.3, y: 0.3, w: 0.2, h: 0.1 }
+        ]
+      }
+    },
+    revCtx
+  );
+  assert.ok(diagBlock.querySelector(".mby-diagram-card-host .mby-diagram-card"));
+  const navBtns = diagBlock.querySelectorAll(".mby-diagram-nav button");
+  navBtns[2].click(); // Show All
+  assert.equal(diagBlock.querySelectorAll(".mby-diagram-card").length, 2);
+
+  // 4. spot-error.js wraps fixRow in .mby-collapse
+  const seMetric = { id: "se_anim", kind: "spot-error", checkAttempts: 0, firstTryCorrect: null, isCorrect: null };
+  const animCtx = makeWidgetCtx(env, [seMetric]);
+  const seCard = env.window.MBY.questions["spot-error"](
+    {
+      id: "se_anim",
+      kind: "spot-error",
+      spotError: {
+        requireFix: true,
+        allowNoError: true,
+        noError: false,
+        segments: [{ spanIndex: 0, html: "vein", isCandidate: true, isError: true, corrections: ["artery"], primaryCorrectionHtml: "artery" }]
+      }
+    },
+    animCtx
+  );
+  const fixRow = seCard.querySelector(".mby-fix-input-row");
+  assert.ok(fixRow.classList.contains("mby-collapse"), "spot-error fixRow must use .mby-collapse");
+  assert.ok(fixRow.classList.contains("hidden"));
+  seCard.querySelector(".mby-error-chip").click();
+  assert.equal(fixRow.classList.contains("hidden"), false);
+
+  // 5. diff.js fill uses .mby-blank-expected-anim + .is-open, and spot-wrong uses .mby-diff-fix-wrap.mby-collapse + .mby-diff-corrections.mby-collapse
+  const diffFillM = { id: "df_anim", kind: "diff", checkAttempts: 0, firstTryCorrect: null, isCorrect: null, subItemResults: null };
+  const diffSpotM = { id: "ds_anim", kind: "diff", checkAttempts: 0, firstTryCorrect: null, isCorrect: null, subItemResults: null };
+  const diffCtx = makeWidgetCtx(env, [diffFillM, diffSpotM]);
+  const dfCard = env.window.MBY.questions["diff"](
+    {
+      id: "df_anim",
+      kind: "diff",
+      differentiation: {
+        mode: "fill",
+        bank: false,
+        fuzzy: true,
+        caseSensitive: false,
+        headersHtml: ["Feature", "Value"],
+        rowsHtml: [["A", "MBYDIFFSLOT0END"]],
+        specialCells: [{ rowIndex: 0, colIndex: 1, slotIndex: 0, isBlank: true, answers: ["Yes"], primaryAnswerHtml: "Yes", isError: false }]
+      }
+    },
+    diffCtx
+  );
+  const dfExp = dfCard.querySelector(".mby-blank-expected");
+  assert.ok(dfExp.classList.contains("mby-blank-expected-anim"), "diff fill expected answer must use .mby-blank-expected-anim");
+  dfCard.querySelector(".mby-check-btn").click();
+  assert.ok(dfExp.classList.contains("is-open"), "wrong diff fill answer must open .mby-blank-expected-anim via .is-open");
+  dfCard.querySelector(".mby-retry-btn").click();
+  assert.equal(dfExp.classList.contains("is-open"), false, "Retry must close .mby-blank-expected-anim");
+
+  const dsCard = env.window.MBY.questions["diff"](
+    {
+      id: "ds_anim",
+      kind: "diff",
+      differentiation: {
+        mode: "spot-wrong",
+        requireFix: true,
+        allowNoError: true,
+        headersHtml: ["Feature", "Value"],
+        rowsHtml: [["A", "Wrong"]],
+        rowsRaw: [["A", "Wrong"]],
+        specialCells: [{ rowIndex: 0, colIndex: 1, isBlank: false, isError: true, corrections: ["Right"], primaryCorrectionHtml: "Right" }]
+      }
+    },
+    diffCtx
+  );
+  const dsFixWrap = dsCard.querySelector(".mby-diff-fix-wrap");
+  assert.ok(dsFixWrap.classList.contains("mby-collapse"), "diff spot-wrong fix input must be wrapped in .mby-collapse");
+  assert.ok(dsFixWrap.classList.contains("hidden"));
+  dsCard.querySelector(".mby-diff-cell-btn").click();
+  assert.equal(dsFixWrap.classList.contains("hidden"), false);
+  assert.ok(dsCard.querySelector(".mby-diff-corrections").classList.contains("mby-collapse"), "diff corrections box must use .mby-collapse");
+
+  // 6. relabel.js bank preserves persistent row/chip DOM nodes and recall uses .mby-blank-expected-anim + .is-open
+  const rbM = { id: "rb_anim", kind: "relabel", checkAttempts: 0, firstTryCorrect: null, isCorrect: null, subItemResults: null };
+  const rrM = { id: "rr_anim", kind: "relabel", checkAttempts: 0, firstTryCorrect: null, isCorrect: null, subItemResults: null };
+  const relCtx = makeWidgetCtx(env, [rbM, rrM]);
+  const rbCard = env.window.MBY.questions["relabel"](
+    {
+      id: "rb_anim",
+      kind: "relabel",
+      relabel: {
+        imagePath: "assets/heart.png",
+        mode: "bank",
+        style: "solid",
+        shuffleBank: false,
+        boxes: [{ index: 1, label: "Aorta", aliases: [], x: 0.1, y: 0.1, w: 0.2, h: 0.1 }]
+      }
+    },
+    relCtx
+  );
+  const rowBefore = rbCard.querySelector(".mby-relabel-assign-row");
+  const chipBefore = rbCard.querySelector(".mby-relabel-bank-chip");
+  chipBefore.click();
+  assert.strictEqual(rbCard.querySelector(".mby-relabel-assign-row"), rowBefore, "relabel bank must keep persistent assign rows");
+  assert.strictEqual(rbCard.querySelector(".mby-relabel-bank-chip"), chipBefore, "relabel bank must keep persistent bank chips");
+  assert.ok(rbCard.querySelector(".mby-relabel-fix-wrap").classList.contains("mby-collapse"));
+
+  const rrCard = env.window.MBY.questions["relabel"](
+    {
+      id: "rr_anim",
+      kind: "relabel",
+      relabel: {
+        imagePath: "assets/heart.png",
+        mode: "recall",
+        style: "solid",
+        fuzzy: true,
+        caseSensitive: false,
+        boxes: [{ index: 1, label: "Aorta", aliases: [], x: 0.1, y: 0.1, w: 0.2, h: 0.1 }]
+      }
+    },
+    relCtx
+  );
+  const rrExp = rrCard.querySelector(".mby-blank-expected");
+  assert.ok(rrExp.classList.contains("mby-blank-expected-anim"), "relabel recall expected answer must use .mby-blank-expected-anim");
+  rrCard.querySelector(".mby-check-btn").click();
+  assert.ok(rrExp.classList.contains("is-open"));
+  rrCard.querySelector(".mby-retry-btn").click();
+  assert.equal(rrExp.classList.contains("is-open"), false);
+
+  // 7. mechanism.js stamps data-step-id on bank chips and wraps canonicalBox in .mby-collapse
+  const mechM = { id: "m_anim", kind: "mechanism", checkAttempts: 0, firstTryCorrect: null, isCorrect: null, subItemResults: null };
+  const mechCtx = makeWidgetCtx(env, [mechM]);
+  const mechCard = env.window.MBY.questions["mechanism"](
+    {
+      id: "m_anim",
+      kind: "mechanism",
+      mechanism: {
+        shuffleBank: false,
+        steps: [{ stepId: 7, orderGroup: 1, html: "Step A", isDistractor: false }]
+      }
+    },
+    mechCtx
+  );
+  assert.equal(mechCard.querySelector(".mby-mech-chip").dataset.stepId, "7", "mechanism bank chip must carry data-step-id for cross-zone FLIP");
+  assert.ok(mechCard.querySelector(".mby-mech-canonical").classList.contains("mby-collapse"), "mechanism canonical box must use .mby-collapse");
+
+  // 8. match.js wraps fix badge in .mby-match-fix-wrap.mby-collapse
+  const matchM = { id: "mt_anim", kind: "match", checkAttempts: 0, firstTryCorrect: null, isCorrect: null, subItemResults: null };
+  const matchCtx = makeWidgetCtx(env, [matchM]);
+  const matchCard = env.window.MBY.questions["match"](
+    {
+      id: "mt_anim",
+      kind: "match",
+      match: {
+        shuffleBank: false,
+        pairs: [{ pairId: 1, leftHtml: "A", rightHtml: "B" }],
+        rightPool: [{ optionId: 0, html: "B", correctPairId: 1 }]
+      }
+    },
+    matchCtx
+  );
+  assert.ok(matchCard.querySelector(".mby-match-fix-wrap").classList.contains("mby-collapse"), "match fix badge must be wrapped in .mby-collapse");
+
+  // 9. case.js wraps vignette body in .mby-case-vignette-collapse
+  const caseCard = env.window.MBY.helpers.buildCaseStudySlide(
+    {
+      id: "cs_anim",
+      kind: "case-study",
+      articleBlocks: [{ id: "b1", kind: "text", textHtml: "Vignette" }],
+      questions: []
+    },
+    matchCtx
+  );
+  assert.ok(caseCard.querySelector(".mby-case-vignette-collapse .mby-case-vignette-body"), "case vignette body must sit inside .mby-case-vignette-collapse");
+
+  // 10. numeric.js toggles .is-visible on .mby-numeric-range
+  const numM = { id: "nm_anim", kind: "numeric", checkAttempts: 0, firstTryCorrect: null, isCorrect: null };
+  const numCtx = makeWidgetCtx(env, [numM]);
+  const numCard = env.window.MBY.questions["numeric"](
+    { id: "nm_anim", kind: "numeric", numeric: { promptHtml: "P", answer: 10, tolerance: 0, toleranceMode: "absolute" } },
+    numCtx
+  );
+  const rangeEl = numCard.querySelector(".mby-numeric-range");
+  assert.equal(rangeEl.classList.contains("is-visible"), false);
+  numCard.querySelector(".mby-check-btn").click();
+  assert.equal(rangeEl.classList.contains("is-visible"), true);
+
+  // 11. CSS contracts across base, player, links, media-zoom, callout-badges, draft-canvas
+  const baseCss = readAsset("core", "base.css");
+  const playerCss = readAsset("core", "player.css");
+  const linksCss = readAsset("auxiliary", "links.css");
+  const zoomCss = readAsset("auxiliary", "media-zoom.css");
+  const badgesCss = readAsset("auxiliary", "callout-badges.css");
+  const canvasCss = readAsset("canvas", "draft-canvas.css");
+  assert.match(baseCss, /\.mby-collapse\s*\{[^}]*grid-template-rows:\s*1fr;/);
+  assert.match(baseCss, /\.mby-card\s*\{[^}]*transition:\s*max-width/);
+  assert.match(baseCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(playerCss, /\.mby-qstrip-dock\.hidden\s*\{[^}]*transform:\s*translateY\(100%\)/);
+  assert.match(playerCss, /\.mby-modal\.hidden\s*\{[^}]*opacity:\s*0;/);
+  assert.match(linksCss, /\.mby-link-popover\.hidden\s*\{[^}]*opacity:\s*0;/);
+  assert.match(zoomCss, /\.mby-zoom-modal\.hidden\s*\{[^}]*opacity:\s*0;/);
+  assert.match(badgesCss, /transition:\s*left\s+200ms/);
+  assert.doesNotMatch(canvasCss, /body\[data-canvas-mode="interact"\]\s+\.cv-bottom-add-wrap\s*\{\s*display:\s*none/);
+});
+

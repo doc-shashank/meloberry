@@ -19,7 +19,9 @@
     const content = mk('div');
     content.innerHTML = html;
     (ctx?.renderMathIn || MBY.helpers.renderMathIn)?.(content);
-    return mk('div', 'mby-explanation-box' + (initiallyVisible ? '' : ' hidden'), null, [mk('div', 'mby-explanation-title', 'Explanation'), content]);
+    const cardInner = mk('div', 'mby-explanation-card', null, [mk('div', 'mby-explanation-title', 'Explanation'), content]);
+    const collapseInner = mk('div', 'mby-collapse-inner', null, [cardInner]);
+    return mk('div', 'mby-explanation-box mby-collapse' + (initiallyVisible ? '' : ' hidden'), null, [collapseInner]);
   }
 
   function recordGradeAttempt(m, isCorrect) {

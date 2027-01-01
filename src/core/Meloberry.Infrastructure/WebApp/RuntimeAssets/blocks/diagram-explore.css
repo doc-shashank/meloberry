@@ -6,7 +6,9 @@
 .mby-diagram-hotspot { position: absolute; box-sizing: border-box; border-radius: var(--hotspot-radius, 6px); border: 2px solid var(--hotspot-color, var(--select)); background: color-mix(in srgb, var(--hotspot-color, var(--select)) 14%, transparent); color: var(--text); cursor: pointer; padding: 0; transition: background 140ms ease, box-shadow 140ms ease; }
 .mby-diagram-hotspot:hover, .mby-diagram-hotspot.hover, .mby-diagram-hotspot.active { background: color-mix(in srgb, var(--hotspot-color, var(--select)) 28%, transparent); box-shadow: 0 0 0 2px var(--select-soft); }
 .mby-diagram-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mby-diagram-card { padding: var(--diagram-card-padding, 14px); border-radius: 12px; border: 1.5px solid var(--diagram-card-border, var(--select)); background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+.mby-diagram-card-host { min-height: 0; }
+.mby-diagram-card { padding: var(--diagram-card-padding, 14px); border-radius: 12px; border: 1.5px solid var(--diagram-card-border, var(--select)); background: var(--surface); display: flex; flex-direction: column; gap: 6px; animation: mbyDiagramCardIn 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes mbyDiagramCardIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 .mby-diagram-card-title { font-size: 14px; font-weight: 800; color: var(--diagram-card-title-color, var(--select)); }
 .mby-diagram-card-body { font-size: 0.96em; line-height: 1.55; color: var(--text); }
 .mby-diagram-card-body p:first-child { margin-top: 0; }

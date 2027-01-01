@@ -9,24 +9,38 @@
     const promptMedia = se.imagePath ? mk('div', 'mby-prompt-media', null, [ctx.makeZoomImg(se.imagePath)]) : null;
     const stmtEl = mk('div', 'mby-spot-statement');
     const chipByIdx = new Map();
-    const fixRow = mk('div', 'mby-fix-input-row hidden');
+    const fixPanel = mk('div', 'mby-fix-input-panel');
+    const fixRow = mk('div', 'mby-fix-input-row mby-collapse hidden', null, [mk('div', 'mby-collapse-inner', null, [fixPanel])]);
     const checkBtn = mk('button', 'mby-check-btn', 'Check'); checkBtn.type = 'button';
 
-    function rebuildFixInputs() {
+    function rebuildFixInputs(animate = true) {
       if (!se.requireFix) return;
-      fixRow.innerHTML = '';
-      if (st.pickedNoError || st.selectedSpans.size === 0) { fixRow.classList.add('hidden'); return; }
+      if (st.pickedNoError || st.selectedSpans.size === 0) {
+        fixRow.classList.add('hidden');
+        return;
+      }
+      const wasHidden = fixRow.classList.contains('hidden');
+      const doBuild = () => {
+        fixPanel.innerHTML = '';
+        Array.from(st.selectedSpans).sort((a, b) => a - b).forEach(spanIdx => {
+          const seg = se.segments.find(s => s.spanIndex === spanIdx);
+          const group = mk('div', 'mby-fix-input-group');
+          const label = mk('label', 'mby-fix-input-label', `Correction for "${ctx.htmlToPlainText(seg?.html || '')}":`);
+          const inp = mk('input', 'mby-fix-input');
+          inp.type = 'text'; inp.autocomplete = 'off'; inp.placeholder = 'Type the corrected wording...';
+          if (st.fixes[spanIdx]) inp.value = st.fixes[spanIdx];
+          inp.addEventListener('input', () => { st.fixes[spanIdx] = inp.value; ctx.refreshBottomQuestionStrip?.(); });
+          inp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
+          group.appendChild(label); group.appendChild(inp);
+          fixPanel.appendChild(group);
+        });
+      };
+      if (animate && !wasHidden && typeof animateLayoutHeights === 'function') {
+        animateLayoutHeights(fixPanel, doBuild, { durationMs: 210 });
+      } else {
+        doBuild();
+      }
       fixRow.classList.remove('hidden');
-      Array.from(st.selectedSpans).sort((a, b) => a - b).forEach(spanIdx => {
-        const seg = se.segments.find(s => s.spanIndex === spanIdx);
-        const label = mk('label', 'mby-fix-input-label', `Correction for "${ctx.htmlToPlainText(seg?.html || '')}":`);
-        const inp = mk('input', 'mby-fix-input');
-        inp.type = 'text'; inp.autocomplete = 'off'; inp.placeholder = 'Type the corrected wording...';
-        if (st.fixes[spanIdx]) inp.value = st.fixes[spanIdx];
-        inp.addEventListener('input', () => { st.fixes[spanIdx] = inp.value; ctx.refreshBottomQuestionStrip?.(); });
-        inp.addEventListener('keydown', e => { if (e.key === 'Enter' && ctx.getGradingMode?.() !== 'deferred') { e.preventDefault(); checkBtn.click(); } });
-        fixRow.appendChild(label); fixRow.appendChild(inp);
-      });
     }
 
     let noErrorBtn = null;
@@ -68,7 +82,7 @@
       });
     }
 
-    rebuildFixInputs();
+    rebuildFixInputs(false);
     const feedback = mk('span');
     const explanationBox = MBY.helpers.createExplanationBox(se.explanationHtml, st.checked, ctx);
     const retryBtn = MBY.helpers.createRetryBtn(() => {
@@ -77,10 +91,14 @@
       st.fixes = {};
       st.checked = false;
       st.isCorrect = null;
-      stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
+      const clearBadges = () => {
+        stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
+      };
+      if (typeof animateLayoutHeights === 'function') animateLayoutHeights(stmtEl, clearBadges, { durationMs: 210 });
+      else clearBadges();
       chipByIdx.forEach(({ chip }) => chip.classList.remove('selected', 'correct', 'wrong', 'missed-error'));
       if (noErrorBtn) noErrorBtn.classList.remove('selected', 'correct', 'wrong');
-      rebuildFixInputs();
+      rebuildFixInputs(true);
       feedback.textContent = '';
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
@@ -94,43 +112,47 @@
     const runGrade = (deferredAuto = false) => {
       if (deferredAuto && (st.checked || (!st.pickedNoError && st.selectedSpans.size === 0))) return;
       let allOk = true;
-      stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
+      const applyBadges = () => {
+        stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
 
-      if (se.noError) {
-        allOk = st.pickedNoError && st.selectedSpans.size === 0;
-        if (noErrorBtn) { noErrorBtn.classList.remove('correct', 'wrong'); noErrorBtn.classList.add('correct'); }
-        chipByIdx.forEach(({ chip, seg }) => {
-          chip.classList.remove('correct', 'wrong', 'missed-error');
-          if (st.selectedSpans.has(seg.spanIndex)) chip.classList.add('wrong');
-        });
-      } else {
-        if (st.pickedNoError) { allOk = false; noErrorBtn?.classList.add('wrong'); }
-        else { noErrorBtn?.classList.remove('wrong', 'correct'); }
+        if (se.noError) {
+          allOk = st.pickedNoError && st.selectedSpans.size === 0;
+          if (noErrorBtn) { noErrorBtn.classList.remove('correct', 'wrong'); noErrorBtn.classList.add('correct'); }
+          chipByIdx.forEach(({ chip, seg }) => {
+            chip.classList.remove('correct', 'wrong', 'missed-error');
+            if (st.selectedSpans.has(seg.spanIndex)) chip.classList.add('wrong');
+          });
+        } else {
+          if (st.pickedNoError) { allOk = false; noErrorBtn?.classList.add('wrong'); }
+          else { noErrorBtn?.classList.remove('wrong', 'correct'); }
 
-        chipByIdx.forEach(({ chip, seg }) => {
-          const picked = st.selectedSpans.has(seg.spanIndex);
-          chip.classList.remove('correct', 'wrong', 'missed-error');
-          if (seg.isError) {
-            if (picked) {
-              const fixOk = !se.requireFix || MBY.helpers.evaluateRecallMatch(st.fixes[seg.spanIndex] || '', seg.corrections || [], true, false) !== 'wrong';
-              chip.classList.add(fixOk ? 'correct' : 'wrong');
-              if (!fixOk) allOk = false;
-            } else {
-              chip.classList.add('missed-error');
+          chipByIdx.forEach(({ chip, seg }) => {
+            const picked = st.selectedSpans.has(seg.spanIndex);
+            chip.classList.remove('correct', 'wrong', 'missed-error');
+            if (seg.isError) {
+              if (picked) {
+                const fixOk = !se.requireFix || MBY.helpers.evaluateRecallMatch(st.fixes[seg.spanIndex] || '', seg.corrections || [], true, false) !== 'wrong';
+                chip.classList.add(fixOk ? 'correct' : 'wrong');
+                if (!fixOk) allOk = false;
+              } else {
+                chip.classList.add('missed-error');
+                allOk = false;
+              }
+              if (seg.corrections?.length) {
+                const badge = mk('span', 'mby-error-fix-badge');
+                badge.innerHTML = '→ ' + (seg.primaryCorrectionHtml || '');
+                ctx.renderMathIn(badge);
+                chip.insertAdjacentElement('beforebegin', badge);
+              }
+            } else if (picked) {
+              chip.classList.add('wrong');
               allOk = false;
             }
-            if (seg.corrections?.length) {
-              const badge = mk('span', 'mby-error-fix-badge');
-              badge.innerHTML = '→ ' + (seg.primaryCorrectionHtml || '');
-              ctx.renderMathIn(badge);
-              chip.insertAdjacentElement('beforebegin', badge);
-            }
-          } else if (picked) {
-            chip.classList.add('wrong');
-            allOk = false;
-          }
-        });
-      }
+          });
+        }
+      };
+      if (typeof animateLayoutHeights === 'function') animateLayoutHeights(stmtEl, applyBadges, { durationMs: 220 });
+      else applyBadges();
 
       st.checked = true; st.isCorrect = allOk;
       MBY.helpers.recordGradeAttempt(m, allOk);

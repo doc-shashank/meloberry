@@ -431,36 +431,49 @@ function openFinishScreen(triggerSave) {
     }
   });
 
-  const detailHost = mk('div', 'mby-sum-detail-host');
+  const detailInner = mk('div', 'mby-collapse-inner');
+  const detailHost = mk('div', 'mby-sum-detail-host mby-collapse hidden', null, [detailInner]);
   let selectedTokenId = null;
 
   function renderDetailBox(tok) {
-    detailHost.innerHTML = '';
-    if (!tok || tok.type !== 'q') return;
-    const m = tok.metric || { activeTimeSpentMs: 0, kind: tok.q.kind };
-    const st = getSummaryItemStatus(m);
-    const viewBtn = mk('button', 'mby-nav-btn primary', 'View');
-    viewBtn.type = 'button';
-    viewBtn.style.padding = '6px 14px';
-    viewBtn.style.fontSize = '12.5px';
-    viewBtn.addEventListener('click', () => {
-      returnToSlides();
-      backToSummaryBtn?.classList.remove('hidden');
-      goToSlide(tok.slideIdx, tok.qIdx, { scrollToTop: true });
-    });
-    const box = mk('div', 'mby-sum-detail', null, [
-      mk('div', 'mby-sum-detail-kind', `${getHumanKindLabel(tok.q.kind)} · ${tok.quizTitle}`),
-      mk('div', 'mby-sum-detail-line', getQuestionFirstLine(tok.q)),
-      mk('div', 'mby-sum-detail-meta', null, [
-        mk('div', 'mby-sum-detail-stats', null, [
-          mk('span', null, `${((m.activeTimeSpentMs || 0) / 1000).toFixed(1)}s`),
-          mk('span', null, '|'),
-          mk('span', `mby-status-pill ${st.cls}`, st.text)
-        ]),
-        viewBtn
-      ])
-    ]);
-    detailHost.appendChild(box);
+    if (!tok || tok.type !== 'q') {
+      detailHost.classList.add('hidden');
+      return;
+    }
+    const wasHidden = detailHost.classList.contains('hidden');
+    const buildBox = () => {
+      detailInner.innerHTML = '';
+      const m = tok.metric || { activeTimeSpentMs: 0, kind: tok.q.kind };
+      const st = getSummaryItemStatus(m);
+      const viewBtn = mk('button', 'mby-nav-btn primary', 'View');
+      viewBtn.type = 'button';
+      viewBtn.style.padding = '6px 14px';
+      viewBtn.style.fontSize = '12.5px';
+      viewBtn.addEventListener('click', () => {
+        returnToSlides();
+        backToSummaryBtn?.classList.remove('hidden');
+        goToSlide(tok.slideIdx, tok.qIdx, { scrollToTop: true });
+      });
+      const box = mk('div', 'mby-sum-detail', null, [
+        mk('div', 'mby-sum-detail-kind', `${getHumanKindLabel(tok.q.kind)} · ${tok.quizTitle}`),
+        mk('div', 'mby-sum-detail-line', getQuestionFirstLine(tok.q)),
+        mk('div', 'mby-sum-detail-meta', null, [
+          mk('div', 'mby-sum-detail-stats', null, [
+            mk('span', null, `${((m.activeTimeSpentMs || 0) / 1000).toFixed(1)}s`),
+            mk('span', null, '|'),
+            mk('span', `mby-status-pill ${st.cls}`, st.text)
+          ]),
+          viewBtn
+        ])
+      ]);
+      detailInner.appendChild(box);
+    };
+    if (!wasHidden && typeof animateLayoutHeights === 'function') {
+      animateLayoutHeights(detailInner, buildBox, { durationMs: 200 });
+    } else {
+      buildBox();
+    }
+    detailHost.classList.remove('hidden');
   }
 
   if (gridTokens.length === 0) {
@@ -503,8 +516,18 @@ function openFinishScreen(triggerSave) {
       });
     }
 
-    upBtn.addEventListener('click', () => { pageStart = Math.max(0, pageStart - PAGE_SIZE); renderGridPage(); });
-    dnBtn.addEventListener('click', () => { if (pageStart + PAGE_SIZE < gridTokens.length) { pageStart += PAGE_SIZE; renderGridPage(); } });
+    upBtn.addEventListener('click', () => {
+      pageStart = Math.max(0, pageStart - PAGE_SIZE);
+      if (typeof animateLayoutHeights === 'function') animateLayoutHeights(gridEl, renderGridPage, { durationMs: 200 });
+      else renderGridPage();
+    });
+    dnBtn.addEventListener('click', () => {
+      if (pageStart + PAGE_SIZE < gridTokens.length) {
+        pageStart += PAGE_SIZE;
+        if (typeof animateLayoutHeights === 'function') animateLayoutHeights(gridEl, renderGridPage, { durationMs: 200 });
+        else renderGridPage();
+      }
+    });
     renderGridPage();
     gridWrap.appendChild(upBtn);
     gridWrap.appendChild(gridEl);
@@ -1191,19 +1214,26 @@ function renderSearchResults() {
       ? `Session outline • ${currentSearchMatches.length} of ${filtered.length} item(s)`
       : `${filtered.length} match(es) for "${rawQ}"`;
   }
-  searchResultsEl.innerHTML = '';
-  if (currentSearchMatches.length === 0) {
-    searchResultsEl.appendChild(mk('div', 'mby-search-empty', 'No matching study blocks or questions found for this filter.'));
-    return;
+  const doRenderResults = () => {
+    searchResultsEl.innerHTML = '';
+    if (currentSearchMatches.length === 0) {
+      searchResultsEl.appendChild(mk('div', 'mby-search-empty', 'No matching study blocks or questions found for this filter.'));
+      return;
+    }
+    if (tokens.length === 0) {
+      renderSessionOutline(currentSearchMatches);
+      return;
+    }
+    currentSearchMatches.forEach((item, idx) => {
+      const matchTokens = highlightTermsById?.get(item.id) || tokens;
+      searchResultsEl.appendChild(buildSearchItemButton(item, idx, matchTokens));
+    });
+  };
+  if (typeof animateLayoutHeights === 'function' && searchModal && !searchModal.classList.contains('hidden')) {
+    animateLayoutHeights(searchResultsEl, doRenderResults, { durationMs: 180 });
+  } else {
+    doRenderResults();
   }
-  if (tokens.length === 0) {
-    renderSessionOutline(currentSearchMatches);
-    return;
-  }
-  currentSearchMatches.forEach((item, idx) => {
-    const matchTokens = highlightTermsById?.get(item.id) || tokens;
-    searchResultsEl.appendChild(buildSearchItemButton(item, idx, matchTokens));
-  });
 }
 
 function openSearchModal() {
