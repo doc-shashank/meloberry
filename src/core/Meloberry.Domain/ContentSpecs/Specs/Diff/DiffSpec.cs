@@ -183,6 +183,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Diff
         public long EasyCeilingMs => 35_000;
         public long HardFloorMs => 180_000;
 
+        public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+            question is PayloadQuestion pq && !string.IsNullOrWhiteSpace(pq.PayloadJson) &&
+            PayloadCodec.TryDeserialize<DifferentiationPayload>(pq.PayloadJson, out var df) && df is not null
+                ? (df.Title ?? "Differentiation table", df.Explanation)
+                : null;
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||

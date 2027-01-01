@@ -1690,7 +1690,7 @@ public sealed class AuthoringValidationRegressionTests : IDisposable
     [Fact]
     public void AnalysisReportStore_RejectsMalformedSubItemResultsMissingSubItemId()
     {
-        var store = new AnalysisReportStore(new WorkingDirectoryProvider());
+        var store = new AnalysisReportStore(new WorkingDirectoryProvider(), Meloberry.Domain.ContentSpecs.DomainContentSpecRegistry.QuestionKindCatalog);
         var badJson = """
             {
               "schemaVersion": "1.0",

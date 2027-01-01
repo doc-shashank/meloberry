@@ -332,60 +332,17 @@ public sealed class HydrateReviewInsightsWorkflow(
 
     private static (string Prompt, string? Explanation) ExtractPromptAndExplanation(Question question)
     {
-        switch (question)
+        if (DomainContentSpecRegistry.TryGetByQuestionType(question.Type, out var desc))
         {
-            case McqQuestion mcq:
-                return (Truncate(mcq.Text, 240), TruncateOptional(mcq.Explanation, 240));
+            if (desc.ExtractQuestionPromptAndExplanation(question) is { } extracted)
+                return (Truncate(extracted.Prompt, 240), TruncateOptional(extracted.Explanation, 240));
 
-            case FlashcardQuestion fc:
-                var front = string.IsNullOrWhiteSpace(fc.Front.Text) ? "(Image front)" : fc.Front.Text;
-                var back = string.IsNullOrWhiteSpace(fc.Back.Text) ? null : fc.Back.Text;
-                return (Truncate(front, 240), TruncateOptional(back, 240));
-
-            case PayloadQuestion pq:
-                return ExtractPayloadPrompt(pq);
-
-            default:
-                return ($"{Question.ToWireString(question.Type)} ({question.Id})", null);
-        }
-    }
-
-    private static (string Prompt, string? Explanation) ExtractPayloadPrompt(PayloadQuestion pq)
-    {
-        var json = pq.PayloadJson;
-        if (!string.IsNullOrWhiteSpace(json))
-        {
-            switch (pq.Type)
-            {
-                case QuestionType.FillBlank when PayloadCodec.TryDeserialize<FillBlankPayload>(json, out var fb) && fb is not null:
-                    return (Truncate(fb.Text, 240), TruncateOptional(fb.Explanation, 240));
-                case QuestionType.AssertionReason when PayloadCodec.TryDeserialize<AssertionReasonPayload>(json, out var ar) && ar is not null:
-                    return (Truncate($"Assertion: {ar.Assertion} | Reason: {ar.Reason}", 240), TruncateOptional(ar.Explanation, 240));
-                case QuestionType.SpotError when PayloadCodec.TryDeserialize<SpotErrorPayload>(json, out var se) && se is not null:
-                    return (Truncate(se.Text, 240), TruncateOptional(se.Explanation, 240));
-                case QuestionType.Differentiation when PayloadCodec.TryDeserialize<DifferentiationPayload>(json, out var df) && df is not null:
-                    return (Truncate(df.Title ?? "Differentiation table", 240), TruncateOptional(df.Explanation, 240));
-                case QuestionType.Mechanism when PayloadCodec.TryDeserialize<MechanismPayload>(json, out var mc) && mc is not null:
-                    return (Truncate(mc.Title ?? "Mechanism sequence", 240), TruncateOptional(mc.Explanation, 240));
-                case QuestionType.RelabelImage when PayloadCodec.TryDeserialize<RelabelImagePayload>(json, out var rl) && rl is not null:
-                    return (Truncate(rl.Prompt ?? $"Relabel diagram ({rl.Boxes.Count} pins)", 240), TruncateOptional(rl.Explanation, 240));
-                case QuestionType.Classify when PayloadCodec.TryDeserialize<ClassifyPayload>(json, out var cl) && cl is not null:
-                    return (Truncate(cl.Title ?? "Classification", 240), TruncateOptional(cl.Explanation, 240));
-                case QuestionType.Match when PayloadCodec.TryDeserialize<MatchPayload>(json, out var mt) && mt is not null:
-                    return (Truncate(mt.Title ?? "Matching", 240), TruncateOptional(mt.Explanation, 240));
-                case QuestionType.Numeric when PayloadCodec.TryDeserialize<NumericPayload>(json, out var nm) && nm is not null:
-                    return (Truncate(nm.Prompt, 240), TruncateOptional(nm.Explanation, 240));
-            }
-        }
-
-        if (DomainContentSpecRegistry.TryGetByQuestionType(pq.Type, out var desc))
-        {
-            var firstText = desc.EnumerateQuestionMarkdownStrings(pq).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            var firstText = desc.EnumerateQuestionMarkdownStrings(question).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
             if (!string.IsNullOrWhiteSpace(firstText))
                 return (Truncate(firstText, 240), null);
         }
 
-        return ($"{Question.ToWireString(pq.Type)} ({pq.Id})", null);
+        return ($"{Question.ToWireString(question.Type)} ({question.Id})", null);
     }
 
     private static string BuildRemediationPrompt(string? workspaceFilter, IReadOnlyList<HydratedInsightItemDto> items)

@@ -188,7 +188,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
             new SessionAnalysisSummary(2, 1, 1, 1, 100.0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 1),
             [new SlideAnalysisEntry(1, "Question_1", "fill-blank", 15000, 1, 1, null, null, true, true, null, null)],
             []);
-        var mdReport = sampleReport.ToMarkdownReport();
+        var mdReport = sampleReport.ToMarkdownReport(Meloberry.Domain.ContentSpecs.DomainContentSpecRegistry.QuestionKindCatalog);
         Assert.Contains("- **Graded Questions:**", mdReport);
         Assert.DoesNotContain("- **MCQs:**", mdReport);
 
@@ -937,7 +937,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var sessionCtx = await repo.FindSessionAsync(applied.TargetId);
         Assert.NotNull(sessionCtx);
         var artComp = sessionCtx!.Session.Components[0];
-        Assert.True(artComp.SetLayoutOverride("hotspotPinSizePx", "34").IsSuccess);
+        Assert.True(artComp.SetLayoutOverride("hotspotPinSizePx", "34", Meloberry.Domain.Layouts.LayoutBoundsCatalog.EntityOverrideValidator).IsSuccess);
 
         // Also seed a nested assets/ch1/fig_nested.png inside the workspace storage to verify nested subpath preservation
         var nestedStorageDir = Path.Combine(sessionCtx.StorageDirectory, "assets", "ch1");

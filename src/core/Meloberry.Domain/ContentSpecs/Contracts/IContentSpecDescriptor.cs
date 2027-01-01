@@ -29,6 +29,8 @@ public interface IContentSpecDescriptor
     IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block) => [];
     IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question) => [];
 
+    (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) => null;
+
     (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) => (true, null);
 
     JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage);

@@ -11,6 +11,7 @@ namespace Meloberry.Application.Analytics;
 public sealed class RecordAnalysisToScheduleHandler(
     IReviewScheduleStore store,
     IReviewScheduler scheduler,
+    IQuestionKindCatalog questionKindCatalog,
     IStudySidecarObserver? sidecarObserver = null)
 {
     public async Task<Result<RecordAnalysisToScheduleResponse>> HandleAsync(
@@ -70,7 +71,7 @@ public sealed class RecordAnalysisToScheduleHandler(
                 continue;
             }
 
-            var outcome = SlideOutcomeMapper.MapOutcome(slide);
+            var outcome = SlideOutcomeMapper.MapOutcome(slide, questionKindCatalog);
             if (outcome is null)
             {
                 skipped++;
@@ -166,7 +167,7 @@ public sealed class RecordAnalysisToScheduleHandler(
 
         var canonicalWeakCount = report.WeakItemIds is { Count: > 0 }
             ? report.WeakItemIds.Count
-            : report.ComputeCanonicalWeakItemIds().Count;
+            : report.ComputeCanonicalWeakItemIds(questionKindCatalog).Count;
 
         var reportRecord = new IngestedReportRecord(
             WorkspaceId: reportWorkspaceId,
@@ -237,7 +238,9 @@ public sealed class RecordAnalysisToScheduleHandler(
     }
 }
 
-public sealed class GetDueReviewQueueHandler(IReviewScheduleStore store)
+public sealed class GetDueReviewQueueHandler(
+    IReviewScheduleStore store,
+    IQuestionKindCatalog questionKindCatalog)
 {
     public async Task<Result<ReviewQueueStatusResponse>> HandleAsync(
         GetDueReviewQueueQuery query,
@@ -251,7 +254,7 @@ public sealed class GetDueReviewQueueHandler(IReviewScheduleStore store)
         if (!string.IsNullOrWhiteSpace(query.QuestionKind))
         {
             normalizedKind = query.QuestionKind.Trim().ToLowerInvariant();
-            if (!SlideOutcomeMapper.IsQuestionKind(normalizedKind))
+            if (!SlideOutcomeMapper.IsQuestionKind(normalizedKind, questionKindCatalog))
                 return new Error("Review.InvalidKind", $"Unsupported review question kind '{query.QuestionKind}'.", ErrorType.Validation);
         }
 

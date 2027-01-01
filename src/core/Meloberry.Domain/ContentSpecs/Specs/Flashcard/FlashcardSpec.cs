@@ -25,6 +25,14 @@ public sealed class FlashcardSpecDescriptor : IContentSpecDescriptor
         if (!string.IsNullOrWhiteSpace(card.Back.ImagePath)) assets.Add(card.Back.ImagePath);
     }
 
+    public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question)
+    {
+        if (question is not FlashcardQuestion fc) return null;
+        var front = string.IsNullOrWhiteSpace(fc.Front.Text) ? "(Image front)" : fc.Front.Text;
+        var back = string.IsNullOrWhiteSpace(fc.Back.Text) ? null : fc.Back.Text;
+        return (front, back);
+    }
+
     public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
     {
         if (question is not FlashcardQuestion card) yield break;

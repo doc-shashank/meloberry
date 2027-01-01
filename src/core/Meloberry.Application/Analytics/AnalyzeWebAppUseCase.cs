@@ -34,6 +34,7 @@ public sealed record AnalyzeWebAppResponse(
 
 public sealed class AnalyzeWebAppHandler(
     IAnalysisReportStore reportStore,
+    IQuestionKindCatalog questionKindCatalog,
     RecordAnalysisToScheduleHandler? reviewRecorder = null,
     IWorkingDirectoryProvider? workingDirectoryProvider = null)
 {
@@ -134,7 +135,7 @@ public sealed class AnalyzeWebAppHandler(
         var latest = ordered[0];
         var included = query.IncludeAllRuns ? ordered : [latest];
 
-        var summaryMd = BuildMarkdownOutput(included, ordered.Count);
+        var summaryMd = BuildMarkdownOutput(included, ordered.Count, questionKindCatalog);
         return new AnalyzeWebAppResponse(
             resolvedTarget,
             ordered.Count,
@@ -183,10 +184,13 @@ public sealed class AnalyzeWebAppHandler(
         }
     }
 
-    private static string BuildMarkdownOutput(IReadOnlyList<SessionAnalysisReport> included, int totalRunsFound)
+    private static string BuildMarkdownOutput(
+        IReadOnlyList<SessionAnalysisReport> included,
+        int totalRunsFound,
+        IQuestionKindCatalog questionKindCatalog)
     {
         if (included.Count == 1)
-            return included[0].ToMarkdownReport();
+            return included[0].ToMarkdownReport(questionKindCatalog);
 
         var sb = new StringBuilder();
         var gradedRuns = included.Where(r => r.Summary.GradedTotal > 0).ToList();
@@ -203,7 +207,7 @@ public sealed class AnalyzeWebAppHandler(
         sb.AppendLine();
 
         var frequentWeak = included
-            .SelectMany(r => r.WeakItemIds is { Count: > 0 } ? r.WeakItemIds : r.ComputeCanonicalWeakItemIds())
+            .SelectMany(r => r.WeakItemIds is { Count: > 0 } ? r.WeakItemIds : r.ComputeCanonicalWeakItemIds(questionKindCatalog))
             .GroupBy(id => id, StringComparer.Ordinal)
             .OrderByDescending(g => g.Count())
             .ToList();
@@ -219,7 +223,7 @@ public sealed class AnalyzeWebAppHandler(
 
         sb.AppendLine("## Latest Run Detail");
         sb.AppendLine();
-        sb.AppendLine(included[0].ToMarkdownReport());
+        sb.AppendLine(included[0].ToMarkdownReport(questionKindCatalog));
         return sb.ToString().TrimEnd();
     }
 }

@@ -3,6 +3,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Classify;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Classify;
 
@@ -57,6 +58,41 @@ public sealed class ClassifySpecModule : IContentSpecModule
             },
             Scope: "content",
             Category: "question");
+
+    public async Task<Result<string?>> MaterializeQuestionPayloadAsync(SpecPayloadMaterializationContext context, CancellationToken ct)
+    {
+        if (!PayloadCodec.TryDeserialize<ClassifyPayload>(context.Spec.PayloadJson, out var parsed) || parsed is null)
+            return new Error("Json.InvalidQuestion", "Classify question requires valid 'buckets' and 'items' payload data.", ErrorType.Validation);
+
+        var buckets = (parsed.Buckets ?? [])
+            .Where(b => b is not null)
+            .Select((b, idx) => new ClassifyBucket(b.BucketId >= 0 ? b.BucketId : idx, b.Name?.Trim() ?? string.Empty))
+            .ToList();
+        var items = new List<ClassifyItem>();
+        int itIdx = 0;
+        foreach (var it in (parsed.Items ?? []).Where(x => x is not null))
+        {
+            string? storedImg = null;
+            if (!string.IsNullOrWhiteSpace(it.ImagePath))
+            {
+                var imgCopy = await context.ResolveImageAsync(it.ImagePath, ct);
+                if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                storedImg = imgCopy.Value;
+            }
+            items.Add(new ClassifyItem(
+                itIdx++,
+                it.IsDistractor ? null : it.BucketId,
+                string.IsNullOrWhiteSpace(it.Text) ? null : it.Text.Trim(),
+                storedImg,
+                it.IsDistractor));
+        }
+        return PayloadCodec.Serialize(new ClassifyPayload(
+            string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
+            buckets,
+            items,
+            string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+            parsed.ShuffleBank));
+    }
 
     public Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {

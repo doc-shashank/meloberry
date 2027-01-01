@@ -2,6 +2,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Numeric;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Numeric;
 
@@ -10,6 +11,7 @@ public sealed class NumericSpecModule : IContentSpecModule
     public static NumericSpecModule Instance { get; } = new();
 
     public IContentSpecDescriptor Descriptor => NumericSpecDescriptor.Instance;
+    public bool AllowsTopLevelQuestionImagePath => true;
     public bool SupportsImage => true;
     public string AuthoringHint => "Provide prompt, finite numeric answer, optional numeric tolerance + toleranceMode ('absolute'|'percent'), and unit.";
 
@@ -49,6 +51,41 @@ public sealed class NumericSpecModule : IContentSpecModule
             },
             Scope: "content",
             Category: "question");
+
+    public async Task<Result<string?>> MaterializeQuestionPayloadAsync(SpecPayloadMaterializationContext context, CancellationToken ct)
+    {
+        if (!PayloadCodec.TryDeserialize<NumericPayload>(context.Spec.PayloadJson, out var parsed) || parsed is null)
+            return new Error("Json.InvalidQuestion", "Numeric question requires valid 'answer' and prompt payload data.", ErrorType.Validation);
+
+        if (!PayloadRules.IsValidToleranceMode(parsed.ToleranceMode))
+            return new Error("Json.InvalidQuestion", $"Invalid numeric toleranceMode '{parsed.ToleranceMode}'. Use 'absolute' or 'percent'.", ErrorType.Validation);
+
+        string? storedImg = null;
+        if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
+        {
+            var imgCopy = await context.ResolveImageAsync(parsed.ImagePath, ct);
+            if (!imgCopy.IsSuccess) return imgCopy.Error!;
+            storedImg = imgCopy.Value;
+        }
+
+        var unitAliases = (parsed.UnitAliases ?? [])
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Select(u => u.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return PayloadCodec.Serialize(new NumericPayload(
+            (parsed.Prompt ?? string.Empty).Trim(),
+            parsed.Answer,
+            parsed.Tolerance,
+            PayloadRules.NormalizeToleranceMode(parsed.ToleranceMode),
+            string.IsNullOrWhiteSpace(parsed.Unit) ? null : parsed.Unit.Trim(),
+            string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
+            string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+            storedImg,
+            unitAliases.Count > 0 ? unitAliases : null,
+            PayloadRules.NormalizeNumericImagePosition(parsed.ImagePosition)));
+    }
 
     public async Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {

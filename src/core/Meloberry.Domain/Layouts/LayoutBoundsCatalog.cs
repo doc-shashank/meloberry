@@ -380,8 +380,8 @@ public static class LayoutBoundsCatalog
             s.ApplicableTargets.Contains(normalizedTarget, StringComparer.OrdinalIgnoreCase));
     }
 
-    public static void RegisterEntityOverrideValidator() =>
-        EntityLayoutValidationRegistry.Register(new CatalogEntityLayoutOverrideValidator());
+    public static IEntityLayoutOverrideValidator EntityOverrideValidator { get; } =
+        new CatalogEntityLayoutOverrideValidator();
 
     private sealed class CatalogEntityLayoutOverrideValidator : IEntityLayoutOverrideValidator
     {

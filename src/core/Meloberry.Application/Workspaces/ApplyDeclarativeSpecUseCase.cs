@@ -51,6 +51,7 @@ public sealed class WorkspaceApplyHandler(
     IContentInspector contentInspector,
     ISidecarFileReader sidecarFileReader,
     LintHandler lintHandler,
+    IEntityLayoutOverrideValidator layoutOverrideValidator,
     IUploadVaultStore? uploadVaultStore = null)
 {
     public async Task<Result<ApplyWorkspaceSpecResponse>> HandleAsync(ApplyWorkspaceSpecCommand command, CancellationToken cancellationToken = default)
@@ -358,7 +359,7 @@ public sealed class WorkspaceApplyHandler(
         {
             foreach (var (prop, val) in compSpec.LayoutOverrides)
             {
-                var lRes = comp.SetLayoutOverride(prop, val);
+                var lRes = comp.SetLayoutOverride(prop, val, layoutOverrideValidator);
                 if (!lRes.IsSuccess) return lRes.Error!;
             }
         }
@@ -425,7 +426,7 @@ public sealed class WorkspaceApplyHandler(
             {
                 var qId = idGenerator.NewQuestionId();
                 var matRes = await SpecMaterializer.MaterializeQuestionAsync(
-                    qId, quiz.Id, quiz.Questions.Count + 1, qSpec, compAssetDir, specRootDir, sidecarFileReader, ResolveImageAsync, ct);
+                    qId, quiz.Id, quiz.Questions.Count + 1, qSpec, compAssetDir, specRootDir, sidecarFileReader, ResolveImageAsync, layoutOverrideValidator, ct);
                 if (!matRes.IsSuccess) return matRes.Error!;
                 if (qSpec.StageIndex > 0) matRes.Value.SetStageIndex(qSpec.StageIndex);
 

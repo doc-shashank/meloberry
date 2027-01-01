@@ -267,11 +267,11 @@ public sealed class ReorganizationTests : IDisposable
         Assert.Equal(2, c2.Index);
 
         // 2. SessionComponent: Tier-2 per-spec overrides accepted on Article & Quiz
-        Meloberry.Domain.Layouts.LayoutBoundsCatalog.RegisterEntityOverrideValidator();
-        var artOverride = c1.SetLayoutOverride("hotspotPinSizePx", "30");
+        var layoutValidator = Meloberry.Domain.Layouts.LayoutBoundsCatalog.EntityOverrideValidator;
+        var artOverride = c1.SetLayoutOverride("hotspotPinSizePx", "30", layoutValidator);
         Assert.True(artOverride.IsSuccess, artOverride.Error?.Description);
         var quizComp = session.AddComponent("Component_3", ComponentKind.Quiz, QuizType.Mixed).Value;
-        var quizOverride = quizComp.SetLayoutOverride("bucketColumns", "3");
+        var quizOverride = quizComp.SetLayoutOverride("bucketColumns", "3", layoutValidator);
         Assert.True(quizOverride.IsSuccess, quizOverride.Error?.Description);
 
         // 3. PayloadRules.ResolveHotspotsFromSidecar: blank sidecar label does not wildcard-match
@@ -563,17 +563,19 @@ public sealed class KernelHardeningTests : IDisposable
     }
 
     [Fact]
-    public void EntityLayoutValidationRegistry_ExplicitStartupRegistration_ValidatesWithoutReflection()
+    public void EntityLayoutOverrideValidator_DiRegistration_ValidatesWithoutStaticRegistry()
     {
         var services = new ServiceCollection();
         services.AddApplication();
+        using var sp = services.BuildServiceProvider();
+        var validator = sp.GetRequiredService<IEntityLayoutOverrideValidator>();
 
         var session = StudySession.Create("Session_20261225_120000_001", _tempRoot).Value;
         var comp = session.AddComponent("Component_1", ComponentKind.Article, null).Value;
 
-        var ok = comp.SetLayoutOverride("hotspotPinSizePx", "30");
+        var ok = comp.SetLayoutOverride("hotspotPinSizePx", "30", validator);
         Assert.True(ok.IsSuccess, ok.Error?.Description);
-        Assert.NotEmpty(EntityLayoutValidationRegistry.GetAllLayoutPropertyDescriptors());
+        Assert.NotEmpty(validator.GetAllLayoutPropertyDescriptors());
     }
 
     private sealed class CountingSchemaContributor : IAppSettingsSchemaContributor

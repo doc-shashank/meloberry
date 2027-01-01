@@ -6,7 +6,9 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Infrastructure.Analytics;
 
-public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirectoryProvider) : IAnalysisReportStore
+public sealed class AnalysisReportStore(
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    IQuestionKindCatalog questionKindCatalog) : IAnalysisReportStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -18,7 +20,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
     public Result<SessionAnalysisReport> ParseAndValidateReport(string rawReportJson, string sourceLabel = "analysis.json") =>
         ParseAndValidateReportCore(rawReportJson, sourceLabel, allowEmptySlides: false);
 
-    private static Result<SessionAnalysisReport> ParseAndValidateReportCore(
+    private Result<SessionAnalysisReport> ParseAndValidateReportCore(
         string rawReportJson,
         string sourceLabel,
         bool allowEmptySlides)
@@ -42,7 +44,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         }
 
         var normalizedMode = SessionModes.Normalize(parsed!.SessionMode);
-        var canonicalWeak = parsed.ComputeCanonicalWeakItemIds();
+        var canonicalWeak = parsed.ComputeCanonicalWeakItemIds(questionKindCatalog);
         var mergedWeak = parsed.WeakItemIds is { Count: > 0 }
             ? parsed.WeakItemIds.Concat(canonicalWeak).Distinct(StringComparer.Ordinal).ToList()
             : canonicalWeak;
@@ -104,7 +106,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         var mdPath = Path.Combine(reportsDir, $"{safeId}_analysis_{stamp}.analysis.md");
         await File.WriteAllTextAsync(jsonPath, JsonSerializer.Serialize(parsed, JsonOptions), cancellationToken);
         // Canonical Markdown rendering always originates from the validated v1.0 report unless an explicit override is supplied.
-        await File.WriteAllTextAsync(mdPath, string.IsNullOrWhiteSpace(rawMarkdown) ? parsed.ToMarkdownReport() : rawMarkdown, cancellationToken);
+        await File.WriteAllTextAsync(mdPath, string.IsNullOrWhiteSpace(rawMarkdown) ? parsed.ToMarkdownReport(questionKindCatalog) : rawMarkdown, cancellationToken);
         return new SavedAnalysisFiles(jsonPath, mdPath, parsed);
     }
 
@@ -201,7 +203,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         "again", "hard", "good", "easy", "known", "needsReview"
     };
 
-    private static bool IsValidReport(SessionAnalysisReport? r, bool allowEmptySlides, out string reason)
+    private bool IsValidReport(SessionAnalysisReport? r, bool allowEmptySlides, out string reason)
     {
         if (r is null ||
             !string.Equals(r.SchemaVersion?.Trim(), SessionAnalysisReport.CurrentSchemaVersion, StringComparison.Ordinal) ||
@@ -298,7 +300,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
             var slideKind = slide.Kind?.Trim();
             if (string.IsNullOrWhiteSpace(slideKind) ||
                 (!string.Equals(slideKind, "article", StringComparison.OrdinalIgnoreCase) &&
-                 !QuestionKindRegistry.IsQuestionKind(slideKind)))
+                 !questionKindCatalog.IsQuestionKind(slideKind)))
             {
                 reason = $"slides[{i}].kind '{slide.Kind}' is not a supported slide kind.";
                 return false;

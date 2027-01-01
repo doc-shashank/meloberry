@@ -3,6 +3,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Match;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Match;
 
@@ -59,6 +60,59 @@ public sealed class MatchSpecModule : IContentSpecModule
             },
             Scope: "content",
             Category: "question");
+
+    public async Task<Result<string?>> MaterializeQuestionPayloadAsync(SpecPayloadMaterializationContext context, CancellationToken ct)
+    {
+        if (!PayloadCodec.TryDeserialize<MatchPayload>(context.Spec.PayloadJson, out var parsed) || parsed is null)
+            return new Error("Json.InvalidQuestion", "Match question requires valid 'pairs' payload data.", ErrorType.Validation);
+
+        var pairs = new List<MatchPair>();
+        int pIdx = 0;
+        foreach (var p in (parsed.Pairs ?? []).Where(x => x is not null))
+        {
+            string? leftImg = null, rightImg = null;
+            if (!string.IsNullOrWhiteSpace(p.LeftImagePath))
+            {
+                var imgCopy = await context.ResolveImageAsync(p.LeftImagePath, ct);
+                if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                leftImg = imgCopy.Value;
+            }
+            if (!string.IsNullOrWhiteSpace(p.RightImagePath))
+            {
+                var imgCopy = await context.ResolveImageAsync(p.RightImagePath, ct);
+                if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                rightImg = imgCopy.Value;
+            }
+            pairs.Add(new MatchPair(
+                pIdx++,
+                string.IsNullOrWhiteSpace(p.Left) ? null : p.Left.Trim(),
+                string.IsNullOrWhiteSpace(p.Right) ? null : p.Right.Trim(),
+                leftImg,
+                rightImg));
+        }
+        var distractors = new List<MatchDistractor>();
+        foreach (var d in (parsed.Distractors ?? []).Where(x => x is not null))
+        {
+            string? dImg = null;
+            if (!string.IsNullOrWhiteSpace(d.ImagePath))
+            {
+                var imgCopy = await context.ResolveImageAsync(d.ImagePath, ct);
+                if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                dImg = imgCopy.Value;
+            }
+            var dText = string.IsNullOrWhiteSpace(d.Text) ? null : d.Text.Trim();
+            if (dText is not null || dImg is not null)
+                distractors.Add(new MatchDistractor(dText, dImg));
+        }
+        return PayloadCodec.Serialize(new MatchPayload(
+            string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
+            pairs,
+            distractors,
+            string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+            string.IsNullOrWhiteSpace(parsed.LeftHeader) ? null : parsed.LeftHeader.Trim(),
+            string.IsNullOrWhiteSpace(parsed.RightHeader) ? null : parsed.RightHeader.Trim(),
+            parsed.ShuffleBank));
+    }
 
     public Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {

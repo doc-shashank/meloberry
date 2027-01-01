@@ -76,9 +76,6 @@ public static class DomainContentSpecRegistry
 
     public static IQuestionKindCatalog QuestionKindCatalog { get; } = new ContentSpecQuestionKindCatalog(All);
 
-    public static void RegisterQuestionKindCatalog() =>
-        QuestionKindRegistry.Register(QuestionKindCatalog);
-
     private sealed class ContentSpecQuestionKindCatalog : IQuestionKindCatalog
     {
         private readonly IReadOnlyList<QuestionKindDescriptor> _all;

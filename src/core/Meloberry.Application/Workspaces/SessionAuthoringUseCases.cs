@@ -658,7 +658,8 @@ public sealed class CheckSessionReadinessHandler(
     ManagedSessionResolver sessionResolver,
     ISessionIrLoader sessionIrLoader,
     ISidecarFileReader sidecarFileReader,
-    LintHandler lintHandler)
+    LintHandler lintHandler,
+    IEntityLayoutOverrideValidator layoutOverrideValidator)
 {
     public async Task<Result<SessionReadinessReport>> HandleAsync(
         CheckSessionReadinessQuery query,
@@ -1032,7 +1033,7 @@ public sealed class CheckSessionReadinessHandler(
             {
                 foreach (var (prop, val) in compSpec.LayoutOverrides)
                 {
-                    var lRes = comp.SetLayoutOverride(prop, val);
+                    var lRes = comp.SetLayoutOverride(prop, val, layoutOverrideValidator);
                     if (!lRes.IsSuccess)
                         issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].layoutOverrides.{prop}", lRes.Error!.Code, lRes.Error.Description, lRes.Error.Hint, docCompId, null));
                 }
@@ -1115,7 +1116,7 @@ public sealed class CheckSessionReadinessHandler(
                     qi++;
 
                     var matRes = await SpecMaterializer.MaterializeQuestionAsync(
-                        qId, comp.Quiz.Id, comp.Quiz.Questions.Count + 1, qSpec, baseDirectory, baseDirectory, sidecarFileReader, ResolveCheckImageAsync, ct);
+                        qId, comp.Quiz.Id, comp.Quiz.Questions.Count + 1, qSpec, baseDirectory, baseDirectory, sidecarFileReader, ResolveCheckImageAsync, layoutOverrideValidator, ct);
                     if (!matRes.IsSuccess)
                     {
                         issues.Add(new SessionIrValidationIssue($"$.components[{cIdx}].specs[{specId}]", matRes.Error!.Code, matRes.Error.Description, matRes.Error.Hint, docCompId, specId));
@@ -1191,6 +1192,7 @@ public sealed class MutateSessionAuthoringHandler(
     ISidecarFileReader sidecarFileReader,
     LintHandler lintHandler,
     IIdGenerator idGenerator,
+    IEntityLayoutOverrideValidator layoutOverrideValidator,
     ITaxonomyRegistryStore? taxonomyRegistryStore = null,
     IUploadVaultStore? uploadVaultStore = null)
 {
@@ -1670,7 +1672,7 @@ public sealed class MutateSessionAuthoringHandler(
         {
             var qSpec = questions[0];
             var matRes = await SpecMaterializer.MaterializeQuestionAsync(
-                specId, comp.Quiz.Id, Math.Max(1, sortIndex), qSpec, fullWs, fullWs, sidecarFileReader, ResolveImgAsync, cancellationToken);
+                specId, comp.Quiz.Id, Math.Max(1, sortIndex), qSpec, fullWs, fullWs, sidecarFileReader, ResolveImgAsync, layoutOverrideValidator, cancellationToken);
             if (!matRes.IsSuccess)
             {
                 pendingList.Add(PendingSpecItem.Create(

@@ -21,6 +21,9 @@ public sealed class McqSpecDescriptor : IContentSpecDescriptor
         assets.AddRange(mcq.Options.Where(o => !string.IsNullOrWhiteSpace(o.ImagePath)).Select(o => o.ImagePath!));
     }
 
+    public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+        question is McqQuestion mcq ? (mcq.Text, mcq.Explanation) : null;
+
     public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
     {
         if (question is not McqQuestion mcq) yield break;

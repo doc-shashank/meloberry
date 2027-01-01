@@ -11,6 +11,7 @@ namespace Meloberry.Application.Orchestration;
 
 public sealed class WebAppAnalysisIngestor(
     IAnalysisReportStore reportStore,
+    IQuestionKindCatalog questionKindCatalog,
     RecordAnalysisToScheduleHandler? reviewRecorder = null) : IWebAppAnalysisIngestor
 {
     public async Task<Result<CapturedAnalysisResult>> SaveReportToWebAppDirectoryAsync(
@@ -29,7 +30,7 @@ public sealed class WebAppAnalysisIngestor(
         return new CapturedAnalysisResult(
             saved.JsonPath,
             saved.MarkdownPath,
-            saved.Report.ToMarkdownReport(),
+            saved.Report.ToMarkdownReport(questionKindCatalog),
             saved.Report);
     }
 }

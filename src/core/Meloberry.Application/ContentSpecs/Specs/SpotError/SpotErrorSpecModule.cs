@@ -2,6 +2,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.SpotError;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.SpotError;
 
@@ -10,6 +11,7 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
     public static SpotErrorSpecModule Instance { get; } = new();
 
     public IContentSpecDescriptor Descriptor => SpotErrorSpecDescriptor.Instance;
+    public bool AllowsTopLevelQuestionImagePath => true;
     public bool SupportsImage => true;
     public IReadOnlyList<SchemaModeGroupSpec> ModeGroups { get; } =
     [
@@ -52,6 +54,21 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
             },
             Scope: "content",
             Category: "question");
+
+    public async Task<Result<string?>> MaterializeQuestionPayloadAsync(SpecPayloadMaterializationContext context, CancellationToken ct)
+    {
+        if (!PayloadCodec.TryDeserialize<SpotErrorPayload>(context.Spec.PayloadJson, out var parsed) || parsed is null)
+            return new Error("Json.InvalidQuestion", "Spot-the-error question requires valid 'text' payload data.", ErrorType.Validation);
+        var segsRes = PayloadRules.ParseSpotErrorTemplate(parsed.Text);
+        string? storedImg = null;
+        if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
+        {
+            var imgCopy = await context.ResolveImageAsync(parsed.ImagePath, ct);
+            if (!imgCopy.IsSuccess) return imgCopy.Error!;
+            storedImg = imgCopy.Value;
+        }
+        return PayloadCodec.Serialize(parsed with { Segments = segsRes.IsSuccess ? segsRes.Value : [], ImagePath = storedImg });
+    }
 
     public async Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {

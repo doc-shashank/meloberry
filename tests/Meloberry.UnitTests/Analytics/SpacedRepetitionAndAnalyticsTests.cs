@@ -18,11 +18,6 @@ namespace Meloberry.UnitTests.Analytics;
 
 public sealed class SpacedRepetitionTests : IDisposable
 {
-    static SpacedRepetitionTests()
-    {
-        DomainContentSpecRegistry.RegisterQuestionKindCatalog();
-    }
-
     private readonly WorkspaceTestFixture _fx = new("mby_srs_tests");
 
     public void Dispose() => _fx.Dispose();
@@ -83,54 +78,56 @@ public sealed class SpacedRepetitionTests : IDisposable
     [Fact]
     public void SlideOutcomeMapper_MapsAll12QuestionKindsAndSkipsArticlesAndUnvisitedSlides()
     {
+        var catalog = DomainContentSpecRegistry.QuestionKindCatalog;
+
         // Article slides are ignored
         var article = new SlideAnalysisEntry(1, "Comp_1", "article", 12_000, 1, null, null, null, null, null, null, null);
-        Assert.Null(SlideOutcomeMapper.MapOutcome(article));
+        Assert.Null(SlideOutcomeMapper.MapOutcome(article, catalog));
 
         // Unvisited / unattempted graded slides are ignored
         var unvisitedMcq = new SlideAnalysisEntry(2, "Q_unvisited", "mcq", 0, 0, 0, [], [1], null, null, null, null);
-        Assert.Null(SlideOutcomeMapper.MapOutcome(unvisitedMcq));
+        Assert.Null(SlideOutcomeMapper.MapOutcome(unvisitedMcq, catalog));
 
         // Fast first-try MCQ -> Easy; moderate first-try -> Good; slow first-try -> Hard; wrong -> Again
         Assert.Equal(ReviewOutcome.Easy, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(3, "Q_easy", "mcq", 9_000, 1, 1, [1], [1], true, true, null, null)));
+            new SlideAnalysisEntry(3, "Q_easy", "mcq", 9_000, 1, 1, [1], [1], true, true, null, null), catalog));
         Assert.Equal(ReviewOutcome.Good, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(4, "Q_good", "fill-blank", 30_000, 1, 1, null, null, true, true, null, null)));
+            new SlideAnalysisEntry(4, "Q_good", "fill-blank", 30_000, 1, 1, null, null, true, true, null, null), catalog));
         Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(5, "Q_hard_slow", "numeric", 120_000, 1, 1, null, null, true, true, null, null)));
+            new SlideAnalysisEntry(5, "Q_hard_slow", "numeric", 120_000, 1, 1, null, null, true, true, null, null), catalog));
         Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(6, "Q_hard_retry", "mcq", 40_000, 1, 2, null, null, false, true, null, null)));
+            new SlideAnalysisEntry(6, "Q_hard_retry", "mcq", 40_000, 1, 2, null, null, false, true, null, null), catalog));
         Assert.Equal(ReviewOutcome.Again, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(7, "Q_wrong", "relabel", 25_000, 1, 1, null, null, false, false, null, null)));
+            new SlideAnalysisEntry(7, "Q_wrong", "relabel", 25_000, 1, 1, null, null, false, false, null, null), catalog));
 
         // Flashcards: unrated skipped, needsReview -> Again, fast known -> Easy, normal known -> Good, multi-flip known -> Hard
         Assert.Null(SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(8, "Q_fc_none", "flashcard", 5_000, 1, null, null, null, null, null, 1, null)));
+            new SlideAnalysisEntry(8, "Q_fc_none", "flashcard", 5_000, 1, null, null, null, null, null, 1, null), catalog));
         Assert.Equal(ReviewOutcome.Again, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(9, "Q_fc_again", "flashcard", 8_000, 1, null, null, null, null, null, 2, "needsReview")));
+            new SlideAnalysisEntry(9, "Q_fc_again", "flashcard", 8_000, 1, null, null, null, null, null, 2, "needsReview"), catalog));
         Assert.Equal(ReviewOutcome.Easy, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(10, "Q_fc_easy", "flashcard", 7_000, 1, null, null, null, null, null, 1, "known")));
+            new SlideAnalysisEntry(10, "Q_fc_easy", "flashcard", 7_000, 1, null, null, null, null, null, 1, "known"), catalog));
         Assert.Equal(ReviewOutcome.Good, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(11, "Q_fc_good", "flashcard", 20_000, 1, null, null, null, null, null, 2, "known")));
+            new SlideAnalysisEntry(11, "Q_fc_good", "flashcard", 20_000, 1, null, null, null, null, null, 2, "known"), catalog));
         Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(12, "Q_fc_hard", "flashcard", 60_000, 1, null, null, null, null, null, 4, "known")));
+            new SlideAnalysisEntry(12, "Q_fc_hard", "flashcard", 60_000, 1, null, null, null, null, null, 4, "known"), catalog));
 
         // Explicit 4-tier flashcard ratings map directly
         Assert.Equal(ReviewOutcome.Again, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(10, "Q_fc_4_again", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "again")));
+            new SlideAnalysisEntry(10, "Q_fc_4_again", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "again"), catalog));
         Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(11, "Q_fc_4_hard", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "hard")));
+            new SlideAnalysisEntry(11, "Q_fc_4_hard", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "hard"), catalog));
         Assert.Equal(ReviewOutcome.Good, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(12, "Q_fc_4_good", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "good")));
+            new SlideAnalysisEntry(12, "Q_fc_4_good", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "good"), catalog));
         Assert.Equal(ReviewOutcome.Easy, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(13, "Q_fc_4_easy", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "easy")));
+            new SlideAnalysisEntry(13, "Q_fc_4_easy", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "easy"), catalog));
 
         // Unified IsWeakSlide flags 3+ check attempts and composite partial subItemResults misses
         Assert.True(SlideOutcomeMapper.IsWeakSlide(
-            new SlideAnalysisEntry(14, "Q_3attempts", "mcq", 15_000, 1, CheckAttempts: 3, FirstTryCorrect: false, IsCorrect: true)));
+            new SlideAnalysisEntry(14, "Q_3attempts", "mcq", 15_000, 1, CheckAttempts: 3, FirstTryCorrect: false, IsCorrect: true), catalog));
         Assert.True(SlideOutcomeMapper.IsWeakSlide(
             new SlideAnalysisEntry(15, "Q_partial", "relabel", 20_000, 1, CheckAttempts: 1, FirstTryCorrect: true, IsCorrect: true,
-                SubItemResults: [new SubItemResult("pin-1", "Aorta", true), new SubItemResult("pin-2", "Vena Cava", false)])));
+                SubItemResults: [new SubItemResult("pin-1", "Aorta", true), new SubItemResult("pin-2", "Vena Cava", false)]), catalog));
 
         // All 11 canonical question kinds are recognized
         string[] all11 =
@@ -139,7 +136,7 @@ public sealed class SpacedRepetitionTests : IDisposable
             "diff", "mechanism", "relabel", "classify", "match", "numeric"
         ];
         foreach (var kind in all11)
-            Assert.True(SlideOutcomeMapper.IsQuestionKind(kind), $"Expected '{kind}' to be schedulable.");
+            Assert.True(SlideOutcomeMapper.IsQuestionKind(kind, catalog), $"Expected '{kind}' to be schedulable.");
 
         // Origin target resolution prefers SourceWorkspaceId/SourceQuestionId/SourceRefKey
         var reviewSlide = new SlideAnalysisEntry(

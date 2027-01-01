@@ -94,7 +94,7 @@ public static class SpecMaterializer
         IReadOnlyList<DiagramHotspot> Hotspots,
         IReadOnlyList<IReadOnlyList<double>>? AvoidRects);
 
-    private sealed record ResolvedRelabelSidecar(
+    internal sealed record ResolvedRelabelSidecar(
         IReadOnlyList<RelabelBox> Boxes,
         IReadOnlyList<IReadOnlyList<double>>? AvoidRects);
 
@@ -134,7 +134,7 @@ public static class SpecMaterializer
         return res.IsSuccess ? Result<IReadOnlyList<DiagramHotspot>>.Success(res.Value.Hotspots) : res.Error!;
     }
 
-    private static async Task<Result<ResolvedRelabelSidecar>> LoadRelabelSidecarWithAvoidAsync(
+    internal static async Task<Result<ResolvedRelabelSidecar>> LoadRelabelSidecarWithAvoidAsync(
         string sidecarFullPath,
         string rawMasksPath,
         IReadOnlyList<RelabelIncludeEntry>? include,
@@ -316,10 +316,11 @@ public static class SpecMaterializer
                 else if (Quiz.TryParseQuestionType(qTypeNorm, out var qType))
                 {
                     string payloadJson = q.PayloadJson ?? "{}";
-                    if (qType == QuestionType.RelabelImage)
+                    if (ContentSpecRegistry.Default.TryGetByQuestionType(qType, out var qModule))
                     {
-                        var resolvedPayload = await TryResolveInMemoryRelabelPayloadAsync(
-                            componentId, specId, payloadJson, q.ImagePath, fullWs, fileReader, issues, cancellationToken);
+                        var resolvedPayload = await qModule.ResolveInMemoryQuestionPayloadAsync(
+                            new SpecInMemoryPayloadContext(componentId, specId, payloadJson, q.ImagePath, fullWs, fileReader, issues),
+                            cancellationToken);
                         if (resolvedPayload is null)
                             continue;
                         payloadJson = resolvedPayload;
@@ -336,66 +337,6 @@ public static class SpecMaterializer
                 }
             }
         }
-    }
-
-    private static async Task<string?> TryResolveInMemoryRelabelPayloadAsync(
-        string componentId,
-        string specId,
-        string payloadJson,
-        string? fallbackImagePath,
-        string fullWs,
-        ISidecarFileReader fileReader,
-        List<SpecMaterializationIssue> issues,
-        CancellationToken cancellationToken)
-    {
-        if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var parsedRel) ||
-            parsedRel is null)
-        {
-            return payloadJson;
-        }
-
-        if (string.IsNullOrWhiteSpace(parsedRel.MasksPath))
-        {
-            if (parsedRel.Boxes is { Count: > 0 } &&
-                parsedRel.Boxes.Any(b => b is not null && b.Rects is { Count: > 0 } && (b.Rect is null || b.Rect.Count != 4)))
-            {
-                var normalizedBoxes = parsedRel.Boxes
-                    .Where(b => b is not null)
-                    .Select((b, idx) =>
-                    {
-                        var normRects = NormalizeMultiRects(b.Rect, b.Rects, out var primaryRect);
-                        return b with { Index = idx + 1, Rect = primaryRect, Rects = normRects };
-                    })
-                    .ToList();
-                return PayloadCodec.Serialize(parsedRel with { Boxes = normalizedBoxes });
-            }
-            return payloadJson;
-        }
-
-        if (!PathConfinement.TryResolveInside(fullWs, parsedRel.MasksPath, out var sidecarFull) || !fileReader.FileExists(sidecarFull))
-        {
-            issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
-                $"Referenced masks sidecar '{parsedRel.MasksPath}' was not found.",
-                "Extract or copy the .meta.json file into ./assets/."));
-            return null;
-        }
-
-        var boxesRes = await LoadRelabelSidecarWithAvoidAsync(sidecarFull, parsedRel.MasksPath, parsedRel.Include, fileReader, cancellationToken);
-        if (!boxesRes.IsSuccess)
-        {
-            issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
-            return null;
-        }
-
-        var imgPath = !string.IsNullOrWhiteSpace(parsedRel.ImagePath) ? parsedRel.ImagePath : (fallbackImagePath ?? string.Empty);
-        return PayloadCodec.Serialize(parsedRel with
-        {
-            ImagePath = imgPath,
-            Boxes = boxesRes.Value.Boxes,
-            MasksPath = null,
-            Include = null,
-            AvoidRects = boxesRes.Value.AvoidRects
-        });
     }
 
     /// <summary>
@@ -600,11 +541,13 @@ public static class SpecMaterializer
         string? specRootDirectory,
         ISidecarFileReader sidecarFileReader,
         Func<string?, CancellationToken, Task<Result<string?>>> resolveImageAsync,
+        IEntityLayoutOverrideValidator layoutOverrideValidator,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(sidecarFileReader);
         ArgumentNullException.ThrowIfNull(resolveImageAsync);
+        ArgumentNullException.ThrowIfNull(layoutOverrideValidator);
 
         var typeNormalized = spec.Type?.Trim().ToLowerInvariant();
         if (typeNormalized == "mcq")
@@ -682,7 +625,7 @@ public static class SpecMaterializer
             }
 
             if (spec.SourceCitation is not null) mcq.SetSourceCitation(spec.SourceCitation);
-            var layoutRes = ApplyQuestionLayoutOverrides(mcq, spec.LayoutOverrides);
+            var layoutRes = ApplyQuestionLayoutOverrides(mcq, spec.LayoutOverrides, layoutOverrideValidator);
             return layoutRes.IsSuccess ? mcq : layoutRes.Error!;
         }
 
@@ -710,23 +653,30 @@ public static class SpecMaterializer
             }
 
             if (spec.SourceCitation is not null) card.SetSourceCitation(spec.SourceCitation);
-            var layoutRes = ApplyQuestionLayoutOverrides(card, spec.LayoutOverrides);
+            var layoutRes = ApplyQuestionLayoutOverrides(card, spec.LayoutOverrides, layoutOverrideValidator);
             return layoutRes.IsSuccess ? card : layoutRes.Error!;
         }
 
         if (Quiz.TryParseQuestionType(typeNormalized, out var qType) &&
             qType is not (QuestionType.Mcq or QuestionType.Flashcard) &&
-            DomainContentSpecRegistry.TryGetByQuestionType(qType, out _))
+            ContentSpecRegistry.Default.TryGetByQuestionType(qType, out var qModule))
         {
             if (spec.Front is not null || spec.Back is not null || spec.MaxOptions.HasValue ||
                 spec.IsMultiCorrect || spec.Options.Count > 0 ||
-                (!string.IsNullOrWhiteSpace(spec.ImagePath) && qType is not (QuestionType.RelabelImage or QuestionType.SpotError or QuestionType.Numeric)))
+                (!string.IsNullOrWhiteSpace(spec.ImagePath) && !qModule.AllowsTopLevelQuestionImagePath))
             {
                 return new Error("Json.InvalidFieldForType", $"Question type '{Question.ToWireString(qType)}' cannot specify MCQ/Flashcard fields ('front', 'back', 'options', 'maxOptions', 'isMultiCorrect', 'imagePath').", ErrorType.Validation);
             }
 
-            var canonicalPayloadRes = await MaterializeQuestionPayloadAsync(
-                questionId, containerId, qType, spec, componentAssetDirectory, specRootDirectory, sidecarFileReader, resolveImageAsync, cancellationToken);
+            var materializationCtx = new SpecPayloadMaterializationContext(
+                questionId,
+                containerId,
+                spec,
+                componentAssetDirectory,
+                specRootDirectory,
+                sidecarFileReader,
+                resolveImageAsync);
+            var canonicalPayloadRes = await qModule.MaterializeQuestionPayloadAsync(materializationCtx, cancellationToken);
             if (!canonicalPayloadRes.IsSuccess) return canonicalPayloadRes.Error!;
 
             var createdRes = PayloadQuestion.Create(questionId, containerId, initialIndex, qType, canonicalPayloadRes.Value ?? "{}");
@@ -740,359 +690,22 @@ public static class SpecMaterializer
             }
 
             if (spec.SourceCitation is not null) pq.SetSourceCitation(spec.SourceCitation);
-            var layoutRes = ApplyQuestionLayoutOverrides(pq, spec.LayoutOverrides);
+            var layoutRes = ApplyQuestionLayoutOverrides(pq, spec.LayoutOverrides, layoutOverrideValidator);
             return layoutRes.IsSuccess ? pq : layoutRes.Error!;
         }
 
         return QuestionErrors.InvalidType(spec.Type ?? string.Empty);
     }
 
-    private static async Task<Result<string?>> MaterializeQuestionPayloadAsync(
-        string questionId,
-        string containerId,
-        QuestionType qType,
-        JsonQuestionSpec spec,
-        string componentAssetDirectory,
-        string? specRootDirectory,
-        ISidecarFileReader sidecarFileReader,
-        Func<string?, CancellationToken, Task<Result<string?>>> resolveImageAsync,
-        CancellationToken cancellationToken)
-    {
-        if (qType == QuestionType.FillBlank)
-        {
-            if (!PayloadCodec.TryDeserialize<FillBlankPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Fill-in-the-blank question requires valid 'text' payload data.", ErrorType.Validation);
-            var slotsRes = PayloadRules.ParseFillBlankTemplate(parsed.Text);
-            var placeholder = string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim();
-            string? storedImg = null;
-            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
-            {
-                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
-                if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                storedImg = imgCopy.Value;
-            }
-            return PayloadCodec.Serialize(parsed with { Blanks = slotsRes.IsSuccess ? slotsRes.Value : [], Placeholder = placeholder, ImagePath = storedImg });
-        }
-
-        if (qType == QuestionType.AssertionReason)
-        {
-            if (!PayloadCodec.TryDeserialize<AssertionReasonPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Assertion-Reason question requires 'assertion', 'reason', and 'answer'.", ErrorType.Validation);
-            var normalizedAnswer = parsed.CustomOptions is { Count: > 0 }
-                ? (parsed.Answer ?? string.Empty).Trim()
-                : PayloadRules.NormalizeAssertionReasonAnswer(parsed.Answer);
-            var resolvedScheme = PayloadRules.ResolveAssertionReasonScheme(parsed.Scheme, normalizedAnswer);
-            string? storedImg = null;
-            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
-            {
-                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
-                if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                storedImg = imgCopy.Value;
-            }
-            var customOpts = parsed.CustomOptions is { Count: > 0 }
-                ? parsed.CustomOptions.Where(o => o is not null).Select(o => new AssertionReasonCustomOption(o.Code.Trim(), o.Label.Trim())).ToList()
-                : null;
-            return PayloadCodec.Serialize(parsed with { Answer = normalizedAnswer, Scheme = resolvedScheme, ImagePath = storedImg, CustomOptions = customOpts });
-        }
-
-        if (qType == QuestionType.SpotError)
-        {
-            if (!PayloadCodec.TryDeserialize<SpotErrorPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Spot-the-error question requires valid 'text' payload data.", ErrorType.Validation);
-            var segsRes = PayloadRules.ParseSpotErrorTemplate(parsed.Text);
-            string? storedImg = null;
-            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
-            {
-                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
-                if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                storedImg = imgCopy.Value;
-            }
-            return PayloadCodec.Serialize(parsed with { Segments = segsRes.IsSuccess ? segsRes.Value : [], ImagePath = storedImg });
-        }
-
-        if (qType == QuestionType.Differentiation)
-        {
-            if (!PayloadCodec.TryDeserialize<DifferentiationPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Differentiation question requires 'mode', 'headers', and 'rows'.", ErrorType.Validation);
-
-            var mode = PayloadRules.NormalizeDiffMode(parsed.Mode);
-            var headers = parsed.Headers ?? [];
-            var rows = parsed.Rows ?? [];
-            var alignments = parsed.Alignments is { Count: > 0 }
-                ? parsed.Alignments
-                : Enumerable.Repeat("left", headers.Count).ToList();
-            var specialRes = PayloadRules.ParseDifferentiationTable(mode, headers, rows);
-            var distractors = (parsed.Distractors ?? [])
-                .Where(d => !string.IsNullOrWhiteSpace(d))
-                .Select(d => d.Trim())
-                .ToList();
-            return PayloadCodec.Serialize(new DifferentiationPayload(
-                mode,
-                string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
-                parsed.Bank,
-                parsed.Fuzzy,
-                parsed.CaseSensitive,
-                parsed.AllowNoError,
-                headers,
-                alignments,
-                rows,
-                specialRes.IsSuccess ? specialRes.Value : [],
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
-                distractors.Count > 0 ? distractors : null,
-                parsed.RequireFix,
-                parsed.ShuffleBank));
-        }
-
-        if (qType == QuestionType.Mechanism)
-        {
-            if (!PayloadCodec.TryDeserialize<MechanismPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Mechanism question requires a 'steps' array.", ErrorType.Validation);
-
-            string? storedImg = null;
-            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
-            {
-                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
-                if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                storedImg = imgCopy.Value;
-            }
-            var rawSteps = parsed.Steps ?? [];
-            var normalizedSteps = new List<MechanismStep>(rawSteps.Count);
-            for (int idx = 0; idx < rawSteps.Count; idx++)
-            {
-                var s = rawSteps[idx];
-                if (s is null)
-                    return new Error("Json.InvalidQuestion", $"Mechanism step at index {idx} cannot be null.", ErrorType.Validation);
-                normalizedSteps.Add(new MechanismStep(
-                    idx + 1,
-                    s.IsDistractor ? 0 : s.OrderGroup,
-                    s.Text?.Trim() ?? string.Empty,
-                    s.IsDistractor));
-            }
-            return PayloadCodec.Serialize(new MechanismPayload(
-                string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
-                normalizedSteps,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                storedImg,
-                parsed.ShowTargetCount,
-                parsed.ShuffleBank));
-        }
-
-        if (qType == QuestionType.RelabelImage)
-        {
-            if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Relabel question requires 'imagePath' and either 'masksPath' or 'boxes'.", ErrorType.Validation);
-
-            var rawImagePath = parsed.ImagePath ?? string.Empty;
-            var rawBoxes = parsed.Boxes ?? [];
-
-            if (!string.IsNullOrWhiteSpace(parsed.MasksPath) && rawBoxes.Count > 0)
-                return new Error("Json.InvalidQuestion", "Specify either 'masksPath' sidecar or inline 'boxes', not both.", ErrorType.Validation);
-
-            string storedImagePath = string.Empty;
-            if (!string.IsNullOrWhiteSpace(rawImagePath))
-            {
-                var imgCopy = await resolveImageAsync(rawImagePath, cancellationToken);
-                if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                storedImagePath = imgCopy.Value ?? string.Empty;
-            }
-
-            IReadOnlyList<RelabelBox> resolvedBoxes;
-            IReadOnlyList<IReadOnlyList<double>>? avoidRects = parsed.AvoidRects;
-            if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
-            {
-                var sidecarRes = ResolveConfinedSidecarFile(
-                    parsed.MasksPath,
-                    componentAssetDirectory,
-                    sidecarFileReader,
-                    specRootDirectory,
-                    specLabel: "Relabel",
-                    errorPrefix: "Relabel");
-                if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
-                var boxesRes = await LoadRelabelSidecarWithAvoidAsync(
-                    sidecarRes.Value,
-                    parsed.MasksPath,
-                    parsed.Include,
-                    sidecarFileReader,
-                    cancellationToken);
-                if (!boxesRes.IsSuccess) return boxesRes.Error!;
-                resolvedBoxes = boxesRes.Value.Boxes;
-                avoidRects = boxesRes.Value.AvoidRects;
-            }
-            else
-            {
-                var normalizedBoxes = new List<RelabelBox>(rawBoxes.Count);
-                for (int idx = 0; idx < rawBoxes.Count; idx++)
-                {
-                    var b = rawBoxes[idx];
-                    if (b is null)
-                        return new Error("Json.InvalidQuestion", $"Relabel box at index {idx} cannot be null.", ErrorType.Validation);
-                    var aliases = (b.Aliases ?? [])
-                        .Where(a => !string.IsNullOrWhiteSpace(a))
-                        .Select(a => a.Trim())
-                        .ToList();
-                    var normRects = NormalizeMultiRects(b.Rect, b.Rects, out var primaryRect);
-                    normalizedBoxes.Add(new RelabelBox(idx + 1, b.Label?.Trim() ?? string.Empty, aliases, primaryRect, normRects));
-                }
-                resolvedBoxes = normalizedBoxes;
-            }
-
-            var mode = string.IsNullOrWhiteSpace(parsed.Mode) ? "bank" : PayloadRules.NormalizeRelabelMode(parsed.Mode);
-            var style = string.IsNullOrWhiteSpace(parsed.Style) ? "solid" : PayloadRules.NormalizeRelabelStyle(parsed.Style);
-            var distractors = (parsed.Distractors ?? [])
-                .Where(d => !string.IsNullOrWhiteSpace(d))
-                .Select(d => d.Trim())
-                .ToList();
-
-            return PayloadCodec.Serialize(new RelabelImagePayload(
-                storedImagePath,
-                string.IsNullOrWhiteSpace(parsed.Prompt) ? null : parsed.Prompt.Trim(),
-                mode,
-                style,
-                resolvedBoxes,
-                distractors,
-                parsed.Fuzzy,
-                parsed.CaseSensitive,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                MasksPath: null,
-                Include: null,
-                AvoidRects: avoidRects,
-                UniformMaskWidth: parsed.UniformMaskWidth,
-                ShuffleBank: parsed.ShuffleBank));
-        }
-
-        if (qType == QuestionType.Classify)
-        {
-            if (!PayloadCodec.TryDeserialize<ClassifyPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Classify question requires valid 'buckets' and 'items' payload data.", ErrorType.Validation);
-
-            var buckets = (parsed.Buckets ?? [])
-                .Where(b => b is not null)
-                .Select((b, idx) => new ClassifyBucket(b.BucketId >= 0 ? b.BucketId : idx, b.Name?.Trim() ?? string.Empty))
-                .ToList();
-            var items = new List<ClassifyItem>();
-            int itIdx = 0;
-            foreach (var it in (parsed.Items ?? []).Where(x => x is not null))
-            {
-                string? storedImg = null;
-                if (!string.IsNullOrWhiteSpace(it.ImagePath))
-                {
-                    var imgCopy = await resolveImageAsync(it.ImagePath, cancellationToken);
-                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                    storedImg = imgCopy.Value;
-                }
-                items.Add(new ClassifyItem(
-                    itIdx++,
-                    it.IsDistractor ? null : it.BucketId,
-                    string.IsNullOrWhiteSpace(it.Text) ? null : it.Text.Trim(),
-                    storedImg,
-                    it.IsDistractor));
-            }
-            return PayloadCodec.Serialize(new ClassifyPayload(
-                string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
-                buckets,
-                items,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                parsed.ShuffleBank));
-        }
-
-        if (qType == QuestionType.Match)
-        {
-            if (!PayloadCodec.TryDeserialize<MatchPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Match question requires valid 'pairs' payload data.", ErrorType.Validation);
-
-            var pairs = new List<MatchPair>();
-            int pIdx = 0;
-            foreach (var p in (parsed.Pairs ?? []).Where(x => x is not null))
-            {
-                string? leftImg = null, rightImg = null;
-                if (!string.IsNullOrWhiteSpace(p.LeftImagePath))
-                {
-                    var imgCopy = await resolveImageAsync(p.LeftImagePath, cancellationToken);
-                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                    leftImg = imgCopy.Value;
-                }
-                if (!string.IsNullOrWhiteSpace(p.RightImagePath))
-                {
-                    var imgCopy = await resolveImageAsync(p.RightImagePath, cancellationToken);
-                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                    rightImg = imgCopy.Value;
-                }
-                pairs.Add(new MatchPair(
-                    pIdx++,
-                    string.IsNullOrWhiteSpace(p.Left) ? null : p.Left.Trim(),
-                    string.IsNullOrWhiteSpace(p.Right) ? null : p.Right.Trim(),
-                    leftImg,
-                    rightImg));
-            }
-            var distractors = new List<MatchDistractor>();
-            foreach (var d in (parsed.Distractors ?? []).Where(x => x is not null))
-            {
-                string? dImg = null;
-                if (!string.IsNullOrWhiteSpace(d.ImagePath))
-                {
-                    var imgCopy = await resolveImageAsync(d.ImagePath, cancellationToken);
-                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                    dImg = imgCopy.Value;
-                }
-                var dText = string.IsNullOrWhiteSpace(d.Text) ? null : d.Text.Trim();
-                if (dText is not null || dImg is not null)
-                    distractors.Add(new MatchDistractor(dText, dImg));
-            }
-            return PayloadCodec.Serialize(new MatchPayload(
-                string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
-                pairs,
-                distractors,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                string.IsNullOrWhiteSpace(parsed.LeftHeader) ? null : parsed.LeftHeader.Trim(),
-                string.IsNullOrWhiteSpace(parsed.RightHeader) ? null : parsed.RightHeader.Trim(),
-                parsed.ShuffleBank));
-        }
-
-        if (qType == QuestionType.Numeric)
-        {
-            if (!PayloadCodec.TryDeserialize<NumericPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Numeric question requires valid 'answer' and prompt payload data.", ErrorType.Validation);
-
-            if (!PayloadRules.IsValidToleranceMode(parsed.ToleranceMode))
-                return new Error("Json.InvalidQuestion", $"Invalid numeric toleranceMode '{parsed.ToleranceMode}'. Use 'absolute' or 'percent'.", ErrorType.Validation);
-
-            string? storedImg = null;
-            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
-            {
-                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
-                if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                storedImg = imgCopy.Value;
-            }
-
-            var unitAliases = (parsed.UnitAliases ?? [])
-                .Where(u => !string.IsNullOrWhiteSpace(u))
-                .Select(u => u.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            return PayloadCodec.Serialize(new NumericPayload(
-                (parsed.Prompt ?? string.Empty).Trim(),
-                parsed.Answer,
-                parsed.Tolerance,
-                PayloadRules.NormalizeToleranceMode(parsed.ToleranceMode),
-                string.IsNullOrWhiteSpace(parsed.Unit) ? null : parsed.Unit.Trim(),
-                string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                storedImg,
-                unitAliases.Count > 0 ? unitAliases : null,
-                PayloadRules.NormalizeNumericImagePosition(parsed.ImagePosition)));
-        }
-
-        return spec.PayloadJson ?? "{}";
-    }
-
-    private static Result ApplyQuestionLayoutOverrides(Question question, Dictionary<string, string>? overrides)
+    private static Result ApplyQuestionLayoutOverrides(
+        Question question,
+        Dictionary<string, string>? overrides,
+        IEntityLayoutOverrideValidator layoutOverrideValidator)
     {
         if (overrides is null) return Result.Success();
         foreach (var (prop, val) in overrides)
         {
-            var res = question.SetLayoutOverride(prop, val);
+            var res = question.SetLayoutOverride(prop, val, layoutOverrideValidator);
             if (!res.IsSuccess) return res.Error!;
         }
         return Result.Success();
@@ -1130,7 +743,7 @@ public static class SpecMaterializer
         return Result.Success();
     }
 
-    private static IReadOnlyList<IReadOnlyList<double>>? NormalizeMultiRects(
+    internal static IReadOnlyList<IReadOnlyList<double>>? NormalizeMultiRects(
         IReadOnlyList<double>? rawRect,
         IReadOnlyList<IReadOnlyList<double>>? rawRects,
         out IReadOnlyList<double> primaryRect)

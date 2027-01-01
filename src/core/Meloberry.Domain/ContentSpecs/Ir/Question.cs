@@ -75,9 +75,13 @@ public abstract class Question : IIndexedEntity
     public bool RemoveLayoutOverride(string propertyName) =>
         _layoutOverrides.Remove(propertyName);
 
-    public Result<string> SetLayoutOverride(string propertyName, string rawValue)
+    public Result<string> SetLayoutOverride(
+        string propertyName,
+        string rawValue,
+        IEntityLayoutOverrideValidator layoutValidator)
     {
-        var resolved = EntityLayoutValidationRegistry.ValidateAndResolveForEntityOverride(LayoutTargetKey, propertyName, rawValue);
+        ArgumentNullException.ThrowIfNull(layoutValidator);
+        var resolved = layoutValidator.ValidateAndResolveForEntityOverride(LayoutTargetKey, propertyName, rawValue);
         if (!resolved.IsSuccess) return resolved.Error!;
         _layoutOverrides[resolved.Value.CanonicalName] = resolved.Value.Value;
         return resolved.Value.Value;

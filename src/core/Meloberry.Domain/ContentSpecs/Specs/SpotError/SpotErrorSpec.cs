@@ -187,6 +187,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.SpotError
             }
         }
 
+        public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+            question is PayloadQuestion pq && !string.IsNullOrWhiteSpace(pq.PayloadJson) &&
+            PayloadCodec.TryDeserialize<SpotErrorPayload>(pq.PayloadJson, out var se) && se is not null
+                ? (se.Text, se.Explanation)
+                : null;
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||

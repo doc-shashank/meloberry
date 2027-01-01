@@ -70,6 +70,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
             }
         }
 
+        public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+            question is PayloadQuestion pq && !string.IsNullOrWhiteSpace(pq.PayloadJson) &&
+            PayloadCodec.TryDeserialize<AssertionReasonPayload>(pq.PayloadJson, out var ar) && ar is not null
+                ? ($"Assertion: {ar.Assertion} | Reason: {ar.Reason}", ar.Explanation)
+                : null;
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||

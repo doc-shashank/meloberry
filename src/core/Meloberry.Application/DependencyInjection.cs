@@ -53,7 +53,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddContentSpecsDomain(this IServiceCollection services)
     {
-        DomainContentSpecRegistry.RegisterQuestionKindCatalog();
         services.TryAddSingleton<IQuestionKindCatalog>(_ => DomainContentSpecRegistry.QuestionKindCatalog);
         services.TryAddSingleton<IContentSpecRegistry>(ContentSpecRegistry.Default);
         services.AddScoped<LintHandler>();
@@ -87,7 +86,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddLayoutsDomain(this IServiceCollection services)
     {
-        LayoutBoundsCatalog.RegisterEntityOverrideValidator();
+        services.TryAddSingleton<IEntityLayoutOverrideValidator>(_ => LayoutBoundsCatalog.EntityOverrideValidator);
         services.AddScoped<GetLayoutBoundsHandler>();
         services.AddScoped<SetLayoutPropertyHandler>();
         services.AddScoped<SaveLayoutProfilesHandler>();

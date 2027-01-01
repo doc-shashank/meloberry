@@ -45,6 +45,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
             }
         }
 
+        public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+            question is PayloadQuestion pq && !string.IsNullOrWhiteSpace(pq.PayloadJson) &&
+            PayloadCodec.TryDeserialize<MechanismPayload>(pq.PayloadJson, out var mc) && mc is not null
+                ? (mc.Title ?? "Mechanism sequence", mc.Explanation)
+                : null;
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||

@@ -3,6 +3,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Relabel;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Relabel;
 
@@ -12,6 +13,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => RelabelSpecDescriptor.Instance;
     public bool SupportsImage => true;
+    public bool AllowsTopLevelQuestionImagePath => true;
     public IReadOnlyList<SchemaModeGroupSpec> ModeGroups { get; } =
     [
         new("mode", "Mode", false,
@@ -85,6 +87,144 @@ public sealed class RelabelSpecModule : IContentSpecModule
             },
             Scope: "content",
             Category: "question");
+
+    public async Task<Result<string?>> MaterializeQuestionPayloadAsync(SpecPayloadMaterializationContext context, CancellationToken ct)
+    {
+        if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(context.Spec.PayloadJson, out var parsed) || parsed is null)
+            return new Error("Json.InvalidQuestion", "Relabel question requires 'imagePath' and either 'masksPath' or 'boxes'.", ErrorType.Validation);
+
+        var rawImagePath = parsed.ImagePath ?? string.Empty;
+        var rawBoxes = parsed.Boxes ?? [];
+
+        if (!string.IsNullOrWhiteSpace(parsed.MasksPath) && rawBoxes.Count > 0)
+            return new Error("Json.InvalidQuestion", "Specify either 'masksPath' sidecar or inline 'boxes', not both.", ErrorType.Validation);
+
+        string storedImagePath = string.Empty;
+        if (!string.IsNullOrWhiteSpace(rawImagePath))
+        {
+            var imgCopy = await context.ResolveImageAsync(rawImagePath, ct);
+            if (!imgCopy.IsSuccess) return imgCopy.Error!;
+            storedImagePath = imgCopy.Value ?? string.Empty;
+        }
+
+        IReadOnlyList<RelabelBox> resolvedBoxes;
+        IReadOnlyList<IReadOnlyList<double>>? avoidRects = parsed.AvoidRects;
+        if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
+        {
+            var sidecarRes = SpecMaterializer.ResolveConfinedSidecarFile(
+                parsed.MasksPath,
+                context.ComponentAssetDirectory,
+                context.SidecarFileReader,
+                context.SpecRootDirectory,
+                specLabel: "Relabel",
+                errorPrefix: "Relabel");
+            if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
+            var boxesRes = await SpecMaterializer.LoadRelabelSidecarWithAvoidAsync(
+                sidecarRes.Value,
+                parsed.MasksPath,
+                parsed.Include,
+                context.SidecarFileReader,
+                ct);
+            if (!boxesRes.IsSuccess) return boxesRes.Error!;
+            resolvedBoxes = boxesRes.Value.Boxes;
+            avoidRects = boxesRes.Value.AvoidRects;
+        }
+        else
+        {
+            var normalizedBoxes = new List<RelabelBox>(rawBoxes.Count);
+            for (int idx = 0; idx < rawBoxes.Count; idx++)
+            {
+                var b = rawBoxes[idx];
+                if (b is null)
+                    return new Error("Json.InvalidQuestion", $"Relabel box at index {idx} cannot be null.", ErrorType.Validation);
+                var aliases = (b.Aliases ?? [])
+                    .Where(a => !string.IsNullOrWhiteSpace(a))
+                    .Select(a => a.Trim())
+                    .ToList();
+                var normRects = SpecMaterializer.NormalizeMultiRects(b.Rect, b.Rects, out var primaryRect);
+                normalizedBoxes.Add(new RelabelBox(idx + 1, b.Label?.Trim() ?? string.Empty, aliases, primaryRect, normRects));
+            }
+            resolvedBoxes = normalizedBoxes;
+        }
+
+        var mode = string.IsNullOrWhiteSpace(parsed.Mode) ? "bank" : PayloadRules.NormalizeRelabelMode(parsed.Mode);
+        var style = string.IsNullOrWhiteSpace(parsed.Style) ? "solid" : PayloadRules.NormalizeRelabelStyle(parsed.Style);
+        var distractors = (parsed.Distractors ?? [])
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(d => d.Trim())
+            .ToList();
+
+        return PayloadCodec.Serialize(new RelabelImagePayload(
+            storedImagePath,
+            string.IsNullOrWhiteSpace(parsed.Prompt) ? null : parsed.Prompt.Trim(),
+            mode,
+            style,
+            resolvedBoxes,
+            distractors,
+            parsed.Fuzzy,
+            parsed.CaseSensitive,
+            string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+            MasksPath: null,
+            Include: null,
+            AvoidRects: avoidRects,
+            UniformMaskWidth: parsed.UniformMaskWidth,
+            ShuffleBank: parsed.ShuffleBank));
+    }
+
+    public async Task<string?> ResolveInMemoryQuestionPayloadAsync(SpecInMemoryPayloadContext context, CancellationToken ct)
+    {
+        if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(context.PayloadJson, out var parsedRel) ||
+            parsedRel is null)
+        {
+            return context.PayloadJson;
+        }
+
+        if (string.IsNullOrWhiteSpace(parsedRel.MasksPath))
+        {
+            if (parsedRel.Boxes is { Count: > 0 } &&
+                parsedRel.Boxes.Any(b => b is not null && b.Rects is { Count: > 0 } && (b.Rect is null || b.Rect.Count != 4)))
+            {
+                var normalizedBoxes = parsedRel.Boxes
+                    .Where(b => b is not null)
+                    .Select((b, idx) =>
+                    {
+                        var normRects = SpecMaterializer.NormalizeMultiRects(b.Rect, b.Rects, out var primaryRect);
+                        return b with { Index = idx + 1, Rect = primaryRect, Rects = normRects };
+                    })
+                    .ToList();
+                return PayloadCodec.Serialize(parsedRel with { Boxes = normalizedBoxes });
+            }
+            return context.PayloadJson;
+        }
+
+        if (!PathConfinement.TryResolveInside(context.WorkspaceDirectory, parsedRel.MasksPath, out var sidecarFull) ||
+            !context.SidecarFileReader.FileExists(sidecarFull))
+        {
+            context.Issues.Add(new SpecMaterializationIssue(context.ComponentId, context.SpecId, "Draft.AssetNotFound",
+                $"Referenced masks sidecar '{parsedRel.MasksPath}' was not found.",
+                "Extract or copy the .meta.json file into ./assets/."));
+            return null;
+        }
+
+        var boxesRes = await SpecMaterializer.LoadRelabelSidecarWithAvoidAsync(
+            sidecarFull, parsedRel.MasksPath, parsedRel.Include, context.SidecarFileReader, ct);
+        if (!boxesRes.IsSuccess)
+        {
+            context.Issues.Add(new SpecMaterializationIssue(
+                context.ComponentId, context.SpecId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
+            return null;
+        }
+
+        var imgPath = !string.IsNullOrWhiteSpace(parsedRel.ImagePath) ? parsedRel.ImagePath : (context.FallbackImagePath ?? string.Empty);
+        return PayloadCodec.Serialize(parsedRel with
+        {
+            ImagePath = imgPath,
+            Boxes = boxesRes.Value.Boxes,
+            MasksPath = null,
+            Include = null,
+            AvoidRects = boxesRes.Value.AvoidRects
+        });
+    }
 
     public async Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {

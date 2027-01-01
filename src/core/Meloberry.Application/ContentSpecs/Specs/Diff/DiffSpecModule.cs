@@ -2,6 +2,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Diff;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Diff;
 
@@ -65,6 +66,40 @@ public sealed class DiffSpecModule : IContentSpecModule
             },
             Scope: "content",
             Category: "question");
+
+    public Task<Result<string?>> MaterializeQuestionPayloadAsync(SpecPayloadMaterializationContext context, CancellationToken ct)
+    {
+        if (!PayloadCodec.TryDeserialize<DifferentiationPayload>(context.Spec.PayloadJson, out var parsed) || parsed is null)
+            return Task.FromResult<Result<string?>>(new Error("Json.InvalidQuestion", "Differentiation question requires 'mode', 'headers', and 'rows'.", ErrorType.Validation));
+
+        var mode = PayloadRules.NormalizeDiffMode(parsed.Mode);
+        var headers = parsed.Headers ?? [];
+        var rows = parsed.Rows ?? [];
+        var alignments = parsed.Alignments is { Count: > 0 }
+            ? parsed.Alignments
+            : Enumerable.Repeat("left", headers.Count).ToList();
+        var specialRes = PayloadRules.ParseDifferentiationTable(mode, headers, rows);
+        var distractors = (parsed.Distractors ?? [])
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(d => d.Trim())
+            .ToList();
+        return Task.FromResult(Result<string?>.Success(PayloadCodec.Serialize(new DifferentiationPayload(
+            mode,
+            string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
+            parsed.Bank,
+            parsed.Fuzzy,
+            parsed.CaseSensitive,
+            parsed.AllowNoError,
+            headers,
+            alignments,
+            rows,
+            specialRes.IsSuccess ? specialRes.Value : [],
+            string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
+            string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
+            distractors.Count > 0 ? distractors : null,
+            parsed.RequireFix,
+            parsed.ShuffleBank))));
+    }
 
     public Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {

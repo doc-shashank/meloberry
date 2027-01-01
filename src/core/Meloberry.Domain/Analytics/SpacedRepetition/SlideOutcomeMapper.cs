@@ -4,14 +4,23 @@ namespace Meloberry.Domain.Analytics.SpacedRepetition;
 
 public static class SlideOutcomeMapper
 {
-    public static bool IsQuestionKind(string? kind) =>
-        QuestionKindRegistry.IsQuestionKind(kind);
+    public static bool IsQuestionKind(string? kind, IQuestionKindCatalog questionKindCatalog)
+    {
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
+        return questionKindCatalog.IsQuestionKind(kind);
+    }
 
-    public static bool IsGradedKind(string? kind) =>
-        QuestionKindRegistry.IsGradedKind(kind);
+    public static bool IsGradedKind(string? kind, IQuestionKindCatalog questionKindCatalog)
+    {
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
+        return questionKindCatalog.IsGradedKind(kind);
+    }
 
-    public static bool IsFlashcardKind(string? kind) =>
-        QuestionKindRegistry.IsFlashcardKind(kind);
+    public static bool IsFlashcardKind(string? kind, IQuestionKindCatalog questionKindCatalog)
+    {
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
+        return questionKindCatalog.IsFlashcardKind(kind);
+    }
 
     public static string NormalizeQuestionKind(string kind) =>
         (kind ?? string.Empty).Trim().ToLowerInvariant();
@@ -34,10 +43,11 @@ public static class SlideOutcomeMapper
         return ((reportWorkspaceId ?? string.Empty).Trim(), (slide.Id ?? string.Empty).Trim(), resolvedRefKey);
     }
 
-    public static bool IsWeakSlide(SlideAnalysisEntry slide)
+    public static bool IsWeakSlide(SlideAnalysisEntry slide, IQuestionKindCatalog questionKindCatalog)
     {
         ArgumentNullException.ThrowIfNull(slide);
-        var outcome = MapOutcome(slide);
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
+        var outcome = MapOutcome(slide, questionKindCatalog);
         if (outcome == ReviewOutcome.Again)
             return true;
 
@@ -47,10 +57,11 @@ public static class SlideOutcomeMapper
         return false;
     }
 
-    public static ReviewOutcome? MapOutcome(SlideAnalysisEntry slide)
+    public static ReviewOutcome? MapOutcome(SlideAnalysisEntry slide, IQuestionKindCatalog questionKindCatalog)
     {
         ArgumentNullException.ThrowIfNull(slide);
-        if (!QuestionKindRegistry.TryGet(slide.Kind, out var descriptor))
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
+        if (!questionKindCatalog.TryGet(slide.Kind, out var descriptor))
             return null;
 
         return descriptor.GradingKind switch

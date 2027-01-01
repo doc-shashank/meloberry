@@ -309,13 +309,17 @@ public sealed class WebAppModularizationContractTests
         string[] expectedFeatures =
         [
             "media-zoom", "native-links", "quiz-bundle", "graded-core", "rating-row",
-            "dnd-shuffle", "callout-badges", "search", "print-sheet", "reader-controls", "progress-persistence"
+            "dnd-shuffle", "callout-badges", "search", "print-sheet", "reader-controls", "progress-persistence",
+            "article", "choice-grid", "recall-utils", "blank-input", "no-error", "case"
         ];
 
         var missingIds = expectedFeatures.Where(id => !registeredIds.Contains(id)).ToList();
         Assert.True(missingIds.Count == 0, "Missing registered IWebAppFeature IDs: " + string.Join(", ", missingIds));
 
         Assert.Null(FindInfraTypeByName("AuxiliarySpecsCatalog", "Meloberry.Infrastructure.WebApp"));
+        var catalogType = FindInfraType("Meloberry.Infrastructure.WebApp.Components.WebComponentCatalog");
+        Assert.NotNull(catalogType);
+        Assert.Null(catalogType!.GetField("SharedCapabilityModules", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public));
     }
 
     [Fact]

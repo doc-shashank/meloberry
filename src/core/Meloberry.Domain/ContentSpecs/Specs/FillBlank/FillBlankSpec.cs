@@ -144,6 +144,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
             }
         }
 
+        public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+            question is PayloadQuestion pq && !string.IsNullOrWhiteSpace(pq.PayloadJson) &&
+            PayloadCodec.TryDeserialize<FillBlankPayload>(pq.PayloadJson, out var fb) && fb is not null
+                ? (fb.Text, fb.Explanation)
+                : null;
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||

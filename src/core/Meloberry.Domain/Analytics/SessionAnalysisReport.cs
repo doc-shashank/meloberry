@@ -92,8 +92,9 @@ public sealed record SessionAnalysisReport(
 {
     public const string CurrentSchemaVersion = "1.0";
 
-    public IReadOnlyList<string> ComputeCanonicalWeakItemIds()
+    public IReadOnlyList<string> ComputeCanonicalWeakItemIds(IQuestionKindCatalog questionKindCatalog)
     {
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
         if (Slides is not { Count: > 0 })
             return [];
 
@@ -104,18 +105,19 @@ public sealed record SessionAnalysisReport(
             if (slide is null || string.IsNullOrWhiteSpace(slide.Id))
                 continue;
 
-            if (SlideOutcomeMapper.IsWeakSlide(slide) && seen.Add(slide.Id))
+            if (SlideOutcomeMapper.IsWeakSlide(slide, questionKindCatalog) && seen.Add(slide.Id))
                 weak.Add(slide.Id);
         }
 
         return weak;
     }
 
-    public string ToMarkdownReport()
+    public string ToMarkdownReport(IQuestionKindCatalog questionKindCatalog)
     {
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
         var normalizedMode = SessionModes.Normalize(SessionMode);
         var ratings = Summary.FlashcardRatings ?? new FlashcardRatingCounts(0, 0, 0, 0);
-        var weakIds = WeakItemIds is { Count: > 0 } ? WeakItemIds : ComputeCanonicalWeakItemIds();
+        var weakIds = WeakItemIds is { Count: > 0 } ? WeakItemIds : ComputeCanonicalWeakItemIds(questionKindCatalog);
 
         var sb = new StringBuilder();
         sb.AppendLine($"# Meloberry Session Analysis — {WorkspaceId}\n")
@@ -149,11 +151,11 @@ public sealed record SessionAnalysisReport(
             var seconds = (s.ActiveTimeSpentMs / 1000.0).ToString("F1", CultureInfo.InvariantCulture);
             var refKeyCell = string.IsNullOrWhiteSpace(s.RefKey) ? "—" : $"`{s.RefKey}`";
             string details;
-            if (QuestionKindRegistry.IsFlashcardKind(s.Kind))
+            if (questionKindCatalog.IsFlashcardKind(s.Kind))
             {
                 details = $"Flips: {s.FlipCount ?? 0}, Rating: {s.FlashcardRating ?? "unrated"}";
             }
-            else if (QuestionKindRegistry.IsGradedKind(s.Kind))
+            else if (questionKindCatalog.IsGradedKind(s.Kind))
             {
                 var parts = new List<string>
                 {

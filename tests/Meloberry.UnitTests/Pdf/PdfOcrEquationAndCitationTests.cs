@@ -237,7 +237,8 @@ public sealed class CitationAndUnpackTests : IDisposable
         quizComp.SetTitle("Valve Quiz");
         var qMat = await SpecMaterializer.MaterializeQuestionAsync(
             "q_1", quizComp.Quiz!.Id, 1, quizSpec.Questions[0], _tempDir, _tempDir, fsReader,
-            (p, _) => Task.FromResult(Meloberry.Domain.Kernel.Result<string?>.Success(p)));
+            (p, _) => Task.FromResult(Meloberry.Domain.Kernel.Result<string?>.Success(p)),
+            Meloberry.Domain.Layouts.LayoutBoundsCatalog.EntityOverrideValidator);
         Assert.True(qMat.IsSuccess);
         Assert.NotNull(qMat.Value.SourceCitation);
         Assert.Equal(15, qMat.Value.SourceCitation!.PageNumber);

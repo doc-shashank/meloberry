@@ -692,9 +692,10 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         var artComp = sessionCtx.Session.Components[0];
         var diffQ = sessionCtx.Session.Components[1].Quiz!.Questions[0];
 
-        Assert.True(artComp.SetLayoutOverride("tableHeaderBgColor", "#112233").IsSuccess);
-        Assert.True(diffQ.SetLayoutOverride("diffHeaderBgColor", "#445566").IsSuccess);
-        Assert.True(diffQ.SetLayoutOverride("diffCellPaddingPx", "14").IsSuccess);
+        var layoutValidator = Meloberry.Domain.Layouts.LayoutBoundsCatalog.EntityOverrideValidator;
+        Assert.True(artComp.SetLayoutOverride("tableHeaderBgColor", "#112233", layoutValidator).IsSuccess);
+        Assert.True(diffQ.SetLayoutOverride("diffHeaderBgColor", "#445566", layoutValidator).IsSuccess);
+        Assert.True(diffQ.SetLayoutOverride("diffCellPaddingPx", "14", layoutValidator).IsSuccess);
         await repo.SaveSessionAsync(sessionCtx.Session);
 
         var pkgPath = Path.Combine(_fx.TempRoot, "per_spec_ov.mbypkg");

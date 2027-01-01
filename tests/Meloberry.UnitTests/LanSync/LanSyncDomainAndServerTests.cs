@@ -26,11 +26,6 @@ namespace Meloberry.UnitTests.LanSync;
 
 public sealed class LanSyncDomainAndServerTests : IDisposable
 {
-    static LanSyncDomainAndServerTests()
-    {
-        DomainContentSpecRegistry.RegisterQuestionKindCatalog();
-    }
-
     private readonly WorkspaceTestFixture _fx = new("mby_lansync_tests");
 
     public void Dispose() => _fx.Dispose();

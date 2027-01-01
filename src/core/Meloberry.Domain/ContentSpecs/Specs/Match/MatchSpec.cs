@@ -101,6 +101,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Match
                 if (!string.IsNullOrWhiteSpace(d?.ImagePath)) assets.Add(d.ImagePath);
         }
 
+        public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+            question is PayloadQuestion pq && !string.IsNullOrWhiteSpace(pq.PayloadJson) &&
+            PayloadCodec.TryDeserialize<MatchPayload>(pq.PayloadJson, out var mt) && mt is not null
+                ? (mt.Title ?? "Matching", mt.Explanation)
+                : null;
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||

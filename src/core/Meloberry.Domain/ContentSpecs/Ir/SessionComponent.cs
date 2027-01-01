@@ -303,10 +303,14 @@ public sealed class SessionComponent : IIndexedEntity
             img);
     }
 
-    public Result<(string CanonicalName, string Value)> SetLayoutOverride(string propertyName, string rawValue)
+    public Result<(string CanonicalName, string Value)> SetLayoutOverride(
+        string propertyName,
+        string rawValue,
+        IEntityLayoutOverrideValidator layoutValidator)
     {
+        ArgumentNullException.ThrowIfNull(layoutValidator);
         var targets = GetLayoutTargets();
-        var resolved = EntityLayoutValidationRegistry.ValidateAndResolveForEntityOverride(targets, propertyName, rawValue);
+        var resolved = layoutValidator.ValidateAndResolveForEntityOverride(targets, propertyName, rawValue);
         if (!resolved.IsSuccess) return resolved.Error!;
         _layoutOverrides[resolved.Value.CanonicalName] = resolved.Value.Value;
         return resolved.Value;

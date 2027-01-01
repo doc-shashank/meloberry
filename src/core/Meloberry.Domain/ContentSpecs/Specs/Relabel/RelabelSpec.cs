@@ -547,6 +547,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
             }
         }
 
+        public (string? Prompt, string? Explanation)? ExtractQuestionPromptAndExplanation(Question question) =>
+            question is PayloadQuestion pq && !string.IsNullOrWhiteSpace(pq.PayloadJson) &&
+            PayloadCodec.TryDeserialize<RelabelImagePayload>(pq.PayloadJson, out var rl) && rl is not null
+                ? (rl.Prompt ?? $"Relabel diagram ({rl.Boxes.Count} pins)", rl.Explanation)
+                : null;
+
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {
             if (question is not PayloadQuestion pq ||
