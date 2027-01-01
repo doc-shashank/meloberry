@@ -1,18 +1,20 @@
 (function (MBY) {
+  const mcqStateMap = new Map();
+
   function buildMcqCard(slide, ctx, onAnswered) {
-    const m = ctx.metricById.get(slide.id), mcq = slide.mcq;
+    const m = ctx.metricById.get(slide.id), mcq = slide.specData;
     const card = mk('div', 'mby-card', null, [createUpperTab(mcq.isMultiCorrect ? 'MCQ (MULTI-CORRECT)' : 'MCQ')]);
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
     const prompt = mk('div', 'mby-prompt'); prompt.innerHTML = mcq.promptHtml; ctx.renderMathIn(prompt);
     const promptMedia = mcq.imagePath ? mk('div', 'mby-prompt-media', null, [ctx.makeZoomImg(mcq.imagePath)]) : null;
     const grid = mk('div', 'mby-options-grid');
-    if (!ctx.mcqStateMap.has(slide.id)) {
+    if (!mcqStateMap.has(slide.id)) {
       const order = MBY.helpers.shuffleArray
         ? MBY.helpers.shuffleArray(mcq.options, !!mcq.shuffleOptions, o => String(o.index)).map(o => o.index)
         : mcq.options.map(o => o.index);
-      ctx.mcqStateMap.set(slide.id, { selected: new Set(), checked: false, isCorrect: null, order });
+      mcqStateMap.set(slide.id, { selected: new Set(), checked: false, isCorrect: null, order });
     }
-    const st = ctx.mcqStateMap.get(slide.id);
+    const st = mcqStateMap.get(slide.id);
     if (!Array.isArray(st.order) || st.order.length === 0) {
       st.order = MBY.helpers.shuffleArray
         ? MBY.helpers.shuffleArray(mcq.options, !!mcq.shuffleOptions, o => String(o.index)).map(o => o.index)
@@ -102,16 +104,73 @@
     return card;
   }
 
-  MBY.gradedKinds['mcq'] = true;
-  MBY.kindLabels['mcq'] = 'MCQ';
-  MBY.questions['mcq'] = buildMcqCard;
-  MBY.search['mcq'] = (q, parts, ctx) => {
-    if (!q.mcq) return;
-    parts.push(ctx.htmlToPlainText(q.mcq.promptHtml));
-    q.mcq.options.forEach(o => {
-      if (o.textHtml) parts.push(ctx.htmlToPlainText(o.textHtml));
-      if (o.explanationHtml) parts.push(ctx.htmlToPlainText(o.explanationHtml));
-    });
-    if (q.mcq.explanationHtml) parts.push(ctx.htmlToPlainText(q.mcq.explanationHtml));
-  };
+  MBY.registerQuestion('mcq', {
+    label: 'MCQ',
+    graded: true,
+    render: buildMcqCard,
+    search: (q, parts, ctx) => {
+      const mcq = q.specData;
+      if (!mcq) return;
+      parts.push(ctx.htmlToPlainText(mcq.promptHtml));
+      mcq.options.forEach(o => {
+        if (o.textHtml) parts.push(ctx.htmlToPlainText(o.textHtml));
+        if (o.explanationHtml) parts.push(ctx.htmlToPlainText(o.explanationHtml));
+      });
+      if (mcq.explanationHtml) parts.push(ctx.htmlToPlainText(mcq.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData ? ctx.htmlToPlainText(q.specData.promptHtml) : ''),
+    hasPendingAnswer: q => {
+      const st = mcqStateMap.get(q.id);
+      return !!(st && (st.selected?.size > 0 || st.checked));
+    },
+    summarizeAnswer: (q, ctx) => {
+      const mcq = q.specData;
+      if (!mcq) return { answer: '', explanationHtml: '' };
+      const correct = (mcq.options || []).filter(o => o.isCorrect).map(o => ctx.htmlToPlainText(o.textHtml) || `Option ${o.index}`);
+      return { answer: correct.join('; ') || '—', explanationHtml: mcq.explanationHtml || '' };
+    },
+    initTelemetry: (slide, metric) => {
+      metric.selectedOptionIndices = [];
+      metric.correctOptionIndices = (slide.specData?.options || []).filter(o => o.isCorrect).map(o => o.index);
+      metric.selectedDistractors = [];
+    },
+    resetTelemetry: metric => {
+      metric.selectedOptionIndices = [];
+      metric.selectedDistractors = [];
+    },
+    formatReportDetails: (metric, parts) => {
+      parts.push('Selected: [' + (metric.selectedOptionIndices || []).join(',') + ']');
+    },
+    progressBucket: 'answersBySlideId',
+    serializeProgress: () => {
+      const out = {};
+      mcqStateMap.forEach((st, id) => {
+        out[id] = {
+          kind: 'mcq',
+          selected: Array.from(st.selected || []).sort((a, b) => a - b),
+          checked: Boolean(st.checked),
+          isCorrect: st.isCorrect ?? null,
+          ...(Array.isArray(st.order) && st.order.length > 0 ? { order: st.order.slice() } : {})
+        };
+      });
+      return out;
+    },
+    restoreProgress: (savedEntries, ctx) => {
+      if (!savedEntries || typeof savedEntries !== 'object') return;
+      Object.entries(savedEntries).forEach(([id, entry]) => {
+        if (!entry || entry.kind !== 'mcq') return;
+        const sel = new Set(Array.isArray(entry.selected) ? entry.selected : []);
+        const restoredMcq = { selected: sel, checked: Boolean(entry.checked), isCorrect: entry.isCorrect ?? null };
+        if (Array.isArray(entry.order) && entry.order.length > 0) restoredMcq.order = entry.order.slice();
+        mcqStateMap.set(id, restoredMcq);
+        const m = ctx?.metricById?.get(id);
+        if (m && entry.checked) {
+          m.selectedOptionIndices = Array.from(sel).sort((a, b) => a - b);
+          m.isCorrect = entry.isCorrect ?? null;
+          m.checkAttempts = Math.max(1, m.checkAttempts || 0);
+        }
+      });
+    },
+    resetState: () => { mcqStateMap.clear(); }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

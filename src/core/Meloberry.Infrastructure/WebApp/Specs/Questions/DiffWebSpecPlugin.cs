@@ -1,23 +1,40 @@
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Layouts;
+using Meloberry.Infrastructure.WebApp.Capabilities;
 using Meloberry.Infrastructure.WebApp.Components;
-using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
+using Meloberry.Infrastructure.WebApp.Contracts;
 
-namespace Meloberry.Infrastructure.WebApp.Specs;
+namespace Meloberry.Infrastructure.WebApp.Specs.Questions;
 
-internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
+internal sealed class DiffWebSpecPlugin : IWebSpecPlugin
 {
-    public static DiffWebSpecRenderer Instance { get; } = new();
+    public static DiffWebSpecPlugin Instance { get; } = new();
     public string Kind => "diff";
     public QuestionType? QuestionType => Domain.ContentSpecs.Ir.QuestionType.Differentiation;
+    public IReadOnlyList<string> RequiredCapabilities { get; } =
+    [
+        WebCapabilities.GradedCore,
+        WebCapabilities.RecallMatching,
+        WebCapabilities.BlankInput,
+        WebCapabilities.NoErrorToggle,
+        WebCapabilities.DragAndDrop,
+        WebCapabilities.Shuffle
+    ];
+
+    private static readonly IReadOnlyList<WebComponentModule> Modules =
+    [
+        new("diff", "questions", f => f.HasSpec("diff"), WebAppRuntimeAssetLoader.Load("questions", "diff.css"), WebAppRuntimeAssetLoader.Load("questions", "diff.js"))
+    ];
+
+    public IReadOnlyList<WebComponentModule> GetRuntimeModules() => Modules;
 
     public SlideRenderModel BuildQuestionSlide(
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
         if (!PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) || dp is null)
-            return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
+            return new SlideRenderModel(question.Id, Kind, LayoutOverrides: mergedLayout);
 
         var mode = PayloadRules.NormalizeDiffMode(dp.Mode);
         var headersList = dp.Headers ?? [];
@@ -79,8 +96,12 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
         var distractorsHtml = distractorsRaw is { Count: > 0 }
             ? distractorsRaw.Select(d => ctx.RenderInlineSafeMarkdownHtml(d)).ToList()
             : null;
-        return new SlideRenderModel(question.Id, "diff", mergedLayout, null, null, null, null,
-            Differentiation: new DifferentiationRenderModel(
+        return new SlideRenderModel(
+            question.Id,
+            "diff",
+            LayoutOverrides: mergedLayout,
+            RefKey: question.RefKey,
+            SpecData: new DifferentiationRenderModel(
                 mode,
                 dp.Title,
                 ctx.RenderOptionalTitleHtml(dp.Title),
@@ -98,8 +119,7 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
                 distractorsHtml,
                 distractorsRaw,
                 dp.RequireFix,
-                dp.ShuffleBank),
-            RefKey: question.RefKey);
+                dp.ShuffleBank));
     }
 
     private static string RenderDiffFillCellHtml(
@@ -137,121 +157,19 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.Add(WebAppFeatures.Diff);
-        if (s.Differentiation is not null)
+        if (s.SpecData is DifferentiationRenderModel diff)
         {
-            features.InspectHtml(s.Differentiation.TitleHtml);
-            features.InspectHtml(s.Differentiation.ExplanationHtml);
-            foreach (var h in s.Differentiation.HeadersHtml) features.InspectHtml(h);
-            foreach (var r in s.Differentiation.RowsHtml) foreach (var c in r) features.InspectHtml(c);
-            foreach (var sc in s.Differentiation.SpecialCells)
+            features.InspectHtml(diff.TitleHtml);
+            features.InspectHtml(diff.ExplanationHtml);
+            foreach (var h in diff.HeadersHtml) features.InspectHtml(h);
+            foreach (var r in diff.RowsHtml) foreach (var c in r) features.InspectHtml(c);
+            foreach (var sc in diff.SpecialCells)
             {
                 features.InspectHtml(sc.PrimaryAnswerHtml);
                 features.InspectHtml(sc.PrimaryCorrectionHtml);
             }
-            foreach (var dh in s.Differentiation.DistractorsHtml ?? [])
+            foreach (var dh in diff.DistractorsHtml ?? [])
                 features.InspectHtml(dh);
         }
-    }
-}
-
-internal sealed class MechanismWebSpecRenderer : IWebSpecRenderer
-{
-    public static MechanismWebSpecRenderer Instance { get; } = new();
-    public string Kind => "mechanism";
-    public QuestionType? QuestionType => Domain.ContentSpecs.Ir.QuestionType.Mechanism;
-
-    public SlideRenderModel BuildQuestionSlide(
-        Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
-        Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
-    {
-        if (!PayloadCodec.TryDeserialize<MechanismPayload>(question.PayloadJson, out var mp) || mp is null)
-            return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
-
-        var steps = (mp.Steps ?? [])
-            .Where(s => s is not null)
-            .Select(s => new MechanismStepRenderModel(s.StepId, s.OrderGroup, ctx.RenderInlineSafeMarkdownHtml(s.Text ?? string.Empty), s.IsDistractor))
-            .ToList();
-        var expHtml = !string.IsNullOrWhiteSpace(mp.Explanation) ? ctx.RenderSafeMarkdownHtml(mp.Explanation) : null;
-        return new SlideRenderModel(question.Id, "mechanism", mergedLayout, null, null, null, null,
-            Mechanism: new MechanismRenderModel(
-                mp.Title,
-                ctx.RenderOptionalTitleHtml(mp.Title),
-                steps,
-                expHtml,
-                ctx.EncodeAssetPath(mp.ImagePath),
-                mp.ShowTargetCount,
-                mp.ShuffleBank),
-            RefKey: question.RefKey);
-    }
-
-    public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
-    {
-        features.Add(WebAppFeatures.Mechanism);
-        if (s.Mechanism is not null)
-        {
-            if (!string.IsNullOrWhiteSpace(s.Mechanism.ImagePath)) features.Add(WebAppFeatures.Images);
-            features.InspectHtml(s.Mechanism.TitleHtml);
-            features.InspectHtml(s.Mechanism.ExplanationHtml);
-            foreach (var st in s.Mechanism.Steps) features.InspectHtml(st.Html);
-        }
-    }
-}
-
-internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
-{
-    public static RelabelWebSpecRenderer Instance { get; } = new();
-    public string Kind => "relabel";
-    public QuestionType? QuestionType => Domain.ContentSpecs.Ir.QuestionType.RelabelImage;
-
-    public SlideRenderModel BuildQuestionSlide(
-        Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
-        Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
-    {
-        if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) || rel is null)
-            return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
-
-        var boxes = (rel.Boxes ?? [])
-            .Where(b => b is not null && b.Rect is { Count: 4 })
-            .Select(b => new RelabelBoxRenderModel(
-                b.Index,
-                b.Label,
-                (b.Aliases ?? []).ToList(),
-                b.Rect[0],
-                b.Rect[1],
-                b.Rect[2],
-                b.Rect[3],
-                b.Rects is { Count: > 1 }
-                    ? b.Rects.Where(r => r is { Count: 4 }).Select(r => r.ToList()).ToList()
-                    : null))
-            .ToList();
-        var promptHtml = !string.IsNullOrWhiteSpace(rel.Prompt) ? ctx.RenderSafeMarkdownHtml(rel.Prompt) : null;
-        var expHtml = !string.IsNullOrWhiteSpace(rel.Explanation) ? ctx.RenderSafeMarkdownHtml(rel.Explanation) : null;
-        var avoidRects = rel.AvoidRects is { Count: > 0 }
-            ? rel.AvoidRects.Where(r => r is { Count: 4 }).Select(r => r.ToList()).ToList()
-            : null;
-        return new SlideRenderModel(question.Id, "relabel", mergedLayout, null, null, null, null,
-            Relabel: new RelabelRenderModel(
-                ctx.EncodeAssetPath(rel.ImagePath) ?? string.Empty,
-                promptHtml,
-                PayloadRules.NormalizeRelabelMode(rel.Mode),
-                PayloadRules.NormalizeRelabelStyle(rel.Style),
-                rel.Fuzzy,
-                rel.CaseSensitive,
-                boxes,
-                (rel.Distractors ?? []).ToList(),
-                expHtml,
-                avoidRects is { Count: > 0 } ? avoidRects : null,
-                rel.UniformMaskWidth,
-                rel.ShuffleBank),
-            RefKey: question.RefKey);
-    }
-
-    public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
-    {
-        features.Add(WebAppFeatures.Relabel);
-        features.Add(WebAppFeatures.Images);
-        features.InspectHtml(s.Relabel?.PromptHtml);
-        features.InspectHtml(s.Relabel?.ExplanationHtml);
     }
 }

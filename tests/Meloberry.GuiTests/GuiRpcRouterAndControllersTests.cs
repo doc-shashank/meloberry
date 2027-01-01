@@ -1601,7 +1601,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
             Assert.Contains("Linked clinical note.", html);
             Assert.Contains("heart.png", html);
-            Assert.Matches(@"\w+\.blocks(?:\[['""]callout['""]\]|\.callout)\s*=", html);
+            Assert.Matches(@"\w+\.registerBlock\(\s*['""]callout['""]", html);
             Assert.Contains("#canvasStage[data-theme=\"dark\"]", html);
         }
     }

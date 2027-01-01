@@ -1,6 +1,7 @@
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Layouts;
-using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
+using Meloberry.Infrastructure.WebApp.Components;
+using Meloberry.Infrastructure.WebApp.Contracts;
 
 namespace Meloberry.Infrastructure.WebApp.Specs;
 
@@ -37,23 +38,29 @@ internal sealed class WebSpecRenderContext(
 }
 
 internal sealed class WebAppFeatureAccumulator(
-    HashSet<string> features,
+    HashSet<string> specs,
+    HashSet<string> capabilities,
     Action<string?> inspectHtml,
     Action<SlideRenderModel> visitSlide)
 {
-    public void Add(string feature) => features.Add(feature);
+    public void AddSpec(string specKind) => specs.Add(specKind);
+    public void AddCapability(string capability) => capabilities.Add(capability);
     public void InspectHtml(string? html) => inspectHtml(html);
     public void VisitSlide(SlideRenderModel slide) => visitSlide(slide);
 }
 
-internal interface IWebSpecRenderer
+internal interface IWebSpecPlugin
 {
     string Kind { get; }
     ArticleBlockKind? BlockKind => null;
     QuestionType? QuestionType => null;
 
+    IReadOnlyList<WebComponentModule> GetRuntimeModules() => [];
+
+    IReadOnlyList<string> RequiredCapabilities => [];
+
     ArticleBlockRenderModel BuildArticleBlock(ArticleBlock block, WebSpecRenderContext context) =>
-        throw new NotSupportedException($"Web spec renderer '{Kind}' does not support article blocks.");
+        throw new NotSupportedException($"Spec plugin '{Kind}' does not support article blocks.");
 
     SlideRenderModel BuildQuestionSlide(
         Question question,
@@ -62,8 +69,10 @@ internal interface IWebSpecRenderer
         Dictionary<string, string>? mergedLayout,
         IReadOnlyDictionary<string, string> fullLayout,
         WebSpecRenderContext context) =>
-        throw new NotSupportedException($"Web spec renderer '{Kind}' does not support questions.");
+        throw new NotSupportedException($"Spec plugin '{Kind}' does not support questions.");
 
     void ContributeBlockFeatures(ArticleBlockRenderModel block, WebAppFeatureAccumulator features) { }
     void ContributeQuestionFeatures(SlideRenderModel slide, WebAppFeatureAccumulator features) { }
+
+    void CollectBlockPreviewText(ArticleBlockRenderModel block, List<string> parts, Func<string, string> stripHtml) { }
 }

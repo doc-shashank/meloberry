@@ -534,7 +534,7 @@ public sealed class WorkspaceInputSecurityTests : IDisposable
 
         foreach (var md in unsafeMarkdowns)
         {
-            var html = SlidingWebAppGenerator.RenderSafeMarkdownHtml(md);
+            var html = Meloberry.Infrastructure.WebApp.Pipeline.WebMarkdownRenderer.RenderSafeMarkdownHtml(md);
             Assert.DoesNotContain("file:///", html, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("//evil.example", html, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("script:", html, StringComparison.OrdinalIgnoreCase);
@@ -543,7 +543,7 @@ public sealed class WorkspaceInputSecurityTests : IDisposable
         }
 
         // Safe links still preserved
-        var safeHtml = SlidingWebAppGenerator.RenderSafeMarkdownHtml("[web](https://example.com) [mail](mailto:test@example.com) [sec](#heading)");
+        var safeHtml = Meloberry.Infrastructure.WebApp.Pipeline.WebMarkdownRenderer.RenderSafeMarkdownHtml("[web](https://example.com) [mail](mailto:test@example.com) [sec](#heading)");
         Assert.Contains("href=\"https://example.com\"", safeHtml, StringComparison.Ordinal);
         Assert.Contains("href=\"mailto:test@example.com\"", safeHtml, StringComparison.Ordinal);
         Assert.Contains("href=\"#heading\"", safeHtml, StringComparison.Ordinal);

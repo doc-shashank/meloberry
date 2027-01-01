@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildNumericCard(slide, ctx, onAnswered) {
-    const num = slide.numeric;
+    const num = slide.specData;
     const card = mk('div', 'mby-card', null, [createUpperTab('NUMERIC')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'numeric'));
     const st = ctx.gradedStateMap.get(slide.id) || { value: '', checked: false, isCorrect: null };
     ctx.gradedStateMap.set(slide.id, st);
@@ -117,13 +117,27 @@
     return card;
   }
 
-  MBY.gradedKinds['numeric'] = true;
-  MBY.kindLabels['numeric'] = 'Numeric';
-  MBY.questions['numeric'] = buildNumericCard;
-  MBY.search['numeric'] = (q, parts, ctx) => {
-    if (!q.numeric) return;
-    parts.push(ctx.htmlToPlainText(q.numeric.promptHtml));
-    if (q.numeric.unit) parts.push(q.numeric.unit);
-    if (q.numeric.explanationHtml) parts.push(ctx.htmlToPlainText(q.numeric.explanationHtml));
-  };
+  MBY.registerQuestion('numeric', {
+    label: 'Numeric',
+    graded: true,
+    render: buildNumericCard,
+    search: (q, parts, ctx) => {
+      const num = q.specData;
+      if (!num) return;
+      parts.push(ctx.htmlToPlainText(num.promptHtml));
+      if (num.unit) parts.push(num.unit);
+      if (num.explanationHtml) parts.push(ctx.htmlToPlainText(num.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData ? ctx.htmlToPlainText(q.specData.promptHtml) : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      return !!(st && (st.checked || String(st.value || '').trim().length > 0));
+    },
+    summarizeAnswer: q => {
+      const num = q.specData;
+      if (!num) return { answer: '', explanationHtml: '' };
+      const unit = num.unit ? ` ${num.unit}` : '';
+      return { answer: `${num.answer}${unit} (±${num.tolerance}${num.toleranceMode === 'percent' ? '%' : ''})`, explanationHtml: num.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

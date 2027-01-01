@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildRelabelCard(slide, ctx, onAnswered) {
-    const m = ctx.metricById.get(slide.id), rel = slide.relabel;
+    const m = ctx.metricById.get(slide.id), rel = slide.specData;
     const mode = rel.mode || 'bank', styleCls = 'mby-mask-' + (rel.style || 'solid');
     const boxes = rel.boxes || [];
     const card = mk('div', 'mby-card', null, [createUpperTab('RELABEL THE IMAGE • ' + mode.toUpperCase())]);
@@ -479,13 +479,33 @@
     return card;
   }
 
-  MBY.gradedKinds['relabel'] = true;
-  MBY.kindLabels['relabel'] = 'Relabel the Image';
-  MBY.questions['relabel'] = buildRelabelCard;
-  MBY.search['relabel'] = (q, parts, ctx) => {
-    if (!q.relabel) return;
-    if (q.relabel.promptHtml) parts.push(ctx.htmlToPlainText(q.relabel.promptHtml));
-    (q.relabel.boxes || []).forEach(b => { parts.push(b.label); if (b.aliases) parts.push(b.aliases.join(' ')); });
-    if (q.relabel.explanationHtml) parts.push(ctx.htmlToPlainText(q.relabel.explanationHtml));
-  };
+  MBY.registerQuestion('relabel', {
+    label: 'Relabel the Image',
+    graded: true,
+    render: buildRelabelCard,
+    search: (q, parts, ctx) => {
+      const rel = q.specData;
+      if (!rel) return;
+      if (rel.promptHtml) parts.push(ctx.htmlToPlainText(rel.promptHtml));
+      (rel.boxes || []).forEach(b => { parts.push(b.label); if (b.aliases) parts.push(b.aliases.join(' ')); });
+      if (rel.explanationHtml) parts.push(ctx.htmlToPlainText(rel.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData
+      ? (ctx.htmlToPlainText(q.specData.promptHtml) || `Relabel (${(q.specData.boxes || []).length} labels)`)
+      : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      if (!st) return false;
+      return !!(st.checked
+        || st.rating
+        || Object.keys(st.assignedChipByBox || {}).length > 0
+        || Object.values(st.recallValues || {}).some(v => String(v || '').trim().length > 0));
+    },
+    summarizeAnswer: q => {
+      const rel = q.specData;
+      if (!rel) return { answer: '', explanationHtml: '' };
+      const labels = (rel.boxes || []).map((b, i) => `${i + 1}. ${b.label}`);
+      return { answer: labels.join('; '), explanationHtml: rel.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

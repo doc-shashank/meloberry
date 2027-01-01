@@ -48,7 +48,7 @@ const requiredMarkers = {
   'RuntimeAssets/auxiliary/create-zoomable-image-node.js': [
     '__MAGNIFIER_ICON_SVG_JSON__',
   ],
-  'RuntimeAssets/auxiliary/media-zoom.js': [
+  'RuntimeAssets/features/media-zoom.js': [
     '/*!__CREATE_ZOOMABLE_IMAGE_NODE_JS__*/',
   ],
   'RuntimeAssets/auxiliary/graded-core.js': [

@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildFillBlankCard(slide, ctx, onAnswered) {
-    const m = ctx.metricById.get(slide.id), fb = slide.fillBlank;
+    const m = ctx.metricById.get(slide.id), fb = slide.specData;
     const card = mk('div', 'mby-card', null, [createUpperTab('FILL IN THE BLANK')]);
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'fill-blank'));
     if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { values: [], checked: false, isCorrect: null, overridden: false });
@@ -122,13 +122,27 @@
     return card;
   }
 
-  MBY.gradedKinds['fill-blank'] = true;
-  MBY.kindLabels['fill-blank'] = 'Fill in the Blank';
-  MBY.questions['fill-blank'] = buildFillBlankCard;
-  MBY.search['fill-blank'] = (q, parts, ctx) => {
-    if (!q.fillBlank) return;
-    parts.push(ctx.htmlToPlainText(q.fillBlank.promptHtml).replace(/MBYBLANKSLOT\d+END/g, ' ___ '));
-    (q.fillBlank.blanks || []).forEach(b => parts.push((b.answers || []).join(' ')));
-    if (q.fillBlank.explanationHtml) parts.push(ctx.htmlToPlainText(q.fillBlank.explanationHtml));
-  };
+  MBY.registerQuestion('fill-blank', {
+    label: 'Fill in the Blank',
+    graded: true,
+    render: buildFillBlankCard,
+    search: (q, parts, ctx) => {
+      const fb = q.specData;
+      if (!fb) return;
+      parts.push(ctx.htmlToPlainText(fb.promptHtml).replace(/MBYBLANKSLOT\d+END/g, ' ___ '));
+      (fb.blanks || []).forEach(b => parts.push((b.answers || []).join(' ')));
+      if (fb.explanationHtml) parts.push(ctx.htmlToPlainText(fb.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData ? ctx.htmlToPlainText(q.specData.promptHtml).replace(/MBYBLANKSLOT\d+END/g, '____') : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      return !!(st && (st.checked || (Array.isArray(st.values) && st.values.some(v => String(v || '').trim().length > 0))));
+    },
+    summarizeAnswer: q => {
+      const fb = q.specData;
+      if (!fb) return { answer: '', explanationHtml: '' };
+      const ans = (fb.blanks || []).map((b, i) => `Blank ${i + 1}: ${(b.answers || []).join(' / ')}`);
+      return { answer: ans.join('; '), explanationHtml: fb.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

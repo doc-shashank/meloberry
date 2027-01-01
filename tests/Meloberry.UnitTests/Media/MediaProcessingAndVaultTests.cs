@@ -636,8 +636,9 @@ public sealed class SkiaSharpAndMiniSearchTests : IDisposable
         Assert.True(File.Exists(miniJsPath), "Multi-file WebApp must emit minisearch/minisearch.min.js.");
         var multiHtml = await File.ReadAllTextAsync(Path.Combine(multiOut, "index.html"));
         Assert.Contains("src=\"minisearch/minisearch.min.js\"", multiHtml, StringComparison.Ordinal);
-        var appJs = await File.ReadAllTextAsync(Path.Combine(multiOut, "app.js"));
-        Assert.Contains("MiniSearch", appJs, StringComparison.Ordinal);
+        Assert.Contains("src=\"components/features/search.js\"", multiHtml, StringComparison.Ordinal);
+        var searchFeatureJs = await File.ReadAllTextAsync(Path.Combine(multiOut, "components", "features", "search.js"));
+        Assert.Contains("MiniSearch", searchFeatureJs, StringComparison.Ordinal);
 
         // 2. Single-file HTML output
         var singleOut = Path.Combine(_fx.TempRoot, "web_minisearch_single.html");

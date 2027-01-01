@@ -145,7 +145,7 @@ public sealed class LinkedMasksAndBadgesTests
             (_, _, _) => throw new NotSupportedException(),
             (_, _, _) => new Dictionary<string, string>(),
             (_, _) => new Dictionary<string, string>());
-        var slide = RelabelWebSpecRenderer.Instance.BuildQuestionSlide(
+        var slide = Meloberry.Infrastructure.WebApp.Specs.Questions.RelabelWebSpecPlugin.Instance.BuildQuestionSlide(
             question,
             new Dictionary<string, Meloberry.Domain.Layouts.LayoutProfile>(),
             null,
@@ -153,11 +153,11 @@ public sealed class LinkedMasksAndBadgesTests
             new Dictionary<string, string>(),
             ctx);
 
-        Assert.NotNull(slide.Relabel);
-        Assert.Equal(2, slide.Relabel!.Boxes.Count);
-        Assert.Null(slide.Relabel.Boxes[0].Rects);
-        Assert.NotNull(slide.Relabel.Boxes[1].Rects);
-        Assert.Equal(2, slide.Relabel.Boxes[1].Rects!.Count);
+        var relabel = Assert.IsType<Meloberry.Infrastructure.WebApp.Contracts.RelabelRenderModel>(slide.SpecData);
+        Assert.Equal(2, relabel.Boxes.Count);
+        Assert.Null(relabel.Boxes[0].Rects);
+        Assert.NotNull(relabel.Boxes[1].Rects);
+        Assert.Equal(2, relabel.Boxes[1].Rects!.Count);
     }
 
     [Fact]

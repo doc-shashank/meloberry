@@ -4,7 +4,7 @@
   const inSessionArticleExcerptCache = new Map();
   const externalSessionPreviewCache = new Map();
   const loadedPreviewDirs = new Set();
-  let activePopoverAnchor = null, popoverHideTimer = null;
+  let activePopoverAnchor = null, popoverHideTimer = null, linksListenersBound = false, activeLinksCtx = null;
 
   function getArticlePreview(target, ctx) {
     const key = String(target || '').toLowerCase();
@@ -17,19 +17,9 @@
     (s.articleBlocks || []).forEach(b => {
       if (b.titleHtml) parts.push(plain(b.titleHtml));
       if (b.textHtml) parts.push(plain(b.textHtml));
-      if (b.table) {
-        if (b.table.titleHtml) parts.push(plain(b.table.titleHtml));
-        (b.table.headersHtml || []).forEach(h => parts.push(plain(h)));
-        (b.table.rowsHtml || []).forEach(r => r.forEach(c => parts.push(plain(c))));
-      }
-      if (b.diagramExplore) {
-        if (b.diagramExplore.titleHtml) parts.push(plain(b.diagramExplore.titleHtml));
-        (b.diagramExplore.hotspots || []).forEach(hs => parts.push(hs.label + ': ' + plain(hs.noteHtml)));
-      }
-      if (b.reveal) {
-        if (b.reveal.titleHtml) parts.push(plain(b.reveal.titleHtml));
-        (b.reveal.steps || []).forEach(st => parts.push(plain(st.headingHtml) + ' ' + plain(st.bodyHtml)));
-      }
+      const spec = MBY.blockSpecs?.[b.kind];
+      if (spec?.search) spec.search(b, parts, ctx);
+      else MBY.blockSearch?.[b.kind]?.(b, parts, ctx);
     });
     const rawExcerpt = parts.join(' ').replace(/\s+/g, ' ').trim();
     const excerpt = rawExcerpt.length > 520 ? (rawExcerpt.slice(0, 519).trimEnd() + '…') : rawExcerpt;
@@ -38,7 +28,7 @@
     return entry;
   }
 
-  window.__mbyRegisterSessionPreview = function(payload) {
+  window.__mbyRegisterSessionPreview = function (payload) {
     if (!payload || !payload.sessionId) return;
     externalSessionPreviewCache.set(payload.sessionId, payload);
   };
@@ -146,9 +136,20 @@
     requestAnimationFrame(() => positionLinkPopover(pop, anchor));
   }
 
-  function initLinks(ctx) {
-    const data = ctx?.DATA || {};
-    Object.values(data.linkCards || {}).forEach(c => {
+  function isLinkPopoverOpen() {
+    const pop = document.getElementById('linkPreviewPopover');
+    return !!(pop && !pop.classList.contains('hidden'));
+  }
+
+  function initLinks(ctxOrData, maybeCtx) {
+    const ctx = ctxOrData?.DATA ? ctxOrData : (maybeCtx ? { ...maybeCtx, DATA: ctxOrData } : { DATA: ctxOrData || {} });
+    activeLinksCtx = ctx;
+    const data = ctx.DATA || {};
+    const linksExt = data.extensions?.['native-links'] || {};
+    const linkCardsSource = linksExt.linkCards || {};
+    const extPreviewsSource = linksExt.externalPreviews || {};
+
+    Object.values(linkCardsSource).forEach(c => {
       if (c && c.id) linkCardCache.set(String(c.id).toLowerCase(), c);
     });
 
@@ -173,22 +174,11 @@
         scanHtmlForPreviewDirs(b.textHtml);
         scanHtmlForPreviewDirs(b.captionHtml);
         scanHtmlForPreviewDirs(b.titleHtml);
-        if (b.table) {
-          (b.table.headersHtml || []).forEach(scanHtmlForPreviewDirs);
-          (b.table.rowsHtml || []).forEach(r => r.forEach(scanHtmlForPreviewDirs));
-          scanHtmlForPreviewDirs(b.table.captionHtml);
-          scanHtmlForPreviewDirs(b.table.footnoteHtml);
-        }
-        if (b.diagramExplore) {
-          (b.diagramExplore.hotspots || []).forEach(hs => scanHtmlForPreviewDirs(hs.noteHtml));
-        }
-        if (b.reveal) {
-          (b.reveal.steps || []).forEach(st => { scanHtmlForPreviewDirs(st.headingHtml); scanHtmlForPreviewDirs(st.bodyHtml); });
-        }
+        MBY.blockSpecs?.[b.kind]?.scanHtml?.(b, scanHtmlForPreviewDirs);
       });
     });
 
-    Object.entries(data.externalPreviews || {}).forEach(([sid, payload]) => {
+    Object.entries(extPreviewsSource).forEach(([sid, payload]) => {
       if (payload) externalSessionPreviewCache.set(sid, payload);
     });
 
@@ -202,9 +192,12 @@
       document.head.appendChild(sc);
     });
 
+    if (linksListenersBound) return;
+    linksListenersBound = true;
+
     document.addEventListener('mouseover', e => {
       const link = e.target?.closest?.('.mby-native-link');
-      if (link) { showLinkPopover(link, ctx); return; }
+      if (link) { showLinkPopover(link, activeLinksCtx); return; }
       const pop = document.getElementById('linkPreviewPopover');
       if (pop && pop.contains(e.target) && popoverHideTimer) {
         clearTimeout(popoverHideTimer);
@@ -221,7 +214,7 @@
     });
     document.addEventListener('focusin', e => {
       const link = e.target?.closest?.('.mby-native-link');
-      if (link) showLinkPopover(link, ctx);
+      if (link) showLinkPopover(link, activeLinksCtx);
     });
     document.addEventListener('focusout', e => {
       const pop = document.getElementById('linkPreviewPopover');
@@ -235,12 +228,12 @@
       const kind = link.dataset.mbyKind;
       if (kind === 'card') {
         e.preventDefault();
-        showLinkPopover(link, ctx);
+        showLinkPopover(link, activeLinksCtx);
       } else if (kind === 'article') {
         e.preventDefault();
-        const idx = findArticleSlideIndex(data.slides, link.dataset.mbyTarget || '');
+        const idx = findArticleSlideIndex(activeLinksCtx?.DATA?.slides, link.dataset.mbyTarget || '');
         hideLinkPopoverImmediate();
-        if (idx >= 0) ctx?.goToSlide?.(idx);
+        if (idx >= 0) activeLinksCtx?.goToSlide?.(idx);
       }
     });
   }
@@ -264,9 +257,24 @@
 
   MBY.helpers.initLinks = initLinks;
   MBY.helpers.hideLinkPopover = hideLinkPopoverImmediate;
-  MBY.helpers.isLinkPopoverOpen = () => {
-    const pop = document.getElementById('linkPreviewPopover');
-    return !!(pop && !pop.classList.contains('hidden'));
-  };
+  MBY.helpers.isLinkPopoverOpen = isLinkPopoverOpen;
   MBY.helpers.applyInitialArticleHashRoute = applyInitialArticleHashRoute;
+
+  MBY.registerFeature('native-links', {
+    priority: 20,
+    init(ctx) {
+      initLinks(ctx);
+      applyInitialArticleHashRoute(ctx);
+    },
+    onSlideChange() {
+      hideLinkPopoverImmediate();
+    },
+    onKeyDown(e) {
+      if (e.key === 'Escape' && isLinkPopoverOpen()) {
+        hideLinkPopoverImmediate();
+        return true;
+      }
+      return false;
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

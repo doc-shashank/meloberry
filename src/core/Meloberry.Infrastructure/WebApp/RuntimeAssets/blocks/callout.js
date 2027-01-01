@@ -5,7 +5,7 @@
     return 'High-Yield Pearl';
   }
 
-  MBY.blocks['callout'] = (b, ctx) => {
+  function buildCalloutBlock(b, ctx) {
     if (!b.textHtml) return null;
     const tone = b.tone || 'pearl';
     const hdr = mk('div', 'mby-callout-header');
@@ -18,10 +18,16 @@
     aside.setAttribute('role', 'note');
     aside.dataset.blockId = b.id;
     return aside;
-  };
+  }
 
-  MBY.blockSearch['callout'] = (b, parts, ctx) => {
-    if (b.titleHtml) parts.push(ctx.htmlToPlainText(b.titleHtml));
-    if (b.textHtml) parts.push(ctx.htmlToPlainText(b.textHtml));
-  };
+  MBY.registerBlock('callout', {
+    label: 'Callout',
+    badge: 'CALLOUT',
+    render: buildCalloutBlock,
+    getTitle: b => b.title || '',
+    search: (b, parts, ctx) => {
+      if (b.titleHtml) parts.push(ctx.htmlToPlainText(b.titleHtml));
+      if (b.textHtml) parts.push(ctx.htmlToPlainText(b.textHtml));
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

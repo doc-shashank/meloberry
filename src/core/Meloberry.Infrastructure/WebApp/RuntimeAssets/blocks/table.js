@@ -3,7 +3,7 @@
   const TABLE_EYE_OFF_SVG = '<svg class="mby-th-eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#mby-ico-eye-off"/></svg>';
 
   function buildNativeTableBlock(b, ctx) {
-    const t = b.table;
+    const t = b.specData;
     if (!t) return null;
     const wrap = mk('div', 'mby-native-table' + (t.stickyFirstCol ? ' mby-sticky-col' : ''));
     wrap.dataset.blockId = b.id;
@@ -111,13 +111,27 @@
     return wrap;
   }
 
-  MBY.blocks['table'] = buildNativeTableBlock;
-  MBY.blockSearch['table'] = (b, parts, ctx) => {
-    if (!b.table) return;
-    if (b.table.titleHtml) parts.push(ctx.htmlToPlainText(b.table.titleHtml));
-    (b.table.headersHtml || []).forEach(h => parts.push(ctx.htmlToPlainText(h)));
-    (b.table.rowsHtml || []).forEach(r => r.forEach(c => parts.push(ctx.htmlToPlainText(c))));
-    if (b.table.captionHtml) parts.push(ctx.htmlToPlainText(b.table.captionHtml));
-    if (b.table.footnoteHtml) parts.push(ctx.htmlToPlainText(b.table.footnoteHtml));
-  };
+  MBY.registerBlock('table', {
+    label: 'Table',
+    badge: 'TABLE',
+    render: buildNativeTableBlock,
+    getTitle: b => b.title || b.specData?.title || '',
+    search: (b, parts, ctx) => {
+      const t = b.specData;
+      if (!t) return;
+      if (t.titleHtml) parts.push(ctx.htmlToPlainText(t.titleHtml));
+      (t.headersHtml || []).forEach(h => parts.push(ctx.htmlToPlainText(h)));
+      (t.rowsHtml || []).forEach(r => r.forEach(c => parts.push(ctx.htmlToPlainText(c))));
+      if (t.captionHtml) parts.push(ctx.htmlToPlainText(t.captionHtml));
+      if (t.footnoteHtml) parts.push(ctx.htmlToPlainText(t.footnoteHtml));
+    },
+    scanHtml: (b, scan) => {
+      const t = b.specData;
+      if (!t) return;
+      (t.headersHtml || []).forEach(scan);
+      (t.rowsHtml || []).forEach(r => r.forEach(scan));
+      scan(t.captionHtml);
+      scan(t.footnoteHtml);
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

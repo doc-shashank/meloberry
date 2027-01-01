@@ -363,8 +363,11 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.DoesNotContain("\"layout\":", textJs);
         Assert.DoesNotContain("\"layoutOverrides\":", textJs);
         Assert.Contains("\"profiles\":", textJs);
-        Assert.Contains("getSearchIndex", textJs);
         Assert.Contains("ensureSlideRendered", textJs);
+        var searchFeaturePath = Path.Combine(textWeb, "components", "features", "search.js");
+        Assert.True(File.Exists(searchFeaturePath));
+        Assert.Contains("getSearchIndex", await File.ReadAllTextAsync(searchFeaturePath));
+        Assert.DoesNotContain("mby-ico-zoom", textHtml);
 
         // 1b. Root DATA.profiles deduplicates global profile overrides, static spec fields, & CaseGroup target inheritance
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionGapPx", "16"))).IsSuccess);

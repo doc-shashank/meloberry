@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildMatchCard(slide, ctx, onAnswered) {
-    const mt = slide.match;
+    const mt = slide.specData;
     const card = mk('div', 'mby-card', null, [createUpperTab('MATCHING')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'match'));
     const st = ctx.gradedStateMap.get(slide.id) || {
       assignments: {},
@@ -243,13 +243,29 @@
     return card;
   }
 
-  MBY.gradedKinds['match'] = true;
-  MBY.kindLabels['match'] = 'Matching';
-  MBY.questions['match'] = buildMatchCard;
-  MBY.search['match'] = (q, parts, ctx) => {
-    if (!q.match) return;
-    if (q.match.titleHtml) parts.push(ctx.htmlToPlainText(q.match.titleHtml));
-    (q.match.pairs || []).forEach(p => { parts.push(ctx.htmlToPlainText(p.leftHtml)); parts.push(ctx.htmlToPlainText(p.rightHtml)); });
-    if (q.match.explanationHtml) parts.push(ctx.htmlToPlainText(q.match.explanationHtml));
-  };
+  MBY.registerQuestion('match', {
+    label: 'Matching',
+    graded: true,
+    render: buildMatchCard,
+    search: (q, parts, ctx) => {
+      const mt = q.specData;
+      if (!mt) return;
+      if (mt.titleHtml) parts.push(ctx.htmlToPlainText(mt.titleHtml));
+      (mt.pairs || []).forEach(p => { parts.push(ctx.htmlToPlainText(p.leftHtml)); parts.push(ctx.htmlToPlainText(p.rightHtml)); });
+      if (mt.explanationHtml) parts.push(ctx.htmlToPlainText(mt.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData
+      ? (ctx.htmlToPlainText(q.specData.titleHtml) || (q.specData.pairs || []).map(p => ctx.htmlToPlainText(p.leftHtml)).filter(Boolean).join(', '))
+      : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      return !!(st && (st.checked || Object.keys(st.assignments || {}).length > 0));
+    },
+    summarizeAnswer: (q, ctx) => {
+      const mt = q.specData;
+      if (!mt) return { answer: '', explanationHtml: '' };
+      const pairs = (mt.pairs || []).map(p => `${ctx.htmlToPlainText(p.leftHtml)} = ${ctx.htmlToPlainText(p.rightHtml)}`);
+      return { answer: pairs.join('; '), explanationHtml: mt.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

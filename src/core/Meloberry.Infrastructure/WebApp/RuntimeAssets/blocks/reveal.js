@@ -1,12 +1,14 @@
 (function (MBY) {
+  const revealStateMap = new Map();
+
   function buildRevealBlock(b, ctx) {
-    const rev = b.reveal;
+    const rev = b.specData;
     const wrap = mk('div', 'mby-reveal-block');
     wrap.dataset.blockId = b.id;
     if (!rev) return wrap;
 
     const steps = rev.steps || [];
-    const savedUnlocked = ctx.revealStateMap?.get(b.id);
+    const savedUnlocked = revealStateMap.get(b.id);
     let unlocked = typeof savedUnlocked === 'number'
       ? Math.max(0, Math.min(steps.length, savedUnlocked))
       : (rev.showFirst ? Math.min(1, steps.length) : 0);
@@ -62,7 +64,7 @@
 
     function syncSteps(shouldPersist) {
       if (shouldPersist) {
-        ctx.revealStateMap?.set(b.id, unlocked);
+        revealStateMap.set(b.id, unlocked);
         ctx.notifyProgressChanged?.();
       }
       stepNodes.forEach(({ row, unlockBtn, bodyWrap }, idx) => {
@@ -85,10 +87,34 @@
     return wrap;
   }
 
-  MBY.blocks['reveal'] = buildRevealBlock;
-  MBY.blockSearch['reveal'] = (b, parts, ctx) => {
-    if (!b.reveal) return;
-    if (b.reveal.titleHtml) parts.push(ctx.htmlToPlainText(b.reveal.titleHtml));
-    (b.reveal.steps || []).forEach(st => parts.push(ctx.htmlToPlainText(st.headingHtml) + ' ' + ctx.htmlToPlainText(st.bodyHtml)));
-  };
+  MBY.registerBlock('reveal', {
+    label: 'Reveal',
+    badge: 'REVEAL',
+    render: buildRevealBlock,
+    getTitle: b => b.title || b.specData?.title || '',
+    search: (b, parts, ctx) => {
+      const rev = b.specData;
+      if (!rev) return;
+      if (rev.titleHtml) parts.push(ctx.htmlToPlainText(rev.titleHtml));
+      (rev.steps || []).forEach(st => parts.push(ctx.htmlToPlainText(st.headingHtml) + ' ' + ctx.htmlToPlainText(st.bodyHtml)));
+    },
+    scanHtml: (b, scan) => {
+      const rev = b.specData;
+      if (!rev) return;
+      (rev.steps || []).forEach(st => { scan(st.headingHtml); scan(st.bodyHtml); });
+    },
+    progressKey: 'revealedStepsByBlockId',
+    serializeProgress: () => {
+      const out = {};
+      revealStateMap.forEach((count, blockId) => { out[blockId] = count; });
+      return out;
+    },
+    restoreProgress: saved => {
+      if (!saved || typeof saved !== 'object') return;
+      Object.entries(saved).forEach(([blockId, count]) => {
+        if (typeof count === 'number' && count >= 0) revealStateMap.set(blockId, count);
+      });
+    },
+    resetState: () => { revealStateMap.clear(); }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

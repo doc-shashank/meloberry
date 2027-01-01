@@ -3,7 +3,11 @@ const DATA = {
   id: 'draft-canvas',
   title: CANVAS_DATA.compTitle || 'Draft',
   profiles: CANVAS_DATA.profiles || {},
-  linkCards: CANVAS_DATA.linkCards || {},
+  extensions: {
+    'native-links': {
+      linkCards: CANVAS_DATA.linkCards || {}
+    }
+  },
   slides: []
 };
 const MBY = window.MBY || (window.MBY = { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
@@ -312,8 +316,8 @@ function renderCanvas() {
   shell.appendChild(createBottomAddTrigger('article'));
   stageEl.appendChild(shell);
 
-  if (MBY.helpers.initLinks && Object.keys(DATA.linkCards || {}).length > 0) {
-    MBY.helpers.initLinks(DATA, ctx);
+  if (MBY.helpers.initLinks && Object.keys(DATA.extensions?.['native-links']?.linkCards || {}).length > 0) {
+    MBY.helpers.initLinks(ctx);
   }
 }
 

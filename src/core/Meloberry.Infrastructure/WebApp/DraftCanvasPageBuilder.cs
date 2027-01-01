@@ -9,8 +9,11 @@ using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
+using Meloberry.Infrastructure.WebApp.Capabilities;
 using Meloberry.Infrastructure.WebApp.Components;
-using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
+using Meloberry.Infrastructure.WebApp.Contracts;
+using Meloberry.Infrastructure.WebApp.Features;
+using Meloberry.Infrastructure.WebApp.Pipeline;
 
 namespace Meloberry.Infrastructure.WebApp;
 
@@ -78,7 +81,7 @@ public sealed class DraftCanvasPageBuilder(
             : null;
         activeComp ??= activeComponents.FirstOrDefault();
 
-        var profilesMap = SlidingWebAppGenerator.BuildProfilesMap(layouts);
+        var profilesMap = WebLayoutResolver.BuildProfilesMap(layouts);
         var specPayloads = new List<CanvasSpecPayload>();
         var linkCardsDict = new Dictionary<string, LinkCardRenderModel>(StringComparer.OrdinalIgnoreCase);
         bool probedMath = false;
@@ -134,7 +137,14 @@ public sealed class DraftCanvasPageBuilder(
             featureSlides,
             linkCardsDict.Count > 0 ? linkCardsDict : null,
             externalPreviews: null);
-        var neededModules = WebComponentCatalog.ResolveNeeded(features);
+        var featureContext = new WebFeatureContext(
+            WebHostSurface.DraftCanvas,
+            features,
+            IncludeAllThemes: true,
+            SingleFile: true,
+            ThemeMode: resolvedTheme,
+            SessionMode: "standard");
+        var neededModules = WebComponentCatalog.ResolveNeeded(featureContext);
         bool hasMath = features.HasMath || probedMath;
 
         var canvasData = new CanvasPagePayload(
@@ -173,6 +183,13 @@ public sealed class DraftCanvasPageBuilder(
             .Replace("__CANVAS_DATA_JSON__", encodedDataJson, StringComparison.Ordinal)
             .Replace("/*!__RENDER_MATH_BLOCK__*/", renderMathBlock, StringComparison.Ordinal);
 
+        var svgSprite = WebHtmlShellRenderer.RenderSvgSprite(featureContext);
+        var popoversHtml = WebHtmlShellRenderer.RenderSlot(WebHtmlSlot.Popovers, featureContext);
+        var modalsHtml = WebHtmlShellRenderer.RenderSlot(WebHtmlSlot.Modals, featureContext);
+        var svgBlock = string.IsNullOrWhiteSpace(svgSprite) ? string.Empty : svgSprite + "\n";
+        var popoversBlock = string.IsNullOrWhiteSpace(popoversHtml) ? string.Empty : popoversHtml + "\n";
+        var modalsBlock = string.IsNullOrWhiteSpace(modalsHtml) ? string.Empty : modalsHtml + "\n";
+
         return $$"""
 <!DOCTYPE html>
 <html lang="en" data-app-theme="{{resolvedTheme}}">
@@ -186,34 +203,13 @@ public sealed class DraftCanvasPageBuilder(
   </style>
 </head>
 <body data-canvas-mode="edit">
-  <svg class="hidden" aria-hidden="true">
-    <defs>
-      <symbol id="mby-ico-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
-      <symbol id="mby-ico-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
-      <symbol id="mby-ico-eye-off" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></symbol>
-    </defs>
-  </svg>
-  <div class="cv-scroll" id="canvasScroll">
+{{svgBlock}}  <div class="cv-scroll" id="canvasScroll">
     <div id="canvasStage" class="cv-stage" data-theme="{{resolvedTheme}}"></div>
   </div>
-  <div id="linkPreviewPopover" class="mby-link-popover hidden"></div>
-  <div id="imageZoomModal" class="mby-zoom-modal hidden" role="dialog" aria-modal="true" aria-label="Zoomed image">
-    <div class="mby-zoom-topbar">
-      <span id="zoomPercentBadge" class="mby-zoom-pill">100%</span>
-      <div class="mby-zoom-actions">
-        <button id="zoomOutBtn" class="mby-zoom-btn" type="button">−</button>
-        <button id="zoomInBtn" class="mby-zoom-btn" type="button">+</button>
-        <button id="zoomResetBtn" class="mby-zoom-btn hidden" type="button">Reset</button>
-        <button id="zoomCloseBtn" class="mby-zoom-btn" type="button">Close</button>
-      </div>
-    </div>
-    <div id="zoomStage" class="mby-zoom-stage">
-      <img id="zoomTargetImg" class="mby-zoom-img" alt="Zoomed diagram" draggable="false" />
-    </div>
-  </div>
-{{katexScript}}
+{{popoversBlock}}{{modalsBlock}}{{katexScript}}
   <script>
-{{WebAppSharedStyles.BuildBaseCoreJs()}}
+{{WebAppSharedStyles.BuildRegistryJs()}}
+{{WebAppSharedStyles.BuildBaseCoreJs(features)}}
 {{modulesJs}}
 {{canvasJs}}
   </script>
@@ -235,14 +231,14 @@ public sealed class DraftCanvasPageBuilder(
                 .Where(p => p.Question is not null)
                 .Select(p => p.Question!)
                 .ToList();
-            return [new SlideRenderModel(activeComp.Id, "quiz", null, null, null, null, questionModels, activeComp.Title)];
+            return [new SlideRenderModel(activeComp.Id, "quiz", Title: activeComp.Title, Questions: questionModels)];
         }
 
         var blockModels = specPayloads
             .Where(p => p.Blocks is { Count: > 0 })
             .SelectMany(p => p.Blocks!)
             .ToList();
-        return [new SlideRenderModel(activeComp.Id, "article", null, null, null, blockModels, null, activeComp.Title)];
+        return [new SlideRenderModel(activeComp.Id, "article", Title: activeComp.Title, ArticleBlocks: blockModels)];
     }
 
     private async Task<CanvasSpecPayload> BuildSpecPayloadAsync(
@@ -357,7 +353,7 @@ public sealed class DraftCanvasPageBuilder(
         }
 
         var blockModels = articleBlocks
-            .Select(b => SlidingWebAppGenerator.BuildArticleBlockRenderModel(b, renderContext))
+            .Select(b => WebPayloadBuilder.BuildArticleBlockRenderModel(b, renderContext))
             .ToList();
         var linkCardModels = new List<LinkCardRenderModel>(linkCards.Count);
         foreach (var lc in linkCards)
@@ -365,14 +361,14 @@ public sealed class DraftCanvasPageBuilder(
             var model = new LinkCardRenderModel(
                 lc.Id,
                 lc.Title,
-                !string.IsNullOrWhiteSpace(lc.Text) ? SlidingWebAppGenerator.RenderSafeMarkdownHtml(lc.Text, renderContext) : null,
-                SlidingWebAppGenerator.EncodeAssetPath(lc.ImagePath, renderContext));
+                !string.IsNullOrWhiteSpace(lc.Text) ? WebMarkdownRenderer.RenderSafeMarkdownHtml(lc.Text, renderContext) : null,
+                WebMarkdownRenderer.EncodeAssetPath(lc.ImagePath, renderContext));
             linkCardModels.Add(model);
             allLinkCards[lc.Id] = model;
         }
 
         SlideRenderModel? questionModel = quizQuestions.Count > 0
-            ? SlidingWebAppGenerator.BuildQuestionSlide(quizQuestions[0], layouts, null, renderContext)
+            ? WebPayloadBuilder.BuildQuestionSlide(quizQuestions[0], layouts, null, renderContext)
             : null;
 
         return new CanvasSpecPayload(

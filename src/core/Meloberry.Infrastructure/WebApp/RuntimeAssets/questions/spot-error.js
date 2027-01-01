@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildSpotErrorCard(slide, ctx, onAnswered) {
-    const m = ctx.metricById.get(slide.id), se = slide.spotError;
+    const m = ctx.metricById.get(slide.id), se = slide.specData;
     const card = mk('div', 'mby-card', null, [createUpperTab('SPOT THE ERROR')]);
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'spot-error'));
     if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { selectedSpans: new Set(), pickedNoError: false, fixes: {}, checked: false, isCorrect: null });
@@ -184,12 +184,27 @@
     return card;
   }
 
-  MBY.gradedKinds['spot-error'] = true;
-  MBY.kindLabels['spot-error'] = 'Spot the Error';
-  MBY.questions['spot-error'] = buildSpotErrorCard;
-  MBY.search['spot-error'] = (q, parts, ctx) => {
-    if (!q.spotError) return;
-    (q.spotError.segments || []).forEach(s => { parts.push(ctx.htmlToPlainText(s.html)); if (s.corrections) parts.push(s.corrections.join(' ')); });
-    if (q.spotError.explanationHtml) parts.push(ctx.htmlToPlainText(q.spotError.explanationHtml));
-  };
+  MBY.registerQuestion('spot-error', {
+    label: 'Spot the Error',
+    graded: true,
+    render: buildSpotErrorCard,
+    search: (q, parts, ctx) => {
+      const se = q.specData;
+      if (!se) return;
+      (se.segments || []).forEach(s => { parts.push(ctx.htmlToPlainText(s.html)); if (s.corrections) parts.push(s.corrections.join(' ')); });
+      if (se.explanationHtml) parts.push(ctx.htmlToPlainText(se.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData ? (q.specData.segments || []).map(s => ctx.htmlToPlainText(s.html)).join(' ') : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      return !!(st && (st.checked || st.pickedNoError || st.selectedSpans?.size > 0));
+    },
+    summarizeAnswer: (q, ctx) => {
+      const se = q.specData;
+      if (!se) return { answer: '', explanationHtml: '' };
+      if (se.noError) return { answer: 'No error', explanationHtml: se.explanationHtml || '' };
+      const fixes = (se.segments || []).filter(s => s.isError).map(s => `${ctx.htmlToPlainText(s.html)} → ${(s.corrections || []).join(' / ')}`);
+      return { answer: fixes.join('; '), explanationHtml: se.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

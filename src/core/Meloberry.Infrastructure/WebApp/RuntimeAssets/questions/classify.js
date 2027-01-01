@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildClassifyCard(slide, ctx, onAnswered) {
-    const cl = slide.classify;
+    const cl = slide.specData;
     const card = mk('div', 'mby-card', null, [createUpperTab('CLASSIFICATION')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'classify'));
     const st = ctx.gradedStateMap.get(slide.id) || {
       placements: {},
@@ -195,14 +195,34 @@
     return card;
   }
 
-  MBY.gradedKinds['classify'] = true;
-  MBY.kindLabels['classify'] = 'Classification';
-  MBY.questions['classify'] = buildClassifyCard;
-  MBY.search['classify'] = (q, parts, ctx) => {
-    if (!q.classify) return;
-    if (q.classify.titleHtml) parts.push(ctx.htmlToPlainText(q.classify.titleHtml));
-    (q.classify.buckets || []).forEach(b => parts.push(ctx.htmlToPlainText(b.nameHtml)));
-    (q.classify.items || []).forEach(it => parts.push(ctx.htmlToPlainText(it.html)));
-    if (q.classify.explanationHtml) parts.push(ctx.htmlToPlainText(q.classify.explanationHtml));
-  };
+  MBY.registerQuestion('classify', {
+    label: 'Classification',
+    graded: true,
+    render: buildClassifyCard,
+    search: (q, parts, ctx) => {
+      const cl = q.specData;
+      if (!cl) return;
+      if (cl.titleHtml) parts.push(ctx.htmlToPlainText(cl.titleHtml));
+      (cl.buckets || []).forEach(b => parts.push(ctx.htmlToPlainText(b.nameHtml)));
+      (cl.items || []).forEach(it => parts.push(ctx.htmlToPlainText(it.html)));
+      if (cl.explanationHtml) parts.push(ctx.htmlToPlainText(cl.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData
+      ? (ctx.htmlToPlainText(q.specData.titleHtml) || (q.specData.buckets || []).map(b => ctx.htmlToPlainText(b.nameHtml)).join(' / '))
+      : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      return !!(st && (st.checked || Object.keys(st.placements || {}).length > 0));
+    },
+    summarizeAnswer: (q, ctx) => {
+      const cl = q.specData;
+      if (!cl) return { answer: '', explanationHtml: '' };
+      const bMap = new Map((cl.buckets || []).map(b => [b.bucketId, ctx.htmlToPlainText(b.nameHtml)]));
+      const items = (cl.items || []).map(it => {
+        const isDist = it.isDistractor || it.bucketId === null || it.bucketId === undefined;
+        return `${ctx.htmlToPlainText(it.html)} → ${isDist ? 'Distractor' : (bMap.get(it.bucketId) || '')}`;
+      });
+      return { answer: items.join('; '), explanationHtml: cl.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

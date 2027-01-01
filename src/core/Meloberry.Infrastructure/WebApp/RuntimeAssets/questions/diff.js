@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildDiffCard(slide, ctx, onAnswered) {
-    const m = ctx.metricById.get(slide.id), d = slide.differentiation;
+    const m = ctx.metricById.get(slide.id), d = slide.specData;
     const tabLabel = 'DIFFERENTIATION • ' + (d.mode || 'diff').toUpperCase();
     const card = mk('div', 'mby-card', null, [createUpperTab(tabLabel)]);
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'diff'));
@@ -671,15 +671,39 @@
     return card;
   }
 
-  MBY.gradedKinds['diff'] = true;
-  MBY.kindLabels['diff'] = 'Differentiation';
-  MBY.questions['diff'] = buildDiffCard;
-  MBY.search['diff'] = (q, parts, ctx) => {
-    if (!q.differentiation) return;
-    if (q.differentiation.titleHtml) parts.push(ctx.htmlToPlainText(q.differentiation.titleHtml));
-    (q.differentiation.headersHtml || []).forEach(h => parts.push(ctx.htmlToPlainText(h)));
-    (q.differentiation.rowsHtml || []).forEach(r => r.forEach(c => parts.push(ctx.htmlToPlainText(c).replace(/MBYDIFFSLOT\d+END/g, ' ___ '))));
-    (q.differentiation.specialCells || []).forEach(sc => { if (sc.answers) parts.push(sc.answers.join(' ')); if (sc.corrections) parts.push(sc.corrections.join(' ')); });
-    if (q.differentiation.explanationHtml) parts.push(ctx.htmlToPlainText(q.differentiation.explanationHtml));
-  };
+  MBY.registerQuestion('diff', {
+    label: 'Differentiation',
+    graded: true,
+    render: buildDiffCard,
+    search: (q, parts, ctx) => {
+      const d = q.specData;
+      if (!d) return;
+      if (d.titleHtml) parts.push(ctx.htmlToPlainText(d.titleHtml));
+      (d.headersHtml || []).forEach(h => parts.push(ctx.htmlToPlainText(h)));
+      (d.rowsHtml || []).forEach(r => r.forEach(c => parts.push(ctx.htmlToPlainText(c).replace(/MBYDIFFSLOT\d+END/g, ' ___ '))));
+      (d.specialCells || []).forEach(sc => { if (sc.answers) parts.push(sc.answers.join(' ')); if (sc.corrections) parts.push(sc.corrections.join(' ')); });
+      if (d.explanationHtml) parts.push(ctx.htmlToPlainText(d.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData
+      ? (ctx.htmlToPlainText(q.specData.titleHtml) || (q.specData.headersHtml || []).map(ctx.htmlToPlainText).join(' · '))
+      : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      if (!st) return false;
+      return !!(st.checked
+        || Object.values(st.values || {}).some(v => String(v || '').trim().length > 0)
+        || st.pickedNoError
+        || st.selectedCells?.size > 0
+        || st.touched);
+    },
+    summarizeAnswer: q => {
+      const d = q.specData;
+      if (!d) return { answer: '', explanationHtml: '' };
+      const cells = (d.specialCells || []).map(sc => {
+        const vals = sc.isBlank ? sc.answers : sc.corrections;
+        return `Row ${sc.rowIndex + 1}, Col ${sc.colIndex + 1}: ${(vals || []).join(' / ')}`;
+      });
+      return { answer: cells.join('; ') || 'See completed table', explanationHtml: d.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

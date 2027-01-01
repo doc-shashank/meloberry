@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildMechanismCard(slide, ctx, onAnswered) {
-    const m = ctx.metricById.get(slide.id), mech = slide.mechanism;
+    const m = ctx.metricById.get(slide.id), mech = slide.specData;
     const card = mk('div', 'mby-card', null, [createUpperTab('MECHANISM ARRANGEMENT')]);
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'mechanism'));
 
@@ -331,13 +331,29 @@
     return card;
   }
 
-  MBY.gradedKinds['mechanism'] = true;
-  MBY.kindLabels['mechanism'] = 'Mechanism';
-  MBY.questions['mechanism'] = buildMechanismCard;
-  MBY.search['mechanism'] = (q, parts, ctx) => {
-    if (!q.mechanism) return;
-    if (q.mechanism.titleHtml) parts.push(ctx.htmlToPlainText(q.mechanism.titleHtml));
-    (q.mechanism.steps || []).forEach(s => parts.push(ctx.htmlToPlainText(s.html)));
-    if (q.mechanism.explanationHtml) parts.push(ctx.htmlToPlainText(q.mechanism.explanationHtml));
-  };
+  MBY.registerQuestion('mechanism', {
+    label: 'Mechanism',
+    graded: true,
+    render: buildMechanismCard,
+    search: (q, parts, ctx) => {
+      const mech = q.specData;
+      if (!mech) return;
+      if (mech.titleHtml) parts.push(ctx.htmlToPlainText(mech.titleHtml));
+      (mech.steps || []).forEach(s => parts.push(ctx.htmlToPlainText(s.html)));
+      if (mech.explanationHtml) parts.push(ctx.htmlToPlainText(mech.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData
+      ? (ctx.htmlToPlainText(q.specData.titleHtml) || ctx.htmlToPlainText(q.specData.steps?.[0]?.html))
+      : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      return !!(st && (st.checked || (Array.isArray(st.placedIds) && st.placedIds.length > 0)));
+    },
+    summarizeAnswer: (q, ctx) => {
+      const mech = q.specData;
+      if (!mech) return { answer: '', explanationHtml: '' };
+      const ordered = (mech.steps || []).filter(s => !s.isDistractor).sort((a, b) => a.orderGroup - b.orderGroup).map((s, i) => `${i + 1}. ${ctx.htmlToPlainText(s.html)}`);
+      return { answer: ordered.join(' → '), explanationHtml: mech.explanationHtml || '' };
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

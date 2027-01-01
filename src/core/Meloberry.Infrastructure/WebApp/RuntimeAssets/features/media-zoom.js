@@ -1,6 +1,7 @@
 (function (MBY) {
 /*!__CREATE_ZOOMABLE_IMAGE_NODE_JS__*/
   let zoomScale = 1, zoomTx = 0, zoomTy = 0, isDraggingZoom = false, dragStartX = 0, dragStartY = 0;
+  let zoomInitialized = false;
 
   function updateZoomTransform() {
     const zoomTargetWrap = document.getElementById('zoomTargetWrap') || document.getElementById('zoomTargetImg');
@@ -42,11 +43,14 @@
   }
 
   function initZoom() {
+    if (zoomInitialized) return;
     const zoomInBtn = document.getElementById('zoomInBtn');
     const zoomOutBtn = document.getElementById('zoomOutBtn');
     const zoomResetBtn = document.getElementById('zoomResetBtn');
     const zoomCloseBtn = document.getElementById('zoomCloseBtn');
     const zoomStage = document.getElementById('zoomStage');
+    if (!zoomStage && !zoomCloseBtn) return;
+    zoomInitialized = true;
     zoomInBtn?.addEventListener('click', () => { zoomScale = Math.min(5, zoomScale + 0.5); updateZoomTransform(); });
     zoomOutBtn?.addEventListener('click', () => { zoomScale = Math.max(1, zoomScale - 0.5); updateZoomTransform(); });
     zoomResetBtn?.addEventListener('click', () => { zoomScale = 1; updateZoomTransform(); });
@@ -79,4 +83,16 @@
   MBY.helpers.openZoomLightbox = openZoomLightbox;
   MBY.helpers.closeZoomLightbox = closeZoomLightbox;
   MBY.helpers.isZoomOpen = isZoomOpen;
+
+  MBY.registerFeature('media-zoom', {
+    priority: 10,
+    init() {
+      initZoom();
+    },
+    onKeyDown(e) {
+      if (!isZoomOpen()) return false;
+      if (e.key === 'Escape') closeZoomLightbox();
+      return true;
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

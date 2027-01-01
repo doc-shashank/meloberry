@@ -8,7 +8,7 @@
   const AR_OPTIONS_5 = [...AR_OPTIONS_4, { code: 'both-false', label: 'Both Assertion (A) and Reason (R) are false.' }];
 
   function buildAssertionReasonCard(slide, ctx, onAnswered) {
-    const m = ctx.metricById.get(slide.id), ar = slide.assertionReason;
+    const m = ctx.metricById.get(slide.id), ar = slide.specData;
     const options = Array.isArray(ar.customOptions) && ar.customOptions.length >= 2
       ? ar.customOptions.map(o => ({ code: o.code, labelHtml: o.labelHtml }))
       : (String(ar.scheme || '').toLowerCase() === '5opt' ? AR_OPTIONS_5 : AR_OPTIONS_4).map(o => ({ code: o.code, label: o.label }));
@@ -83,13 +83,24 @@
     return card;
   }
 
-  MBY.gradedKinds['assertion-reason'] = true;
-  MBY.kindLabels['assertion-reason'] = 'Assertion–Reason';
-  MBY.questions['assertion-reason'] = buildAssertionReasonCard;
-  MBY.search['assertion-reason'] = (q, parts, ctx) => {
-    if (!q.assertionReason) return;
-    parts.push(ctx.htmlToPlainText(q.assertionReason.assertionHtml));
-    parts.push(ctx.htmlToPlainText(q.assertionReason.reasonHtml));
-    if (q.assertionReason.explanationHtml) parts.push(ctx.htmlToPlainText(q.assertionReason.explanationHtml));
-  };
+  MBY.registerQuestion('assertion-reason', {
+    label: 'Assertion–Reason',
+    graded: true,
+    render: buildAssertionReasonCard,
+    search: (q, parts, ctx) => {
+      const ar = q.specData;
+      if (!ar) return;
+      parts.push(ctx.htmlToPlainText(ar.assertionHtml));
+      parts.push(ctx.htmlToPlainText(ar.reasonHtml));
+      if (ar.explanationHtml) parts.push(ctx.htmlToPlainText(ar.explanationHtml));
+    },
+    getFirstLine: (q, ctx) => (q.specData ? 'A: ' + ctx.htmlToPlainText(q.specData.assertionHtml) : ''),
+    hasPendingAnswer: (q, ctx) => {
+      const st = ctx.gradedStateMap?.get(q.id);
+      return !!(st && (st.checked || st.selectedCode));
+    },
+    summarizeAnswer: q => (q.specData
+      ? { answer: q.specData.answer || '', explanationHtml: q.specData.explanationHtml || '' }
+      : { answer: '', explanationHtml: '' })
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

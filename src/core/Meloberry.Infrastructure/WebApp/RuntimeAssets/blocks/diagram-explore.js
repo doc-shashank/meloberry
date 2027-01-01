@@ -1,6 +1,6 @@
 (function (MBY) {
   function buildDiagramExploreBlock(b, ctx) {
-    const diag = b.diagramExplore;
+    const diag = b.specData;
     const wrap = mk('div', 'mby-diagram-wrap');
     wrap.dataset.blockId = b.id;
     if (!diag) return wrap;
@@ -124,10 +124,21 @@
     return wrap;
   }
 
-  MBY.blocks['diagram-explore'] = buildDiagramExploreBlock;
-  MBY.blockSearch['diagram-explore'] = (b, parts, ctx) => {
-    if (!b.diagramExplore) return;
-    if (b.diagramExplore.titleHtml) parts.push(ctx.htmlToPlainText(b.diagramExplore.titleHtml));
-    (b.diagramExplore.hotspots || []).forEach(hs => parts.push(hs.label + ' ' + ctx.htmlToPlainText(hs.noteHtml)));
-  };
+  MBY.registerBlock('diagram-explore', {
+    label: 'Diagram Explore',
+    badge: 'DIAGRAM',
+    render: buildDiagramExploreBlock,
+    getTitle: b => b.title || b.specData?.title || '',
+    search: (b, parts, ctx) => {
+      const diag = b.specData;
+      if (!diag) return;
+      if (diag.titleHtml) parts.push(ctx.htmlToPlainText(diag.titleHtml));
+      (diag.hotspots || []).forEach(hs => parts.push(hs.label + ': ' + ctx.htmlToPlainText(hs.noteHtml)));
+    },
+    scanHtml: (b, scan) => {
+      const diag = b.specData;
+      if (!diag) return;
+      (diag.hotspots || []).forEach(hs => scan(hs.noteHtml));
+    }
+  });
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

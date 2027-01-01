@@ -591,6 +591,7 @@ function createDomSandbox() {
 
 function loadWidgetRuntime() {
   const env = createDomSandbox();
+  env.loadScript(readAsset("core", "mby-registry.js"), "mby-registry.js");
   env.loadScript(readAsset("core", "shared-vars.js"), "shared-vars.js");
   env.loadScript(readAsset("core", "render-math.js"), "render-math.js");
   const gradedCore = readAsset("auxiliary", "graded-core.js").replace(
@@ -688,7 +689,7 @@ test("classify.js: clicking chip + bucket actually assigns item (4-arg flipAnima
   const slide = {
     id: "cls_1",
     kind: "classify",
-    classify: {
+    specData: {
       titleHtml: "Sort organelles",
       shuffleBank: false,
       buckets: [
@@ -736,7 +737,7 @@ test("match.js: clicking bank chip + slot actually assigns option (4-arg flipAni
   const slide = {
     id: "mat_1",
     kind: "match",
-    match: {
+    specData: {
       titleHtml: "Match enzymes",
       shuffleBank: false,
       pairs: [
@@ -782,7 +783,7 @@ test("relabel.js (reveal mode): mounts ratingRow.row, grades needsReview as fals
   const slide = {
     id: "rel_rev",
     kind: "relabel",
-    relabel: {
+    specData: {
       imagePath: "assets/heart.png",
       promptHtml: "Reveal structures",
       mode: "reveal",
@@ -834,7 +835,7 @@ test("relabel.js (bank & recall): registers deferred graders, blocks Enter in de
     {
       id: "rel_bank",
       kind: "relabel",
-      relabel: {
+      specData: {
         imagePath: "assets/heart.png",
         mode: "bank",
         style: "solid",
@@ -849,7 +850,7 @@ test("relabel.js (bank & recall): registers deferred graders, blocks Enter in de
     {
       id: "rel_rec",
       kind: "relabel",
-      relabel: {
+      specData: {
         imagePath: "assets/heart.png",
         mode: "recall",
         style: "solid",
@@ -891,7 +892,7 @@ test("numeric.js & spot-error.js: register deferred graders and block Enter grad
     {
       id: "num_1",
       kind: "numeric",
-      numeric: { promptHtml: "Serum Na+", answer: 140, tolerance: 5, toleranceMode: "absolute", unit: "mEq/L" }
+      specData: { promptHtml: "Serum Na+", answer: 140, tolerance: 5, toleranceMode: "absolute", unit: "mEq/L" }
     },
     ctx
   );
@@ -906,7 +907,7 @@ test("numeric.js & spot-error.js: register deferred graders and block Enter grad
     {
       id: "se_1",
       kind: "spot-error",
-      spotError: {
+      specData: {
         requireFix: true,
         allowNoError: false,
         noError: false,
@@ -932,7 +933,7 @@ test("mechanism.js: registers deferred grader and resets checked/canonical state
   const slide = {
     id: "mech_1",
     kind: "mechanism",
-    mechanism: {
+    specData: {
       titleHtml: "RAAS",
       shuffleBank: false,
       steps: [
@@ -975,7 +976,7 @@ test("diff.js: registers deferred grader, blocks Enter in deferred mode, and unh
   const slide = {
     id: "diff_1",
     kind: "diff",
-    differentiation: {
+    specData: {
       mode: "fill",
       titleHtml: "T1 vs T2",
       bank: false,
@@ -1020,7 +1021,7 @@ test("case.js: attaches scroll listener on .mby-quiz-q-slide and reveals deferre
       {
         id: "cq_1",
         kind: "mcq",
-        mcq: {
+        specData: {
           promptHtml: "Diagnosis?",
           isMultiCorrect: false,
           options: [{ index: 1, textHtml: "MI", isCorrect: true }]
@@ -1122,6 +1123,7 @@ function createFullPlayerEnv(payloadData, preSavedProgress = null) {
   }
 
   // Load runtime modules before player.js (same order as WebApp generator)
+  env.loadScript(readAsset("core", "mby-registry.js"), "mby-registry.js");
   const gradedCore = readAsset("auxiliary", "graded-core.js").replace(
     "/*!__EDITOR_GRADED_FEEDBACK_JS__*/",
     readAsset("auxiliary", "editor-graded-feedback.js") + "\n"
@@ -1129,6 +1131,10 @@ function createFullPlayerEnv(payloadData, preSavedProgress = null) {
   env.loadScript(gradedCore, "graded-core.js");
   env.loadScript(readAsset("auxiliary", "dnd-shuffle.js"), "dnd-shuffle.js");
   env.loadScript(readAsset("auxiliary", "quiz-bundle.js"), "quiz-bundle.js");
+  env.loadScript(readAsset("features", "search.js"), "search.js");
+  env.loadScript(readAsset("features", "print-sheet.js"), "print-sheet.js");
+  env.loadScript(readAsset("features", "reader-controls.js"), "reader-controls.js");
+  env.loadScript(readAsset("features", "progress-persistence.js"), "progress-persistence.js");
   env.loadScript(readAsset("questions", "recall-utils.js"), "recall-utils.js");
   env.loadScript(readAsset("questions", "mcq.js"), "mcq.js");
   env.loadScript(readAsset("questions", "numeric.js"), "numeric.js");
@@ -1168,7 +1174,7 @@ test("player.js: exposes ctx.isSessionSubmitted, clears questionGraders on reset
           {
             id: "q_mcq",
             kind: "mcq",
-            mcq: {
+            specData: {
               promptHtml: "Pick A",
               isMultiCorrect: false,
               shuffleOptions: true,
@@ -1181,12 +1187,12 @@ test("player.js: exposes ctx.isSessionSubmitted, clears questionGraders on reset
           {
             id: "q_num",
             kind: "numeric",
-            numeric: { promptHtml: "Value?", answer: 10, tolerance: 1, toleranceMode: "absolute" }
+            specData: { promptHtml: "Value?", answer: 10, tolerance: 1, toleranceMode: "absolute" }
           },
           {
             id: "q_cls",
             kind: "classify",
-            classify: {
+            specData: {
               titleHtml: "Classify",
               shuffleBank: false,
               buckets: [{ bucketId: 1, nameHtml: "Organelles" }],
@@ -1213,7 +1219,7 @@ test("player.js: exposes ctx.isSessionSubmitted, clears questionGraders on reset
 
   // 2. resetProgress() must clear questionGraders
   assert.ok(vm.runInContext("questionGraders.size > 0", env.context));
-  vm.runInContext("questionGraders.set('stale_detached_id', () => {}); resetProgress();", env.context);
+  vm.runInContext("questionGraders.set('stale_detached_id', () => {}); MBY.helpers.resetProgress();", env.context);
   assert.equal(
     vm.runInContext("questionGraders.has('stale_detached_id')", env.context),
     false,
@@ -1237,12 +1243,12 @@ test("player.js: exposes ctx.isSessionSubmitted, clears questionGraders on reset
     "resumeActiveTimer() should show 'Timer resumed', not 'Timer paused'"
   );
 
-  // 5. summarizeQuestionAnswer() for Classify distractors must include 'Distractor' (not empty arrow)
-  const clsSummary = vm.runInContext("summarizeQuestionAnswer(DATA.slides[0].questions[2]).answer", env.context);
+  // 5. summarizeAnswer() for Classify distractors must include 'Distractor' (not empty arrow)
+  const clsSummary = vm.runInContext("MBY.questionSpecs.classify.summarizeAnswer(DATA.slides[0].questions[2], ctx).answer", env.context);
   assert.match(clsSummary, /Prion\s*→\s*Distractor/i, `Classify distractor answer key was malformed: '${clsSummary}'`);
 
   // 6. Deferred mode bottom strip should show .answered for non-MCQ questions with pending input
-  vm.runInContext("applyReaderPrefs({ gradingMode: 'deferred' }, false); quizControllers.get('quiz_1').selectQuestion(1);", env.context);
+  vm.runInContext("MBY.helpers.applyReaderPrefs({ gradingMode: 'deferred' }, false); quizControllers.get('quiz_1').selectQuestion(1);", env.context);
   vm.runInContext("const st = gradedStateMap.get('q_num'); if (st) st.value = '10'; quizControllers.get('quiz_1').selectQuestion(0);", env.context);
   const stripBoxes = env.document.getElementById("qStripTrack").children;
   assert.equal(
@@ -1260,7 +1266,7 @@ test("player.js: tryRestoreSavedProgress preserves MCQ shuffled order instead of
       {
         id: "mcq_only",
         kind: "mcq",
-        mcq: {
+        specData: {
           promptHtml: "Pick correct",
           isMultiCorrect: false,
           shuffleOptions: true,
@@ -1287,12 +1293,13 @@ test("player.js: tryRestoreSavedProgress preserves MCQ shuffled order instead of
     flashcardRatingsById: {}
   };
   const env = createFullPlayerEnv(payload, saved);
-  const restoredOrder = vm.runInContext("mcqStateMap.get('mcq_only')?.order", env.context);
+  const restoredOrder = vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_only?.order", env.context);
   assert.deepEqual(restoredOrder, [4, 2, 1, 3], "tryRestoreSavedProgress must restore saved MCQ option order");
 });
 
 test("card edge actions: single-row flush top-right tabs, inline No Error in spot-error/diff, CSS cascade/print/sticky contracts, and Ctrl+Enter / Enter check shortcuts", () => {
   const env = createDomSandbox();
+  env.loadScript(readAsset("core", "mby-registry.js"), "mby-registry.js");
   env.loadScript(readAsset("core", "shared-vars.js"), "shared-vars.js");
   const gradedCore = readAsset("auxiliary", "graded-core.js").replace(
     "/*!__EDITOR_GRADED_FEEDBACK_JS__*/",
@@ -1322,7 +1329,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
   const fbSlide = {
     id: "q_fb_edge",
     kind: "fill-blank",
-    fillBlank: {
+    specData: {
       promptHtml: "The MBYBLANKSLOT0END pumps blood.",
       blanks: [{ answers: ["heart"], primaryAnswerHtml: "heart" }],
       fuzzy: true,
@@ -1349,7 +1356,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
   const seSlide = {
     id: "q_se_edge",
     kind: "spot-error",
-    spotError: {
+    specData: {
       allowNoError: true,
       noError: true,
       requireFix: false,
@@ -1370,7 +1377,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
   const diffSlide = {
     id: "q_diff_edge",
     kind: "diff",
-    differentiation: {
+    specData: {
       mode: "spot-wrong",
       allowNoError: true,
       noError: true,
@@ -1409,7 +1416,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
       {
         id: "mcq_kbd",
         kind: "mcq",
-        mcq: {
+        specData: {
           promptHtml: "Pick A",
           isMultiCorrect: false,
           shuffleOptions: false,
@@ -1425,7 +1432,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
   pEnv.document.getElementById("startSessionBtn").click();
   // Select option 1
   pEnv.document.querySelector(".mby-option-btn").click();
-  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+  assert.equal(vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_kbd?.checked", pEnv.context), false);
 
   // Bare Enter on a focused <button> should NOT hijack the button click to grade
   let prevented = false;
@@ -1440,7 +1447,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
     preventDefault: () => { prevented = true; }
   });
   assert.equal(prevented, false, "bare Enter on a focused <button> must not trigger card Check");
-  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+  assert.equal(vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_kbd?.checked", pEnv.context), false);
 
   // Ctrl+Enter works even when focus is inside an <input>
   pEnv.document.dispatchEvent({
@@ -1454,11 +1461,11 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
     preventDefault: () => { prevented = true; }
   });
   assert.equal(prevented, true, "Ctrl+Enter must preventDefault and grade active question");
-  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), true);
+  assert.equal(vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_kbd?.checked", pEnv.context), true);
 
   // Retry, then bare Enter on document.body grades immediately
   pEnv.document.querySelector(".mby-retry-btn").click();
-  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+  assert.equal(vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_kbd?.checked", pEnv.context), false);
   pEnv.document.querySelector(".mby-option-btn").click();
   prevented = false;
   pEnv.document.dispatchEvent({
@@ -1472,7 +1479,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
     preventDefault: () => { prevented = true; }
   });
   assert.equal(prevented, true, "bare Enter on non-interactive target must grade active question");
-  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), true);
+  assert.equal(vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_kbd?.checked", pEnv.context), true);
 
   // Already-handled (defaultPrevented) Ctrl+Enter from an input must not double-grade
   pEnv.document.querySelector(".mby-retry-btn").click();
@@ -1488,10 +1495,10 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
     target: { tagName: "INPUT" },
     preventDefault: () => {}
   });
-  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false, "defaultPrevented Ctrl+Enter must not double-grade");
+  assert.equal(vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_kbd?.checked", pEnv.context), false, "defaultPrevented Ctrl+Enter must not double-grade");
 
   // Deferred mode suppresses Ctrl+Enter grading
-  vm.runInContext("applyReaderPrefs({ gradingMode: 'deferred' }, false);", pEnv.context);
+  vm.runInContext("MBY.helpers.applyReaderPrefs({ gradingMode: 'deferred' }, false);", pEnv.context);
   prevented = false;
   pEnv.document.dispatchEvent({
     type: "keydown",
@@ -1504,7 +1511,7 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
     preventDefault: () => { prevented = true; }
   });
   assert.equal(prevented, false, "Ctrl+Enter must not grade in deferred mode");
-  assert.equal(vm.runInContext("mcqStateMap.get('mcq_kbd').checked", pEnv.context), false);
+  assert.equal(vm.runInContext("MBY.questionSpecs.mcq.serializeProgress().mcq_kbd?.checked", pEnv.context), false);
 });
 
 // ===========================================================================
@@ -1527,7 +1534,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "rev_1",
       kind: "reveal",
-      reveal: {
+      specData: {
         titleHtml: "Steps",
         showFirst: false,
         steps: [
@@ -1557,7 +1564,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "diag_1",
       kind: "diagram-explore",
-      diagramExplore: {
+      specData: {
         titleHtml: "Heart",
         imagePath: "assets/heart.png",
         hotspots: [
@@ -1580,7 +1587,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "se_anim",
       kind: "spot-error",
-      spotError: {
+      specData: {
         requireFix: true,
         allowNoError: true,
         noError: false,
@@ -1603,7 +1610,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "df_anim",
       kind: "diff",
-      differentiation: {
+      specData: {
         mode: "fill",
         bank: false,
         fuzzy: true,
@@ -1626,7 +1633,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "ds_anim",
       kind: "diff",
-      differentiation: {
+      specData: {
         mode: "spot-wrong",
         requireFix: true,
         allowNoError: true,
@@ -1653,7 +1660,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "rb_anim",
       kind: "relabel",
-      relabel: {
+      specData: {
         imagePath: "assets/heart.png",
         mode: "bank",
         style: "solid",
@@ -1674,7 +1681,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "rr_anim",
       kind: "relabel",
-      relabel: {
+      specData: {
         imagePath: "assets/heart.png",
         mode: "recall",
         style: "solid",
@@ -1699,7 +1706,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "m_anim",
       kind: "mechanism",
-      mechanism: {
+      specData: {
         shuffleBank: false,
         steps: [{ stepId: 7, orderGroup: 1, html: "Step A", isDistractor: false }]
       }
@@ -1716,7 +1723,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
     {
       id: "mt_anim",
       kind: "match",
-      match: {
+      specData: {
         shuffleBank: false,
         pairs: [{ pairId: 1, leftHtml: "A", rightHtml: "B" }],
         rightPool: [{ optionId: 0, html: "B", correctPairId: 1 }]
@@ -1742,7 +1749,7 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
   const numM = { id: "nm_anim", kind: "numeric", checkAttempts: 0, firstTryCorrect: null, isCorrect: null };
   const numCtx = makeWidgetCtx(env, [numM]);
   const numCard = env.window.MBY.questions["numeric"](
-    { id: "nm_anim", kind: "numeric", numeric: { promptHtml: "P", answer: 10, tolerance: 0, toleranceMode: "absolute" } },
+    { id: "nm_anim", kind: "numeric", specData: { promptHtml: "P", answer: 10, tolerance: 0, toleranceMode: "absolute" } },
     numCtx
   );
   const rangeEl = numCard.querySelector(".mby-numeric-range");
@@ -1791,7 +1798,7 @@ test("player.js: topbar question actions, switcher official icons & Session Summ
           {
             id: "q_mcq_1",
             kind: "mcq",
-            mcq: {
+            specData: {
               promptHtml: "Pick A",
               isMultiCorrect: false,
               shuffleOptions: false,

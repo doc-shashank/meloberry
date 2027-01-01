@@ -266,14 +266,14 @@ public sealed class CitationAndUnpackTests : IDisposable
         Assert.Equal(15, reloadedQuestion.SourceCitation!.PageNumber);
         Assert.Equal("Cardiology Atlas · p. 15", reloadedQuestion.SourceCitation.ToDisplayLabel());
 
-        // Verify SlidingWebAppGenerator render models carry SourceCitation
-        var blockRender = SlidingWebAppGenerator.BuildArticleBlockRenderModel(reloadedBlock);
+        // Verify WebPayloadBuilder render models carry SourceCitation
+        var blockRender = Meloberry.Infrastructure.WebApp.Pipeline.WebPayloadBuilder.BuildArticleBlockRenderModel(reloadedBlock);
         Assert.NotNull(blockRender.SourceCitation);
         Assert.Equal("Cardiology Atlas · p. 14", blockRender.SourceCitation!.Label);
         Assert.Equal("Fig_abc123", blockRender.SourceCitation.FigureId);
 
         var layouts = new Dictionary<string, LayoutProfile>(StringComparer.OrdinalIgnoreCase);
-        var qRender = SlidingWebAppGenerator.BuildQuestionSlide(reloadedQuestion, layouts, null);
+        var qRender = Meloberry.Infrastructure.WebApp.Pipeline.WebPayloadBuilder.BuildQuestionSlide(reloadedQuestion, layouts, null);
         Assert.NotNull(qRender.SourceCitation);
         Assert.Equal(15, qRender.SourceCitation!.PageNumber);
         Assert.Equal("Cardiology Atlas · p. 15", qRender.SourceCitation.Label);
