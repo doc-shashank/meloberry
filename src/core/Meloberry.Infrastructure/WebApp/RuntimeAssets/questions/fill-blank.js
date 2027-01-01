@@ -34,11 +34,22 @@
       st.checked = false;
       st.isCorrect = null;
       st.overridden = false;
-      inputs.forEach((inp, idx) => {
-        inp.value = '';
-        inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
-        if (expectedEls[idx]) { expectedEls[idx].classList.remove('is-open'); }
-      });
+      const blankWraps = Array.from(promptEl.querySelectorAll('.mby-blank-wrap'));
+      const beforeRects = blankWraps.map(w => w.getBoundingClientRect());
+      const doClear = () => {
+        inputs.forEach((inp, idx) => {
+          inp.value = '';
+          inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
+          if (expectedEls[idx]) { expectedEls[idx].classList.remove('is-open'); }
+        });
+      };
+      if (typeof animateLayoutHeights === 'function') animateLayoutHeights(promptEl, doClear, { durationMs: 220, clip: false });
+      else doClear();
+      if (typeof flipElementFromRect === 'function') {
+        requestAnimationFrame(() => {
+          blankWraps.forEach((w, i) => flipElementFromRect(w, beforeRects[i], 220));
+        });
+      }
       overrideBtn.classList.add('hidden');
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
@@ -54,25 +65,36 @@
       if (deferredAuto && inputs.every(inp => !(inp.value || '').trim())) return;
       let allOk = true;
       const subResults = [];
-      inputs.forEach((inp, idx) => {
-        st.values[idx] = inp.value;
-        const slot = fb.blanks[idx];
-        const verdict = MBY.helpers.evaluateRecallMatch(inp.value, slot?.answers || [], fb.fuzzy, fb.caseSensitive);
-        inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
-        const inner = expectedEls[idx]?.firstElementChild;
-        if (verdict === 'exact') {
-          inp.classList.add('correct');
-          expectedEls[idx]?.classList.remove('is-open');
-        } else if (verdict === 'fuzzy') {
-          inp.classList.add('fuzzy-ok');
-          if (inner) { inner.innerHTML = 'Accepted: ' + (slot?.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expectedEls[idx].classList.add('is-open'); }
-        } else {
-          inp.classList.add('wrong');
-          allOk = false;
-          if (inner) { inner.innerHTML = 'Answer: ' + (slot?.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expectedEls[idx].classList.add('is-open'); }
-        }
-        subResults.push({ subItemId: `blank-${idx + 1}`, label: slot?.answers?.[0] ? `Blank ${idx + 1} (${slot.answers[0]})` : `Blank ${idx + 1}`, passed: verdict !== 'wrong', selectedValue: inp.value || '' });
-      });
+      const blankWraps = Array.from(promptEl.querySelectorAll('.mby-blank-wrap'));
+      const beforeRects = blankWraps.map(w => w.getBoundingClientRect());
+      const doGrade = () => {
+        inputs.forEach((inp, idx) => {
+          st.values[idx] = inp.value;
+          const slot = fb.blanks[idx];
+          const verdict = MBY.helpers.evaluateRecallMatch(inp.value, slot?.answers || [], fb.fuzzy, fb.caseSensitive);
+          inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
+          const inner = expectedEls[idx]?.firstElementChild;
+          if (verdict === 'exact') {
+            inp.classList.add('correct');
+            expectedEls[idx]?.classList.remove('is-open');
+          } else if (verdict === 'fuzzy') {
+            inp.classList.add('fuzzy-ok');
+            if (inner) { inner.innerHTML = 'Accepted: ' + (slot?.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expectedEls[idx].classList.add('is-open'); }
+          } else {
+            inp.classList.add('wrong');
+            allOk = false;
+            if (inner) { inner.innerHTML = 'Answer: ' + (slot?.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expectedEls[idx].classList.add('is-open'); }
+          }
+          subResults.push({ subItemId: `blank-${idx + 1}`, label: slot?.answers?.[0] ? `Blank ${idx + 1} (${slot.answers[0]})` : `Blank ${idx + 1}`, passed: verdict !== 'wrong', selectedValue: inp.value || '' });
+        });
+      };
+      if (typeof animateLayoutHeights === 'function') animateLayoutHeights(promptEl, doGrade, { durationMs: 220, clip: false });
+      else doGrade();
+      if (typeof flipElementFromRect === 'function') {
+        requestAnimationFrame(() => {
+          blankWraps.forEach((w, i) => flipElementFromRect(w, beforeRects[i], 220));
+        });
+      }
       st.checked = true; st.isCorrect = allOk; st.overridden = false;
       if (m) m.subItemResults = subResults;
       MBY.helpers.recordGradeAttempt(m, allOk);
@@ -95,7 +117,7 @@
       if (onAnswered) onAnswered();
     });
 
-    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn, overrideBtn });
+    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn, overrideBtn }, ctx, slide.id);
     card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, promptEl, explanationBox]));
     return card;
   }

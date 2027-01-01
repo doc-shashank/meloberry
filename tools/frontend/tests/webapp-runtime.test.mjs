@@ -1068,17 +1068,16 @@ function createFullPlayerEnv(payloadData, preSavedProgress = null) {
     ["playerViewport", "main"],
     ["playerControls", "footer"],
     ["finishScreen", "main"],
-    ["backToSlidesBtn", "button"],
     ["backToSummaryBtn", "button"],
     ["topbarTitleBtn", "button"],
     ["compSwitcherBtn", "button"],
     ["compSwitcherLabel", "span"],
     ["compSwitcherMenu", "div"],
+    ["topbarQuestionActions", "div"],
     ["qStripHoverEdge", "div"],
     ["qStripTrack", "div"],
     ["qStripLeftBtn", "button"],
     ["qStripRightBtn", "button"],
-    ["topbarModeHint", "span"],
     ["idlePauseCue", "span"],
     ["prevBtn", "button"],
     ["prevCompMenu", "div"],
@@ -1087,6 +1086,9 @@ function createFullPlayerEnv(payloadData, preSavedProgress = null) {
     ["finishBtn", "button"],
     ["continueSessionBtn", "button"],
     ["earlyFinishModal", "div"],
+    ["resetProgressModal", "div"],
+    ["resetProgressCancelBtn", "button"],
+    ["resetProgressConfirmBtn", "button"],
     ["dotsNav", "div"],
     ["searchModal", "div"],
     ["searchInput", "input"],
@@ -1095,7 +1097,6 @@ function createFullPlayerEnv(payloadData, preSavedProgress = null) {
     ["searchResults", "div"],
     ["searchMeta", "div"],
     ["topbarSearchBtn", "button"],
-    ["greetingSearchBtn", "button"],
     ["searchCloseBtn", "button"],
     ["readerControlsBtn", "button"],
     ["readerControlsPopover", "div"],
@@ -1112,7 +1113,7 @@ function createFullPlayerEnv(payloadData, preSavedProgress = null) {
   for (const [id, tag] of requiredIds) {
     const el = env.document.registerId(id, tag);
     if (
-      ["playerTopbar", "playerViewport", "playerControls", "finishScreen", "earlyFinishModal", "searchModal", "prevCompMenu", "readerControlsPopover", "printModal", "compSwitcherMenu", "idlePauseCue", "resumeBanner"].includes(
+      ["playerTopbar", "playerViewport", "playerControls", "finishScreen", "earlyFinishModal", "resetProgressModal", "searchModal", "prevCompMenu", "readerControlsPopover", "printModal", "compSwitcherMenu", "topbarQuestionActions", "idlePauseCue", "resumeBanner"].includes(
         id
       )
     ) {
@@ -1384,20 +1385,21 @@ test("card edge actions: single-row flush top-right tabs, inline No Error in spo
   assert.equal(diffCard.querySelector(".mby-card-edge-actions .mby-no-error-btn"), null, "Diff No Error must not be in top-right edge bar");
   assert.ok(diffCard.querySelector(".mby-card-body .mby-no-error-row .mby-no-error-btn"), "Diff No Error must sit inside .mby-no-error-row in card body");
 
-  // 4. CSS contracts: specificity order, sticky header, overflow: clip, data-show-type-tab, and @media print
+  // 4. CSS contracts: specificity order, non-sticky card edge bar, topbar question actions, data-show-type-tab, and @media print
   const baseCss = readAsset("core", "base.css");
   const gradedCss = readAsset("auxiliary", "graded-core.css");
   const playerCss = readAsset("core", "player.css");
-  assert.match(baseCss, /\.mby-card\s*\{[^}]*overflow:\s*clip;/, "base.css must use overflow: clip on .mby-card for sticky edge bars");
+  assert.match(baseCss, /\.mby-card\s*\{[^}]*overflow:\s*clip;/, "base.css must use overflow: clip on .mby-card");
   assert.match(baseCss, /\[data-show-type-tab="false"\]\s*>\s*\.mby-card-edge-bar\s*>\s*\.mby-type-tab/, "base.css must hide .mby-type-tab inside .mby-card-edge-bar when data-show-type-tab=false");
-  assert.match(gradedCss, /\.mby-card-edge-bar\s*\{[^}]*position:\s*sticky;\s*top:\s*0;/, "graded-core.css must make .mby-card-edge-bar sticky");
+  assert.match(gradedCss, /\.mby-card-edge-bar\s*\{[^}]*position:\s*static;/, "graded-core.css must keep .mby-card-edge-bar non-sticky so it never floats over images");
+  assert.match(gradedCss, /\.mby-topbar-q-actions\s*\{/, "graded-core.css must style .mby-topbar-q-actions");
   assert.ok(
     gradedCss.indexOf(".mby-check-btn {") < gradedCss.indexOf(".mby-card-edge-bar .mby-edge-badge-btn {"),
     "graded-core.css must declare .mby-card-edge-bar .mby-edge-badge-btn after .mby-check-btn"
   );
   assert.match(gradedCss, /\.mby-card-edge-bar\s+\.mby-edge-badge-btn\s*\{[^}]*border-top:\s*none;/, "edge badge buttons must sit flush with border-top: none");
-  assert.match(playerCss, /@media print\s*\{[\s\S]*\.mby-card-edge-actions[\s\S]*\.mby-no-error-row[\s\S]*display:\s*none\s*!important/, "@media print must hide .mby-card-edge-actions and .mby-no-error-row");
-  assert.match(playerCss, /@media print\s*\{[\s\S]*\.mby-card-edge-bar\s*\{\s*position:\s*static\s*!important;\s*\}/, "@media print must reset sticky .mby-card-edge-bar to static");
+  assert.match(playerCss, /@media print\s*\{[\s\S]*\.mby-topbar-q-actions[\s\S]*\.mby-card-edge-actions[\s\S]*\.mby-no-error-row[\s\S]*display:\s*none\s*!important/, "@media print must hide .mby-topbar-q-actions, .mby-card-edge-actions and .mby-no-error-row");
+  assert.match(playerCss, /@media print\s*\{[\s\S]*\.mby-card-edge-bar\s*\{\s*position:\s*static\s*!important;\s*\}/, "@media print must keep .mby-card-edge-bar static");
 
   // 5. player.js Ctrl+Enter and bare Enter keyboard check shortcuts
   const playerPayload = {
@@ -1765,4 +1767,109 @@ test("layout animations: collapse wrappers, persistent DOM in reveal/relabel-ban
   assert.match(badgesCss, /transition:\s*left\s+200ms/);
   assert.doesNotMatch(canvasCss, /body\[data-canvas-mode="interact"\]\s+\.cv-bottom-add-wrap\s*\{\s*display:\s*none/);
 });
+
+// ===========================================================================
+// 10. Topbar question actions, switcher icons/summary, summary top-right Retry+Export,
+//     Reset Progress modal, summary < / > guards, and horizontal table animations
+// ===========================================================================
+test("player.js: topbar question actions, switcher official icons & Session Summary, summary Retry+Export, Reset Progress modal, and summary nav guards", () => {
+  const payload = {
+    id: "sess_topbar_overhaul",
+    title: "Topbar Overhaul",
+    slides: [
+      {
+        id: "art_1",
+        kind: "article",
+        title: "Intro Article",
+        articleBlocks: [{ id: "b1", kind: "text", textHtml: "<p>Hello</p>" }]
+      },
+      {
+        id: "quiz_1",
+        kind: "quiz",
+        title: "Cardio Quiz",
+        questions: [
+          {
+            id: "q_mcq_1",
+            kind: "mcq",
+            mcq: {
+              promptHtml: "Pick A",
+              isMultiCorrect: false,
+              shuffleOptions: false,
+              options: [
+                { index: 1, textHtml: "A", isCorrect: true },
+                { index: 2, textHtml: "B", isCorrect: false }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  };
+
+  const env = createFullPlayerEnv(payload);
+  env.document.getElementById("startSessionBtn").click();
+
+  const topbarActions = env.document.getElementById("topbarQuestionActions");
+  const compMenu = env.document.getElementById("compSwitcherMenu");
+  const compLabel = env.document.getElementById("compSwitcherLabel");
+  const prevBtn = env.document.getElementById("prevBtn");
+  const nextBtn = env.document.getElementById("nextBtn");
+
+  // On article slide, topbar question actions must be hidden
+  assert.equal(topbarActions.classList.contains("hidden"), true, "Article slide must hide #topbarQuestionActions");
+  // Component switcher uses official SVG icons (no raw emojis)
+  assert.ok(compMenu.querySelector("use[href='#mby-ico-article']"), "Switcher must render official article SVG icon");
+  assert.ok(compMenu.querySelector("use[href='#mby-ico-quiz']"), "Switcher must render official quiz SVG icon");
+  assert.equal(compMenu.querySelector("[data-comp-summary='true']"), null, "Session Summary option must not appear before submitting");
+
+  // Move to quiz slide: Check & Retry mount into #topbarQuestionActions, NOT inside card edge bar
+  nextBtn.click();
+  assert.equal(topbarActions.classList.contains("hidden"), false, "Quiz question must show #topbarQuestionActions");
+  assert.ok(topbarActions.querySelector(".mby-check-btn"), "Check button must live in #topbarQuestionActions");
+  assert.ok(topbarActions.querySelector(".mby-retry-btn"), "Retry button must live in #topbarQuestionActions");
+  assert.equal(env.document.getElementById("slidesTrack").querySelector(".mby-card-edge-actions"), null, "Player quiz cards must not mount inline .mby-card-edge-actions");
+
+  // Finish session -> Session Summary
+  nextBtn.click();
+  assert.equal(vm.runInContext("isFinished", env.context), true);
+  assert.equal(compLabel.textContent, "Session Summary", "Switcher label must show 'Session Summary'");
+  assert.ok(compMenu.querySelector("[data-comp-summary='true']"), "Switcher menu must include selectable 'Session Summary' item");
+  assert.equal(topbarActions.classList.contains("hidden"), true, "Topbar question actions must hide on Session Summary");
+
+  // Top-right of summary card has Retry beside Export
+  const finishScreen = env.document.getElementById("finishScreen");
+  const sumActions = finishScreen.querySelector(".mby-summary-header-actions");
+  assert.ok(sumActions, "Summary header must render .mby-summary-header-actions");
+  assert.ok(sumActions.querySelector(".mby-summary-retry-btn"), "Summary header must contain Retry button");
+  assert.ok(sumActions.querySelector(".mby-summary-export-btn"), "Summary header must contain Export button");
+
+  // On Session Summary: nextBtn is disabled & clicking it is a no-op; prevBtn ('<') returns to slides
+  assert.equal(nextBtn.disabled, true, "Save/Next button must be disabled on Session Summary");
+  assert.equal(prevBtn.disabled, false, "Back '<' button must be enabled on Session Summary to return to slides");
+  nextBtn.click();
+  assert.equal(vm.runInContext("isFinished", env.context), true, "Clicking nextBtn on Session Summary must not exit or mutate state");
+  prevBtn.click();
+  assert.equal(vm.runInContext("isFinished", env.context), false, "Clicking '<' on Session Summary must return to slides");
+  assert.equal(compLabel.textContent, "Cardio Quiz", "Returning from Summary must restore active component label");
+  assert.ok(compMenu.querySelector("[data-comp-summary='true']"), "Session Summary item remains selectable in switcher after returning to slides");
+
+  // Reset Progress button opens warning modal instead of resetting immediately
+  const resetModal = env.document.getElementById("resetProgressModal");
+  assert.equal(resetModal.classList.contains("hidden"), true);
+  env.document.getElementById("resetProgressBtn").click();
+  assert.equal(resetModal.classList.contains("hidden"), false, "Clicking Reset Progress must open warning modal");
+  env.document.getElementById("resetProgressCancelBtn").click();
+  assert.equal(resetModal.classList.contains("hidden"), true, "Cancel must close reset warning modal without resetting");
+  assert.equal(vm.runInContext("currentIndex", env.context), 1, "Canceling reset modal must preserve current slide");
+
+  // Confirming reset modal resets progress and jumps to slide 0
+  env.document.getElementById("resetProgressBtn").click();
+  env.document.getElementById("resetProgressConfirmBtn").click();
+  assert.equal(resetModal.classList.contains("hidden"), true);
+  assert.equal(vm.runInContext("currentIndex", env.context), 0, "Confirming reset modal must reset to slide 0");
+
+  // shared-vars.js exports animateTableLayout for horizontal+vertical table animations
+  assert.equal(vm.runInContext("typeof animateTableLayout", env.context), "function", "animateTableLayout helper must be available globally");
+});
+
 

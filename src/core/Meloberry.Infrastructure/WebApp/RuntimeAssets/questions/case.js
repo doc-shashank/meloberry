@@ -109,6 +109,7 @@
       if (opts.recordVisit !== false) ctx.enterActiveLeaf();
       updateProgressUi();
       ctx.updateNavButtonsUi();
+      ctx.syncTopbarQuestionActions?.();
       ctx.notifyProgressChanged();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }

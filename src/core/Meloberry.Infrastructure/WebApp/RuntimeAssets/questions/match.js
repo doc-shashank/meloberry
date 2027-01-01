@@ -236,7 +236,7 @@
     ctx.questionGraders?.set(slide.id, runGrade);
 
     renderMatchUi();
-    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn }, ctx, slide.id);
     body.appendChild(feedback);
     if (explanationBox) body.appendChild(explanationBox);
     card.appendChild(body);

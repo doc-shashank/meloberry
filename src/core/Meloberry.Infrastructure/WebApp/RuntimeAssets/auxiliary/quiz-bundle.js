@@ -50,6 +50,7 @@
       qTrack.style.transform = 'translateX(-' + (clamped * 100) + '%)';
       ctx.refreshBottomQuestionStrip?.();
       ctx.updateNavButtonsUi();
+      ctx.syncTopbarQuestionActions?.();
       requestAnimationFrame(() => ctx.updateScrollDownHint());
       if (clamped + 1 < questions.length) {
         const idle = window.requestIdleCallback || (fn => setTimeout(fn, 120));

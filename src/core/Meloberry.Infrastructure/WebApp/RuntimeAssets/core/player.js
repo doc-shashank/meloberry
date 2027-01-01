@@ -5,23 +5,32 @@ const $ = id => document.getElementById(id);
 const scrollDownBtn = $('scrollDownBtn'), greetingScreen = $('greetingScreen'), greetingMeta = $('greetingMeta'), greetingGeneratorFooter = $('greetingGeneratorFooter');
 /*!__BASE_CORE_JS__*/
 const startSessionBtn = $('startSessionBtn'), playerTopbar = $('playerTopbar'), playerViewport = $('playerViewport'), playerControls = $('playerControls'), finishScreen = $('finishScreen');
-const backToSlidesBtn = $('backToSlidesBtn'), backToSummaryBtn = $('backToSummaryBtn'), topbarTitleBtn = $('topbarTitleBtn'), compSwitcherBtn = $('compSwitcherBtn'), compSwitcherLabel = $('compSwitcherLabel'), compSwitcherMenu = $('compSwitcherMenu');
+const backToSummaryBtn = $('backToSummaryBtn'), topbarTitleBtn = $('topbarTitleBtn'), compSwitcherBtn = $('compSwitcherBtn'), compSwitcherLabel = $('compSwitcherLabel'), compSwitcherMenu = $('compSwitcherMenu');
+const topbarQuestionActions = $('topbarQuestionActions');
 const qStripHoverEdge = $('qStripHoverEdge'), qStripTrack = $('qStripTrack'), qStripLeftBtn = $('qStripLeftBtn'), qStripRightBtn = $('qStripRightBtn');
-const topbarModeHint = $('topbarModeHint'), idlePauseCue = $('idlePauseCue'), prevBtn = $('prevBtn'), prevCompMenu = $('prevCompMenu'), prevCompMenuItem = $('prevCompMenuItem');
+const idlePauseCue = $('idlePauseCue'), prevBtn = $('prevBtn'), prevCompMenu = $('prevCompMenu'), prevCompMenuItem = $('prevCompMenuItem');
 const nextBtn = $('nextBtn'), finishBtn = $('finishBtn'), continueSessionBtn = $('continueSessionBtn'), earlyFinishModal = $('earlyFinishModal'), dotsNav = $('dotsNav');
-const searchModal = $('searchModal'), searchInput = $('searchInput'), searchClearBtn = $('searchClearBtn'), searchFiltersEl = $('searchFilters'), searchResultsEl = $('searchResults'), searchMetaEl = $('searchMeta'), topbarSearchBtn = $('topbarSearchBtn'), greetingSearchBtn = $('greetingSearchBtn'), searchCloseBtn = $('searchCloseBtn');
+const resetProgressModal = $('resetProgressModal'), resetProgressCancelBtn = $('resetProgressCancelBtn'), resetProgressConfirmBtn = $('resetProgressConfirmBtn');
+const searchModal = $('searchModal'), searchInput = $('searchInput'), searchClearBtn = $('searchClearBtn'), searchFiltersEl = $('searchFilters'), searchResultsEl = $('searchResults'), searchMetaEl = $('searchMeta'), topbarSearchBtn = $('topbarSearchBtn'), searchCloseBtn = $('searchCloseBtn');
 const readerControlsBtn = $('readerControlsBtn'), readerControlsPopover = $('readerControlsPopover'), resetProgressBtn = $('resetProgressBtn');
 const printSheetBtn = $('printSheetBtn'), printModal = $('printModal'), printConfirmBtn = $('printConfirmBtn'), printCancelBtn = $('printCancelBtn'), printAnswerKeyEl = $('printAnswerKey');
 const resumeBanner = $('resumeBanner'), resumeBannerText = $('resumeBannerText'), resumeBannerDismiss = $('resumeBannerDismiss');
 const SAVE_ICON_SVG = '<svg class="mby-save-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-save"/></svg>';
 const GITHUB_ICON_SVG = '<svg class="mby-github-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-github"/></svg>';
+const COMP_ICON_SVG = {
+  article: '<svg class="mby-comp-item-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-article"/></svg>',
+  'case-study': '<svg class="mby-comp-item-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-case-study"/></svg>',
+  quiz: '<svg class="mby-comp-item-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-quiz"/></svg>',
+  summary: '<svg class="mby-comp-item-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-summary"/></svg>'
+};
+const RETRY_ICON_SVG = '<svg class="mby-summary-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-retry"/></svg>';
 
 let currentIndex = 0, isFinished = false, sessionStartedAt = new Date(), activeLeafEnterMs = null, lastVisitedLeafId = null, autoSaveSent = false, hasSessionStarted = false, hasSubmittedSession = false;
 let _activeExportMenu = null;
 const IDLE_TIMEOUT_MS = 60_000;
 let idlePausedAtMs = null, sessionIdlePausedMs = 0, _idleTimeoutHandle = null, _idleCueHideHandle = null, _lastActivityStamp = 0;
 let _qStripHideTimer = null;
-const activeQuizQuestionIdx = new Map(), quizControllers = new Map(), mcqStateMap = new Map(), flashcardStateMap = new Map(), gradedStateMap = new Map(), revealStateMap = new Map(), questionGraders = new Map();
+const activeQuizQuestionIdx = new Map(), quizControllers = new Map(), mcqStateMap = new Map(), flashcardStateMap = new Map(), gradedStateMap = new Map(), revealStateMap = new Map(), questionGraders = new Map(), questionActionsMap = new Map();
 const _memStorage = new Map();
 function safeStorageGet(key) {
   try { return window.localStorage.getItem(key); } catch { return _memStorage.get(key) ?? null; }
@@ -185,6 +194,14 @@ const ctx = {
   getGradingMode: () => document.documentElement.dataset.gradingMode || 'immediate',
   isSessionSubmitted: () => hasSubmittedSession,
   questionGraders,
+  registerQuestionActions: (leafId, actions) => {
+    if (!leafId || !actions) return;
+    questionActionsMap.set(leafId, actions);
+    if (leafId === getActiveLeafId() && hasSessionStarted && !isFinished) {
+      syncTopbarQuestionActions();
+    }
+  },
+  syncTopbarQuestionActions: () => syncTopbarQuestionActions(),
   setSessionStarted: () => { sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; idlePausedAtMs = null; sessionIdlePausedMs = 0; clearIdleTimer(); idlePauseCue?.classList.add('hidden'); },
   greetingScreen, playerTopbar, playerViewport, playerControls,
   activeQuizQuestionIdx, quizControllers, mcqStateMap, flashcardStateMap, gradedStateMap, revealStateMap,
@@ -397,11 +414,14 @@ function openFinishScreen(triggerSave) {
     gradeAllPendingQuestions();
   }
   isFinished = true;
+  closePrevCompMenu();
   backToSummaryBtn?.classList.add('hidden');
   if (scrollDownBtn) scrollDownBtn.classList.add('hidden');
   playerViewport.classList.add('hidden'); playerControls.classList.add('hidden');
-  finishScreen.classList.remove('hidden'); backToSlidesBtn.classList.remove('hidden');
-  topbarModeHint.textContent = 'Session Summary';
+  finishScreen.classList.remove('hidden');
+  syncTopbarQuestionActions();
+  refreshCompSwitcherUi();
+  updateNavButtonsUi();
 
   const report = buildAnalysisReport(), markdown = buildAnalysisMarkdown(report), metricBySlideId = new Map(report.slides.map(s => [s.id, s]));
   activeLeafEnterMs = null;
@@ -410,9 +430,33 @@ function openFinishScreen(triggerSave) {
   body.dataset.workspaceId = report.workspaceId;
   const modeLabel = report.sessionMode === 'cram' ? 'Cram Practice (non-destructive) · ' : (report.sessionMode === 'review' ? 'Review Deck · ' : '');
   const idleMeta = report.idlePausedMs > 0 ? ` · Idle paused ${(report.idlePausedMs / 1000).toFixed(1)}s` : '';
+
+  const exportMenu = mk('div', 'mby-export-menu hidden');
+  exportMenu.setAttribute('role', 'menu');
+  const dlJsonItem = mk('button', 'mby-dropdown-item', 'Export .analysis.json'); dlJsonItem.type = 'button'; dlJsonItem.setAttribute('role', 'menuitem');
+  dlJsonItem.addEventListener('click', () => { exportMenu.classList.add('hidden'); downloadTextFile(report.workspaceId + '.analysis.json', JSON.stringify(report, null, 2), 'application/json'); });
+  const dlMdItem = mk('button', 'mby-dropdown-item', 'Export .analysis.md'); dlMdItem.type = 'button'; dlMdItem.setAttribute('role', 'menuitem');
+  dlMdItem.addEventListener('click', () => { exportMenu.classList.add('hidden'); downloadTextFile(report.workspaceId + '.analysis.md', markdown, 'text/markdown'); });
+  exportMenu.appendChild(dlJsonItem);
+  exportMenu.appendChild(dlMdItem);
+
+  const retrySessionBtn = mk('button', 'mby-nav-btn mby-summary-retry-btn');
+  retrySessionBtn.type = 'button';
+  retrySessionBtn.title = 'Reset progress and retry session';
+  retrySessionBtn.innerHTML = `${RETRY_ICON_SVG}<span>Retry</span>`;
+  retrySessionBtn.addEventListener('click', () => openResetProgressModal());
+
+  const exportBtn = mk('button', 'mby-nav-btn primary mby-summary-export-btn', 'Export ▾'); exportBtn.type = 'button';
+  exportBtn.addEventListener('click', e => { e.stopPropagation(); exportMenu.classList.toggle('hidden'); });
+  const exportWrap = mk('div', 'mby-export-wrap', null, [exportBtn, exportMenu]);
+  _activeExportMenu = exportMenu;
+
   body.appendChild(mk('div', 'mby-summary-header', null, [
-    mk('h2', null, report.title || 'Session Summary'),
-    mk('div', 'mby-summary-meta', `${modeLabel}Active time ${(report.totalDurationMs / 1000).toFixed(1)}s${idleMeta}`)
+    mk('div', 'mby-summary-header-info', null, [
+      mk('h2', null, report.title || 'Session Summary'),
+      mk('div', 'mby-summary-meta', `${modeLabel}Active time ${(report.totalDurationMs / 1000).toFixed(1)}s${idleMeta}`)
+    ]),
+    mk('div', 'mby-summary-header-actions', null, [retrySessionBtn, exportWrap])
   ]));
 
   // Build question-only grid items with '>' quiz separators
@@ -536,24 +580,7 @@ function openFinishScreen(triggerSave) {
     body.appendChild(detailHost);
   }
 
-  body.appendChild(mk('hr', 'mby-divider'));
-
-  const exportMenu = mk('div', 'mby-export-menu hidden');
-  exportMenu.setAttribute('role', 'menu');
-  const dlJsonItem = mk('button', 'mby-dropdown-item', 'Export .analysis.json'); dlJsonItem.type = 'button'; dlJsonItem.setAttribute('role', 'menuitem');
-  dlJsonItem.addEventListener('click', () => { exportMenu.classList.add('hidden'); downloadTextFile(report.workspaceId + '.analysis.json', JSON.stringify(report, null, 2), 'application/json'); });
-  const dlMdItem = mk('button', 'mby-dropdown-item', 'Export .analysis.md'); dlMdItem.type = 'button'; dlMdItem.setAttribute('role', 'menuitem');
-  dlMdItem.addEventListener('click', () => { exportMenu.classList.add('hidden'); downloadTextFile(report.workspaceId + '.analysis.md', markdown, 'text/markdown'); });
-  exportMenu.appendChild(dlJsonItem);
-  exportMenu.appendChild(dlMdItem);
-
-  const exportBtn = mk('button', 'mby-nav-btn primary', 'Export ▾'); exportBtn.type = 'button';
-  exportBtn.addEventListener('click', e => { e.stopPropagation(); exportMenu.classList.toggle('hidden'); });
-  const exportWrap = mk('div', 'mby-export-wrap', null, [exportBtn, exportMenu]);
-  _activeExportMenu = exportMenu;
-
   const statusEl = mk('div', 'mby-save-status');
-  body.appendChild(mk('div', 'mby-export-stack', null, [exportWrap]));
   body.appendChild(statusEl);
 
   const card = mk('div', 'mby-card', null, [createUpperTab('SESSION SUMMARY'), body]);
@@ -563,10 +590,37 @@ function openFinishScreen(triggerSave) {
   if (!autoSaveSent && triggerSave) { autoSaveSent = true; postAnalysisIfHosted(report, markdown, statusEl); }
 }
 
+function syncTopbarQuestionActions() {
+  if (!topbarQuestionActions) return;
+  if (isFinished || !hasSessionStarted || !greetingScreen.classList.contains('hidden')) {
+    topbarQuestionActions.replaceChildren();
+    topbarQuestionActions.classList.add('hidden');
+    return;
+  }
+  const leafId = getActiveLeafId();
+  const actions = leafId ? questionActionsMap.get(leafId) : null;
+  if (!actions) {
+    topbarQuestionActions.replaceChildren();
+    topbarQuestionActions.classList.add('hidden');
+    return;
+  }
+  const btns = [actions.overrideBtn, actions.retryBtn, actions.checkBtn].filter(Boolean);
+  if (btns.length === 0) {
+    topbarQuestionActions.replaceChildren();
+    topbarQuestionActions.classList.add('hidden');
+    return;
+  }
+  topbarQuestionActions.replaceChildren(...btns);
+  topbarQuestionActions.classList.remove('hidden');
+}
+
 function returnToSlides() {
   isFinished = false; autoSaveSent = false; finishScreen.classList.add('hidden');
-  playerViewport.classList.remove('hidden'); backToSlidesBtn.classList.add('hidden');
-  topbarModeHint.textContent = ''; activeLeafEnterMs = Date.now();
+  playerViewport.classList.remove('hidden');
+  activeLeafEnterMs = Date.now();
+  refreshCompSwitcherUi();
+  updateNavButtonsUi();
+  syncTopbarQuestionActions();
   refreshBottomQuestionStrip();
   requestAnimationFrame(updateScrollDownHint);
 }
@@ -577,6 +631,7 @@ function returnToGreeting() {
   backToSummaryBtn?.classList.add('hidden');
   closeCompSwitcher();
   closeReaderPopover();
+  syncTopbarQuestionActions();
   finishScreen.classList.add('hidden');
   playerTopbar.classList.add('hidden');
   playerViewport.classList.add('hidden');
@@ -587,15 +642,22 @@ function closeCompSwitcher() {
   compSwitcherMenu?.classList.add('hidden');
   compSwitcherBtn?.setAttribute('aria-expanded', 'false');
 }
+function getComponentIconSvg(kind) {
+  if (kind === 'article') return COMP_ICON_SVG.article;
+  if (kind === 'case-study') return COMP_ICON_SVG['case-study'];
+  if (kind === 'summary') return COMP_ICON_SVG.summary;
+  return COMP_ICON_SVG.quiz;
+}
 function buildComponentSwitcherMenu() {
   if (!compSwitcherMenu) return;
   compSwitcherMenu.innerHTML = '';
   DATA.slides.forEach((slide, idx) => {
-    const icon = slide.kind === 'article' ? '📄' : (slide.kind === 'case-study' ? '🩺' : '❓');
-    const item = mk('button', 'mby-dropdown-item' + (idx === currentIndex ? ' active' : ''));
+    const iconSvg = getComponentIconSvg(slide.kind);
+    const isActive = !isFinished && idx === currentIndex;
+    const item = mk('button', 'mby-dropdown-item mby-comp-item' + (isActive ? ' active' : ''));
     item.type = 'button';
     item.setAttribute('role', 'menuitem');
-    item.innerHTML = `<span>${icon} ${escapeHtml(getComponentDisplayName(slide))}</span>`;
+    item.innerHTML = `${iconSvg}<span class="mby-comp-item-title">${escapeHtml(getComponentDisplayName(slide))}</span>`;
     item.addEventListener('click', () => {
       closeCompSwitcher();
       if (isFinished) returnToSlides();
@@ -603,10 +665,24 @@ function buildComponentSwitcherMenu() {
     });
     compSwitcherMenu.appendChild(item);
   });
+  if (hasSubmittedSession || isFinished) {
+    const sep = mk('hr', 'mby-popover-sep');
+    compSwitcherMenu.appendChild(sep);
+    const sumItem = mk('button', 'mby-dropdown-item mby-comp-item' + (isFinished ? ' active' : ''));
+    sumItem.type = 'button';
+    sumItem.setAttribute('role', 'menuitem');
+    sumItem.dataset.compSummary = 'true';
+    sumItem.innerHTML = `${getComponentIconSvg('summary')}<span class="mby-comp-item-title">Session Summary</span>`;
+    sumItem.addEventListener('click', () => {
+      closeCompSwitcher();
+      if (!isFinished) openFinishScreen(false);
+    });
+    compSwitcherMenu.appendChild(sumItem);
+  }
 }
 function refreshCompSwitcherUi() {
   const slide = DATA.slides[currentIndex];
-  if (compSwitcherLabel) compSwitcherLabel.textContent = getComponentDisplayName(slide) || '';
+  if (compSwitcherLabel) compSwitcherLabel.textContent = isFinished ? 'Session Summary' : (getComponentDisplayName(slide) || '');
   buildComponentSwitcherMenu();
 }
 function scheduleQStripAutoHide() {
@@ -702,10 +778,23 @@ function getComponentDisplayName(slide) {
   return slide?.title || getHumanKindLabel(slide?.kind);
 }
 function updateNavButtonsUi() {
+  if (isFinished) {
+    prevBtn.disabled = false;
+    prevBtn.title = 'Back to slides';
+    prevBtn.setAttribute('aria-label', 'Back to slides');
+    nextBtn.innerHTML = SAVE_ICON_SVG;
+    nextBtn.disabled = true;
+    nextBtn.title = 'Session Summary';
+    nextBtn.setAttribute('aria-label', 'Session Summary');
+    return;
+  }
   const { isQuiz, qIdx } = getActiveQuizContext();
   prevBtn.disabled = (currentIndex === 0) && (!isQuiz || qIdx === 0);
-  if (isAtFinalSaveStep()) { nextBtn.innerHTML = SAVE_ICON_SVG; nextBtn.title = 'Save and Finish Session'; }
-  else { nextBtn.textContent = '>'; nextBtn.title = isQuiz ? 'Click for next question, hold to finish early' : 'Click for next component, hold to finish early'; }
+  prevBtn.title = 'Previous (hold for previous section)';
+  prevBtn.setAttribute('aria-label', 'Previous');
+  nextBtn.disabled = false;
+  if (isAtFinalSaveStep()) { nextBtn.innerHTML = SAVE_ICON_SVG; nextBtn.title = 'Save and Finish Session'; nextBtn.setAttribute('aria-label', 'Save and Finish Session'); }
+  else { nextBtn.textContent = '>'; nextBtn.title = isQuiz ? 'Click for next question, hold to finish early' : 'Click for next component, hold to finish early'; nextBtn.setAttribute('aria-label', 'Next'); }
 }
 
 const activeScrollAnimMap = new WeakMap();
@@ -802,6 +891,7 @@ function goToSlide(idx, targetQIdx = null, opts = {}) {
   track.style.transform = 'translateX(-' + (currentIndex * 100) + '%)';
   updateNavButtonsUi();
   refreshCompSwitcherUi();
+  syncTopbarQuestionActions();
   refreshBottomQuestionStrip();
   if (isMultiQuestionSlide(slide)) { showQStrip(); scheduleQStripAutoHide(); }
   Array.from(dotsNav.children).forEach((d, i) => d.classList.toggle('active', i === currentIndex));
@@ -816,12 +906,17 @@ function goToSlide(idx, targetQIdx = null, opts = {}) {
 }
 function navigatePrevious() {
   closePrevCompMenu();
+  if (isFinished) {
+    returnToSlides();
+    return;
+  }
   const { slide, isQuiz, qIdx } = getActiveQuizContext();
   if (isQuiz && qIdx > 0) quizControllers.get(slide.id)?.selectQuestion(qIdx - 1);
   else if (currentIndex > 0) goToSlide(currentIndex - 1);
 }
 function navigateNext() {
   closePrevCompMenu();
+  if (isFinished) return;
   const { slide, isQuiz, qIdx, qCount } = getActiveQuizContext();
   if (isQuiz && qIdx < qCount - 1) quizControllers.get(slide.id)?.selectQuestion(qIdx + 1);
   else if (currentIndex >= DATA.slides.length - 1) openFinishScreen(true);
@@ -864,7 +959,6 @@ startSessionBtn.addEventListener('click', () => {
   sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; goToSlide(0);
   saveProgressNow();
 });
-backToSlidesBtn.addEventListener('click', returnToSlides);
 backToSummaryBtn?.addEventListener('click', () => { backToSummaryBtn.classList.add('hidden'); openFinishScreen(false); });
 topbarTitleBtn?.addEventListener('click', returnToGreeting);
 compSwitcherBtn?.addEventListener('click', e => {
@@ -894,14 +988,14 @@ function bindLongPress(btn, opts) {
   btn.addEventListener('click', () => { if (triggered) { triggered = false; return; } opts.onClick(); });
 }
 
-bindLongPress(prevBtn, { delayMs: 500, preventContextMenu: true, canTrigger: () => getActiveQuizContext().isQuiz && currentIndex > 0,
+bindLongPress(prevBtn, { delayMs: 500, preventContextMenu: true, canTrigger: () => !isFinished && getActiveQuizContext().isQuiz && currentIndex > 0,
   onLongPress: () => { const prevSlide = DATA.slides[currentIndex - 1]; prevCompMenuItem.textContent = 'Previous ' + getComponentDisplayName(prevSlide); prevCompMenu.classList.remove('hidden'); }, onClick: navigatePrevious });
 prevCompMenuItem.addEventListener('click', e => { e.stopPropagation(); closePrevCompMenu(); if (currentIndex > 0) goToSlide(currentIndex - 1); });
 document.addEventListener('click', e => {
   if (!prevCompMenu.classList.contains('hidden') && !prevCompMenu.contains(e.target) && e.target !== prevBtn) closePrevCompMenu();
   if (_activeExportMenu && !_activeExportMenu.classList.contains('hidden')) _activeExportMenu.classList.add('hidden');
 });
-bindLongPress(nextBtn, { delayMs: 550, preventContextMenu: false, canTrigger: () => !isAtFinalSaveStep(), onLongPress: () => earlyFinishModal.classList.remove('hidden'), onClick: navigateNext });
+bindLongPress(nextBtn, { delayMs: 550, preventContextMenu: false, canTrigger: () => !isFinished && !isAtFinalSaveStep(), onLongPress: () => earlyFinishModal.classList.remove('hidden'), onClick: navigateNext });
 continueSessionBtn.addEventListener('click', () => earlyFinishModal.classList.add('hidden'));
 finishBtn.addEventListener('click', () => { earlyFinishModal.classList.add('hidden'); openFinishScreen(true); });
 let _searchIndexCache = null;
@@ -1270,7 +1364,6 @@ function jumpToSearchEntry(item) {
 }
 
 topbarSearchBtn?.addEventListener('click', openSearchModal);
-greetingSearchBtn?.addEventListener('click', openSearchModal);
 searchCloseBtn?.addEventListener('click', closeSearchModal);
 searchClearBtn?.addEventListener('click', () => {
   if (searchInput) { searchInput.value = ''; searchInput.focus(); }
@@ -1333,6 +1426,7 @@ document.addEventListener('keydown', e => {
   }
   if (MBY.helpers.isZoomOpen?.()) { if (e.key === 'Escape') MBY.helpers.closeZoomLightbox?.(); return; }
   if (!earlyFinishModal.classList.contains('hidden')) { if (e.key === 'Escape') earlyFinishModal.classList.add('hidden'); return; }
+  if (resetProgressModal && !resetProgressModal.classList.contains('hidden')) { if (e.key === 'Escape') closeResetProgressModal(); return; }
   if (printModal && !printModal.classList.contains('hidden')) { if (e.key === 'Escape') closePrintModal(); return; }
   if (readerControlsPopover && !readerControlsPopover.classList.contains('hidden')) { if (e.key === 'Escape') closeReaderPopover(); return; }
   if (!prevCompMenu.classList.contains('hidden')) { if (e.key === 'Escape') closePrevCompMenu(); return; }
@@ -1591,8 +1685,10 @@ function resetProgress() {
     activeQuizQuestionIdx.clear();
     quizControllers.clear();
     questionGraders.clear();
+    questionActionsMap.clear();
     hydratedSlides.clear();
     hasSubmittedSession = false;
+    backToSummaryBtn?.classList.add('hidden');
     sessionIdlePausedMs = 0;
     idlePausedAtMs = null;
     clearIdleTimer();
@@ -1700,6 +1796,17 @@ function buildPrintAnswerKey() {
   printAnswerKeyEl.appendChild(mk('h2', 'mby-print-key-title', 'Answer Key & Explanations'));
   items.forEach(el => printAnswerKeyEl.appendChild(el));
 }
+function openResetProgressModal() {
+  if (!resetProgressModal) {
+    resetProgress();
+    return;
+  }
+  closeReaderPopover();
+  resetProgressModal.classList.remove('hidden');
+}
+function closeResetProgressModal() {
+  resetProgressModal?.classList.add('hidden');
+}
 function openPrintModal() {
   if (!printModal) return;
   closeReaderPopover();
@@ -1743,7 +1850,13 @@ document.addEventListener('visibilitychange', () => {
 ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove'].forEach(evt => {
   window.addEventListener(evt, noteUserActivity, { passive: true });
 });
-resetProgressBtn?.addEventListener('click', () => resetProgress());
+resetProgressBtn?.addEventListener('click', () => openResetProgressModal());
+resetProgressCancelBtn?.addEventListener('click', closeResetProgressModal);
+resetProgressModal?.addEventListener('click', e => { if (e.target === resetProgressModal) closeResetProgressModal(); });
+resetProgressConfirmBtn?.addEventListener('click', () => {
+  closeResetProgressModal();
+  resetProgress();
+});
 resumeBannerDismiss?.addEventListener('click', hideResumeBanner);
 printSheetBtn?.addEventListener('click', openPrintModal);
 printCancelBtn?.addEventListener('click', closePrintModal);

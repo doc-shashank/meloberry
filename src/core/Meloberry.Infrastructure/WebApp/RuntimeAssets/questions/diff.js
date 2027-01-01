@@ -185,13 +185,14 @@
           }
         }
       };
-      const runWithHeight = fn => {
-        if (typeof animateLayoutHeights === 'function') animateLayoutHeights(scroll, fn, { durationMs: 220 });
+      const runTableAnim = fn => {
+        if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, fn, { durationMs: 220 });
+        else if (typeof animateLayoutHeights === 'function') animateLayoutHeights(scroll, fn, { durationMs: 220 });
         else fn();
       };
       if (b1 && b2 && !(typeof prefersReducedMotion === 'function' && prefersReducedMotion())) {
         const r1 = b1.getBoundingClientRect(), r2 = b2.getBoundingClientRect();
-        runWithHeight(performSwap);
+        runTableAnim(performSwap);
         const dx = r2.left - r1.left;
         b1.style.transition = 'none'; b2.style.transition = 'none';
         b1.style.transform = `translate3d(${dx}px, 0, 0)`;
@@ -203,7 +204,7 @@
           setTimeout(() => { b1.style.transition = ''; b2.style.transition = ''; }, 240);
         });
       } else {
-        runWithHeight(performSwap);
+        runTableAnim(performSwap);
       }
       st.touched = true;
       st.swapSrc = null;
@@ -302,17 +303,21 @@
               fixWraps.set(key, fixWrap);
             }
             btn.addEventListener('click', () => {
-              st.pickedNoError = false;
-              if (noErrorBtn) noErrorBtn.classList.remove('selected');
-              if (st.selectedCells.has(key)) {
-                st.selectedCells.delete(key);
-                btn.classList.remove('selected');
-                if (fixWrap) fixWrap.classList.add('hidden');
-              } else {
-                st.selectedCells.add(key);
-                btn.classList.add('selected');
-                if (fixWrap) { fixWrap.classList.remove('hidden'); fixInp?.focus(); }
-              }
+              const toggleCell = () => {
+                st.pickedNoError = false;
+                if (noErrorBtn) noErrorBtn.classList.remove('selected');
+                if (st.selectedCells.has(key)) {
+                  st.selectedCells.delete(key);
+                  btn.classList.remove('selected');
+                  if (fixWrap) fixWrap.classList.add('hidden');
+                } else {
+                  st.selectedCells.add(key);
+                  btn.classList.add('selected');
+                  if (fixWrap) { fixWrap.classList.remove('hidden'); fixInp?.focus(); }
+                }
+              };
+              if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, toggleCell, { durationMs: 220 });
+              else toggleCell();
               ctx.refreshBottomQuestionStrip?.();
             });
             spotButtons.set(key, btn);
@@ -384,13 +389,17 @@
       noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No Error');
       noErrorBtn.type = 'button';
       noErrorBtn.addEventListener('click', () => {
-        st.pickedNoError = !st.pickedNoError;
-        noErrorBtn.classList.toggle('selected', st.pickedNoError);
-        if (st.pickedNoError) {
-          st.selectedCells.clear();
-          spotButtons.forEach(b => b.classList.remove('selected'));
-          fixWraps.forEach(w => w.classList.add('hidden'));
-        }
+        const doNoErr = () => {
+          st.pickedNoError = !st.pickedNoError;
+          noErrorBtn.classList.toggle('selected', st.pickedNoError);
+          if (st.pickedNoError) {
+            st.selectedCells.clear();
+            spotButtons.forEach(b => b.classList.remove('selected'));
+            fixWraps.forEach(w => w.classList.add('hidden'));
+          }
+        };
+        if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, doNoErr, { durationMs: 220 });
+        else doNoErr();
         ctx.refreshBottomQuestionStrip?.();
       });
       wrap.appendChild(mk('div', 'mby-no-error-row', null, [noErrorBtn]));
@@ -442,7 +451,8 @@
             if (cell && lbl) { lbl.innerHTML = cell.html; ctx.renderMathIn(lbl); }
           });
         };
-        if (typeof animateLayoutHeights === 'function') animateLayoutHeights(scroll, applyRearrRetry, { durationMs: 220 });
+        if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, applyRearrRetry, { durationMs: 220 });
+        else if (typeof animateLayoutHeights === 'function') animateLayoutHeights(scroll, applyRearrRetry, { durationMs: 220 });
         else applyRearrRetry();
         if (typeof flipElementFromRect === 'function') {
           requestAnimationFrame(() => {
@@ -455,18 +465,26 @@
           });
         }
       } else if (d.mode === 'fill') {
-        wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
-        blankInputs.forEach((inp, sIdx) => {
-          inp.value = '';
-          inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
-          expectedEls.get(sIdx)?.classList.remove('is-open');
-        });
-        refreshBankUsed();
+        const applyFillRetry = () => {
+          wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
+          blankInputs.forEach((inp, sIdx) => {
+            inp.value = '';
+            inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
+            expectedEls.get(sIdx)?.classList.remove('is-open');
+          });
+          refreshBankUsed();
+        };
+        if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, applyFillRetry, { durationMs: 220 });
+        else applyFillRetry();
       } else if (d.mode === 'spot-wrong') {
-        wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
-        spotButtons.forEach(btn => btn.classList.remove('selected', 'correct', 'wrong', 'missed-error'));
-        fixInputs.forEach(inp => { inp.value = ''; inp.classList.remove('correct', 'fuzzy-ok', 'wrong'); });
-        fixWraps.forEach(w => w.classList.add('hidden'));
+        const applySpotRetry = () => {
+          wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
+          spotButtons.forEach(btn => btn.classList.remove('selected', 'correct', 'wrong', 'missed-error'));
+          fixInputs.forEach(inp => { inp.value = ''; inp.classList.remove('correct', 'fuzzy-ok', 'wrong'); });
+          fixWraps.forEach(w => w.classList.add('hidden'));
+        };
+        if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, applySpotRetry, { durationMs: 220 });
+        else applySpotRetry();
       } else {
         renderTableBody();
       }
@@ -495,21 +513,25 @@
       setActiveRearrRow(null);
 
       if (d.mode === 'fill') {
-        wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
-        (d.specialCells || []).filter(sc => sc.isBlank).forEach(sc => {
-          const sIdx = sc.slotIndex, inp = blankInputs.get(sIdx), expEl = expectedEls.get(sIdx);
-          const inner = expEl?.firstElementChild;
-          const val = inp ? inp.value : (st.values[sIdx] || '');
-          st.values[sIdx] = val;
-          const verdict = MBY.helpers.evaluateRecallMatch(val, sc.answers || [], d.fuzzy, d.caseSensitive);
-          if (inp) inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
-          if (verdict === 'exact') { inp?.classList.add('correct'); expEl?.classList.remove('is-open'); }
-          else if (verdict === 'fuzzy') { inp?.classList.add('fuzzy-ok'); anyFuzzy = true; if (inner) { inner.innerHTML = 'Accepted: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expEl.classList.add('is-open'); } }
-          else { inp?.classList.add('wrong'); allOk = false; if (inner) { inner.innerHTML = 'Answer: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expEl.classList.add('is-open'); } }
-          const rowLbl = ctx.htmlToPlainText(d.rowsHtml[sc.rowIndex]?.[0] || `Row ${sc.rowIndex + 1}`);
-          const colLbl = ctx.htmlToPlainText(d.headersHtml[sc.colIndex] || `Col ${sc.colIndex + 1}`);
-          subResults.push({ subItemId: `cell-${sc.rowIndex}-${sc.colIndex}-${sIdx}`, label: `${rowLbl} · ${colLbl}`, passed: verdict !== 'wrong', selectedValue: val });
-        });
+        const applyFillGrade = () => {
+          wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
+          (d.specialCells || []).filter(sc => sc.isBlank).forEach(sc => {
+            const sIdx = sc.slotIndex, inp = blankInputs.get(sIdx), expEl = expectedEls.get(sIdx);
+            const inner = expEl?.firstElementChild;
+            const val = inp ? inp.value : (st.values[sIdx] || '');
+            st.values[sIdx] = val;
+            const verdict = MBY.helpers.evaluateRecallMatch(val, sc.answers || [], d.fuzzy, d.caseSensitive);
+            if (inp) inp.classList.remove('correct', 'fuzzy-ok', 'wrong');
+            if (verdict === 'exact') { inp?.classList.add('correct'); expEl?.classList.remove('is-open'); }
+            else if (verdict === 'fuzzy') { inp?.classList.add('fuzzy-ok'); anyFuzzy = true; if (inner) { inner.innerHTML = 'Accepted: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expEl.classList.add('is-open'); } }
+            else { inp?.classList.add('wrong'); allOk = false; if (inner) { inner.innerHTML = 'Answer: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(inner); expEl.classList.add('is-open'); } }
+            const rowLbl = ctx.htmlToPlainText(d.rowsHtml[sc.rowIndex]?.[0] || `Row ${sc.rowIndex + 1}`);
+            const colLbl = ctx.htmlToPlainText(d.headersHtml[sc.colIndex] || `Col ${sc.colIndex + 1}`);
+            subResults.push({ subItemId: `cell-${sc.rowIndex}-${sc.colIndex}-${sIdx}`, label: `${rowLbl} · ${colLbl}`, passed: verdict !== 'wrong', selectedValue: val });
+          });
+        };
+        if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, applyFillGrade, { durationMs: 220 });
+        else applyFillGrade();
         overrideBtn.classList.toggle('hidden', allOk);
         feedback.textContent = allOk ? (anyFuzzy ? 'Almost Correct!' : 'Correct!') : '';
       } else if (d.mode === 'spot-wrong') {
@@ -609,7 +631,8 @@
             }
           }
         };
-        if (typeof animateLayoutHeights === 'function') animateLayoutHeights(scroll, applyRearrGrade, { durationMs: 220 });
+        if (typeof animateTableLayout === 'function') animateTableLayout(tableEl, scroll, applyRearrGrade, { durationMs: 220 });
+        else if (typeof animateLayoutHeights === 'function') animateLayoutHeights(scroll, applyRearrGrade, { durationMs: 220 });
         else applyRearrGrade();
         feedback.textContent = allOk ? 'Correct!' : '';
       }
@@ -643,7 +666,7 @@
       ctx.notifyProgressChanged?.();
     });
 
-    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn });
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn }, ctx, slide.id);
     card.appendChild(mk('div', 'mby-card-body', null, [wrap, feedback, explanationBox]));
     return card;
   }

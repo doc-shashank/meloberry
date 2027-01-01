@@ -206,7 +206,7 @@
         ratingRow.sync(null);
         clearRevealState();
       }, !!st.rating);
-      MBY.helpers.mountCardTopActions(card, { retryBtn });
+      MBY.helpers.mountCardTopActions(card, { retryBtn }, ctx, slide.id);
       actionRow = mk('div', 'mby-action-row', null, [ratingRow.row, feedback]);
     } else if (mode === 'bank') {
       assignListEl = mk('div', 'mby-relabel-assignments');
@@ -366,7 +366,7 @@
       renderBankUi();
       layout.appendChild(assignListEl);
       layout.appendChild(bankEl);
-      MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
+      MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn }, ctx, slide.id);
       actionRow = feedback;
     } else {
       const recallPanel = mk('div', 'mby-relabel-recall-panel');
@@ -470,7 +470,7 @@
       });
 
       layout.appendChild(recallPanel);
-      MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn });
+      MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn }, ctx, slide.id);
       actionRow = feedback;
     }
 

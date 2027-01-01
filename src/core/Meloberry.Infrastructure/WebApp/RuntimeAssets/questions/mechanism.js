@@ -326,7 +326,7 @@
     checkBtn.addEventListener('click', () => runGrade(false));
     ctx.questionGraders?.set(slide.id, runGrade);
 
-    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn });
+    MBY.helpers.mountCardTopActions(card, { checkBtn, retryBtn }, ctx, slide.id);
     card.appendChild(mk('div', 'mby-card-body', null, [layout, feedback, explanationBox]));
     return card;
   }

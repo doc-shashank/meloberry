@@ -26,6 +26,8 @@ pre { background: var(--accent-soft); border: 1px solid var(--border); border-le
 pre code { background: transparent; color: var(--text); border: none; padding: 0; font-size: inherit; font-weight: 500; }
 .mby-nav-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-weight: 600; cursor: pointer; user-select: none; }
 .mby-nav-btn.primary { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+.mby-nav-btn.danger { background: var(--bad); color: #ffffff; border-color: var(--bad); }
+.mby-nav-btn.danger:hover { filter: brightness(1.06); }
 .mby-nav-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .mby-retry-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; user-select: none; transition: border-color 140ms ease, color 140ms ease, background 140ms ease; }
 .mby-retry-btn:hover { border-color: var(--select); color: var(--select); background: var(--select-soft); }

@@ -89,6 +89,7 @@
       "escapeHtml",
       "prefersReducedMotion",
       "animateLayoutHeights",
+      "animateTableLayout",
       "flipElementFromRect",
       "MBY_FONT_STACKS",
       "MBY_SHADOW_PRESETS",

@@ -39,8 +39,25 @@
     el.classList.add('hidden');
   }
 
-  function mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn } = {}) {
+  function mountCardTopActions(card, { checkBtn, retryBtn, overrideBtn } = {}, ctx = null, slideId = null) {
     if (!card) return null;
+
+    if (overrideBtn) {
+      overrideBtn.textContent = 'Override';
+    }
+    if (checkBtn) {
+      checkBtn.textContent = 'Check';
+      checkBtn.title = 'Check answer (Ctrl+Enter)';
+    }
+
+    if (ctx && typeof ctx.registerQuestionActions === 'function' && slideId) {
+      if (overrideBtn) overrideBtn.classList.add('mby-topbar-action-btn', 'mby-edge-override-btn');
+      if (retryBtn) retryBtn.classList.add('mby-topbar-action-btn', 'mby-edge-retry-btn');
+      if (checkBtn) checkBtn.classList.add('mby-topbar-action-btn', 'mby-edge-check-btn');
+      ctx.registerQuestionActions(slideId, { overrideBtn: overrideBtn || null, retryBtn: retryBtn || null, checkBtn: checkBtn || null });
+      return null;
+    }
+
     let headerRow = card.querySelector(':scope > .mby-card-edge-bar');
     const existingTab = card.querySelector(':scope > .mby-type-tab');
     if (!headerRow) {
@@ -55,7 +72,6 @@
     const rightWrap = mk('div', 'mby-card-edge-actions');
 
     if (overrideBtn) {
-      overrideBtn.textContent = 'Override';
       overrideBtn.classList.add('mby-edge-badge-btn', 'mby-edge-override-btn');
       rightWrap.appendChild(overrideBtn);
     }
@@ -64,8 +80,6 @@
       rightWrap.appendChild(retryBtn);
     }
     if (checkBtn) {
-      checkBtn.textContent = 'Check';
-      checkBtn.title = 'Check answer (Ctrl+Enter)';
       checkBtn.classList.add('mby-edge-badge-btn', 'mby-edge-check-btn');
       rightWrap.appendChild(checkBtn);
     }

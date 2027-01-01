@@ -157,8 +157,8 @@
       await settle();
     }
 
-    // Trigger Check Answer for graded questions (including Case Study sub-questions inside .mby-case-subhost) and verify post-check layout
-    const checkBtn = card?.querySelector('.mby-check-btn');
+    // Trigger Check Answer for graded questions (topbar host or card fallback) and verify post-check layout
+    const checkBtn = document.querySelector('#topbarQuestionActions .mby-check-btn') || card?.querySelector('.mby-check-btn');
     if (checkBtn) {
       checkBtn.click();
       await settle();

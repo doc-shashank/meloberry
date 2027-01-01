@@ -1097,6 +1097,11 @@ public sealed partial class SlidingWebAppGenerator(
       <symbol id="mby-ico-eye-off" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></symbol>
       <symbol id="mby-ico-save" viewBox="0 0 24 24"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></symbol>
       <symbol id="mby-ico-github" viewBox="0 0 24 24"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.17 1.18a11.1 11.1 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.77.11 3.06.74.8 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></symbol>
+      <symbol id="mby-ico-article" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></symbol>
+      <symbol id="mby-ico-quiz" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="m8.5 9.5 1.5 1.5 3-3"/><line x1="14.5" y1="9.5" x2="17" y2="9.5"/><path d="m8.5 14.5 1.5 1.5 3-3"/><line x1="14.5" y1="14.5" x2="17" y2="14.5"/></symbol>
+      <symbol id="mby-ico-case-study" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 12h6"/><path d="M12 9v6"/></symbol>
+      <symbol id="mby-ico-summary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15v2"/><path d="M11 11v6"/><path d="M15 7v10"/><path d="M19 10v7"/></symbol>
+      <symbol id="mby-ico-retry" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
     </defs>
   </svg>
   <div class="mby-shell">
@@ -1109,14 +1114,29 @@ public sealed partial class SlidingWebAppGenerator(
           <div id="greetingMeta" class="mby-greeting-meta"></div>
           <div class="mby-greeting-grading">
             <span class="mby-reader-label">Question Grading</span>
-            <div class="mby-width-group">
-              <button class="mby-width-btn active" type="button" data-reader-grading-mode="immediate">Immediate</button>
-              <button class="mby-width-btn" type="button" data-reader-grading-mode="deferred">After Completing All</button>
+            <div class="mby-grading-cards" role="group" aria-label="Question Grading">
+              <button class="mby-grading-card active" type="button" data-reader-grading-mode="immediate">
+                <span class="mby-grading-card-ico" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                </span>
+                <span class="mby-grading-card-copy">
+                  <span class="mby-grading-card-title">Immediate</span>
+                  <span class="mby-grading-card-sub">Check each question as you go</span>
+                </span>
+              </button>
+              <button class="mby-grading-card" type="button" data-reader-grading-mode="deferred">
+                <span class="mby-grading-card-ico" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                </span>
+                <span class="mby-grading-card-copy">
+                  <span class="mby-grading-card-title">After Completing All</span>
+                  <span class="mby-grading-card-sub">Grade everything at session end</span>
+                </span>
+              </button>
             </div>
           </div>
           <div class="mby-greeting-actions">
-            <button id="startSessionBtn" class="mby-nav-btn primary mby-start-btn" type="button">Start Session →</button>
-            <button id="greetingSearchBtn" class="mby-nav-btn mby-start-search-btn" type="button" title="Search study materials (Ctrl+K)">🔍 Search</button>
+            <button id="startSessionBtn" class="mby-nav-btn primary mby-start-btn" type="button">Start</button>
           </div>
         </div>
         <div id="greetingGeneratorFooter" class="mby-generator-footer"></div>
@@ -1124,9 +1144,6 @@ public sealed partial class SlidingWebAppGenerator(
     </section>
     <header id="playerTopbar" class="mby-topbar hidden">
       <div class="mby-topbar-left">
-        <button id="backToSlidesBtn" class="mby-icon-btn hidden" type="button" title="Back to slides" aria-label="Back to slides">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-        </button>
         <div class="mby-brand-shell">
           <div class="mby-brand-mark" aria-hidden="true">M</div>
           <div class="mby-brand-stack">
@@ -1146,7 +1163,7 @@ public sealed partial class SlidingWebAppGenerator(
       </div>
       <div class="mby-topbar-actions">
         <span id="idlePauseCue" class="mby-idle-cue hidden" aria-live="polite">Timer paused</span>
-        <span id="topbarModeHint" class="mby-mode-hint"></span>
+        <div id="topbarQuestionActions" class="mby-topbar-q-actions hidden" aria-label="Question actions"></div>
         <div class="mby-prev-wrap">
           <div id="prevCompMenu" class="mby-prev-menu hidden" role="menu">
             <button id="prevCompMenuItem" class="mby-prev-menu-item" type="button" role="menuitem">Previous Article</button>
@@ -1266,6 +1283,16 @@ public sealed partial class SlidingWebAppGenerator(
       <div class="mby-modal-actions">
         <button id="continueSessionBtn" class="mby-nav-btn" type="button">Continue</button>
         <button id="finishBtn" class="mby-nav-btn primary" type="button">Finish</button>
+      </div>
+    </div>
+  </div>
+  <div id="resetProgressModal" class="mby-modal hidden" role="dialog" aria-modal="true" aria-labelledby="resetProgressTitle">
+    <div class="mby-modal-card">
+      <h2 id="resetProgressTitle" class="mby-modal-title">Reset all progress?</h2>
+      <p class="mby-modal-text">This will clear all saved answers, ratings, and timers for this session and restart from the beginning. This action cannot be undone.</p>
+      <div class="mby-modal-actions">
+        <button id="resetProgressCancelBtn" class="mby-nav-btn" type="button">Cancel</button>
+        <button id="resetProgressConfirmBtn" class="mby-nav-btn danger" type="button">Reset Progress</button>
       </div>
     </div>
   </div>

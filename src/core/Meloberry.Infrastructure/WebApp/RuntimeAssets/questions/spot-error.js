@@ -91,11 +91,18 @@
       st.fixes = {};
       st.checked = false;
       st.isCorrect = null;
+      const chipWraps = Array.from(stmtEl.querySelectorAll('.mby-error-chip-wrap'));
+      const beforeRects = chipWraps.map(w => w.getBoundingClientRect());
       const clearBadges = () => {
         stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
       };
       if (typeof animateLayoutHeights === 'function') animateLayoutHeights(stmtEl, clearBadges, { durationMs: 210 });
       else clearBadges();
+      if (typeof flipElementFromRect === 'function') {
+        requestAnimationFrame(() => {
+          chipWraps.forEach((w, i) => flipElementFromRect(w, beforeRects[i], 210));
+        });
+      }
       chipByIdx.forEach(({ chip }) => chip.classList.remove('selected', 'correct', 'wrong', 'missed-error'));
       if (noErrorBtn) noErrorBtn.classList.remove('selected', 'correct', 'wrong');
       rebuildFixInputs(true);
@@ -151,8 +158,15 @@
           });
         }
       };
+      const chipWraps = Array.from(stmtEl.querySelectorAll('.mby-error-chip-wrap'));
+      const beforeRects = chipWraps.map(w => w.getBoundingClientRect());
       if (typeof animateLayoutHeights === 'function') animateLayoutHeights(stmtEl, applyBadges, { durationMs: 220 });
       else applyBadges();
+      if (typeof flipElementFromRect === 'function') {
+        requestAnimationFrame(() => {
+          chipWraps.forEach((w, i) => flipElementFromRect(w, beforeRects[i], 220));
+        });
+      }
 
       st.checked = true; st.isCorrect = allOk;
       MBY.helpers.recordGradeAttempt(m, allOk);
@@ -164,7 +178,7 @@
 
     checkBtn.addEventListener('click', () => runGrade(false));
     ctx.questionGraders?.set(slide.id, runGrade);
-    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn });
+    MBY.helpers.mountCardTopActions?.(card, { checkBtn, retryBtn }, ctx, slide.id);
     const noErrorRow = noErrorBtn ? mk('div', 'mby-no-error-row', null, [noErrorBtn]) : null;
     card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, stmtEl, noErrorRow, fixRow, explanationBox]));
     return card;

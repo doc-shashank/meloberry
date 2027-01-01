@@ -10,6 +10,7 @@ function escapeHtml(value) {
 }
 const _mbyHeightAnimState = new WeakMap();
 const _mbyFlipAnimState = new WeakMap();
+const _mbyTableAnimState = new WeakMap();
 function prefersReducedMotion() {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
@@ -107,6 +108,85 @@ function flipElementFromRect(el, fromRect, durationMs = 220) {
     _mbyFlipAnimState.delete(el);
   }, durationMs + 30);
   _mbyFlipAnimState.set(el, timer);
+}
+function animateTableLayout(tableEl, scrollEl, mutateFn, opts) {
+  if (typeof mutateFn !== 'function') return;
+  if (!tableEl || prefersReducedMotion()) {
+    mutateFn();
+    opts?.onDone?.();
+    return;
+  }
+  const durationMs = opts?.durationMs ?? 220;
+  const prev = _mbyTableAnimState.get(tableEl);
+  if (prev) {
+    clearTimeout(prev.timer);
+    tableEl.style.tableLayout = '';
+    prev.cols.forEach(c => { c.style.transition = ''; c.style.width = ''; });
+    if (prev.scrollEl) { prev.scrollEl.style.transition = ''; prev.scrollEl.style.height = ''; }
+    _mbyTableAnimState.delete(tableEl);
+  }
+  const headerCells = Array.from(tableEl.querySelectorAll('thead th'));
+  const startWidths = headerCells.map(th => th.getBoundingClientRect().width);
+  const startH = scrollEl ? scrollEl.getBoundingClientRect().height : 0;
+
+  mutateFn();
+
+  const endWidths = headerCells.map(th => th.getBoundingClientRect().width);
+  const endH = scrollEl ? scrollEl.getBoundingClientRect().height : 0;
+  const widthChanged = startWidths.length > 0 && startWidths.some((w, i) => w > 0 && Math.abs((endWidths[i] || 0) - w) >= 1);
+  const heightChanged = !!(scrollEl && Math.abs(endH - startH) >= 1);
+
+  if (!widthChanged && !heightChanged) {
+    opts?.onDone?.();
+    return;
+  }
+
+  let cols = [];
+  if (widthChanged) {
+    let colgroup = tableEl.querySelector(':scope > colgroup.mby-anim-colgroup');
+    if (!colgroup) {
+      colgroup = document.createElement('colgroup');
+      colgroup.className = 'mby-anim-colgroup';
+      tableEl.prepend(colgroup);
+    }
+    while (colgroup.children.length < headerCells.length) colgroup.appendChild(document.createElement('col'));
+    while (colgroup.children.length > headerCells.length) colgroup.lastElementChild.remove();
+    cols = Array.from(colgroup.children);
+    tableEl.style.tableLayout = 'fixed';
+    cols.forEach((col, i) => {
+      col.style.transition = 'none';
+      col.style.width = startWidths[i] + 'px';
+    });
+  }
+  if (heightChanged && scrollEl) {
+    scrollEl.style.transition = 'none';
+    scrollEl.style.height = startH + 'px';
+  }
+  void tableEl.offsetWidth;
+
+  if (widthChanged) {
+    cols.forEach((col, i) => {
+      col.style.transition = `width ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+      col.style.width = endWidths[i] + 'px';
+    });
+  }
+  if (heightChanged && scrollEl) {
+    scrollEl.style.transition = `height ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+    scrollEl.style.height = endH + 'px';
+  }
+
+  const cleanup = () => {
+    const cur = _mbyTableAnimState.get(tableEl);
+    if (!cur) return;
+    clearTimeout(cur.timer);
+    tableEl.style.tableLayout = '';
+    cur.cols.forEach(c => { c.style.transition = ''; c.style.width = ''; });
+    if (cur.scrollEl) { cur.scrollEl.style.transition = ''; cur.scrollEl.style.height = ''; }
+    _mbyTableAnimState.delete(tableEl);
+    opts?.onDone?.();
+  };
+  const timer = setTimeout(cleanup, durationMs + 45);
+  _mbyTableAnimState.set(tableEl, { timer, cols, scrollEl });
 }
 const MBY_FONT_STACKS = {
   system: '',
