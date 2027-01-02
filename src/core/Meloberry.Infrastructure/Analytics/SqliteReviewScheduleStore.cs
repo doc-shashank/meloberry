@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
@@ -12,7 +13,7 @@ namespace Meloberry.Infrastructure.Analytics;
 
 public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) : IReviewScheduleStore
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     private const string CardSelectColumns = """
         WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
@@ -368,6 +369,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
 
         foreach (var log in logEntries)
         {
+            var storedAttachments = await PersistResponseAttachmentsAsync(log.WorkspaceId, log.QuestionId, log.UserResponseAttachments, cancellationToken);
             await using var logCmd = conn.CreateCommand();
             logCmd.Transaction = tx;
             logCmd.CommandText = """
@@ -376,14 +378,14 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                     PreviousIntervalDays, NewIntervalDays, PreviousMultiplier, NewMultiplier,
                     TimeSpentMs, SelectedDistractorsJson, MissedSubItemsJson, SourceSessionWorkspaceId,
                     StateBefore, StateAfter, ElapsedDays, ScheduledDays, IsSameDayReview,
-                    RatingSource, UserResponse, ModelAnswerRevealed, RevealCount
+                    RatingSource, UserResponse, ModelAnswerRevealed, RevealCount, AttachmentsJson
                 )
                 VALUES (
                     $wsId, $qId, $refKey, $qKind, $outcome, $sessionMode, $reviewedAt,
                     $prevInterval, $newInterval, $prevMultiplier, $newMultiplier,
                     $timeSpentMs, $distractorsJson, $missedSubJson, $sourceSessionWsId,
                     $stateBefore, $stateAfter, $elapsedDays, $scheduledDays, $isSameDayReview,
-                    $ratingSource, $userResponse, $modelAnswerRevealed, $revealCount
+                    $ratingSource, $userResponse, $modelAnswerRevealed, $revealCount, $attachmentsJson
                 );
                 """;
             logCmd.Parameters.AddWithValue("$wsId", log.WorkspaceId);
@@ -417,6 +419,10 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             logCmd.Parameters.AddWithValue("$userResponse", string.IsNullOrWhiteSpace(log.UserResponse) ? DBNull.Value : log.UserResponse);
             logCmd.Parameters.AddWithValue("$modelAnswerRevealed", log.ModelAnswerRevealed.HasValue ? (log.ModelAnswerRevealed.Value ? 1 : 0) : DBNull.Value);
             logCmd.Parameters.AddWithValue("$revealCount", log.RevealCount.HasValue ? log.RevealCount.Value : DBNull.Value);
+            logCmd.Parameters.AddWithValue("$attachmentsJson",
+                storedAttachments is { Count: > 0 }
+                    ? JsonSerializer.Serialize(storedAttachments, JsonOptions)
+                    : DBNull.Value);
             await logCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -831,10 +837,10 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         {
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT UserResponse, ModelAnswerRevealed, RevealCount, ReviewedAtUtc
+                SELECT UserResponse, ModelAnswerRevealed, RevealCount, ReviewedAtUtc, AttachmentsJson
                 FROM ReviewLog
                 WHERE WorkspaceId = $wsId AND QuestionId = $qId
-                  AND (UserResponse IS NOT NULL OR ModelAnswerRevealed IS NOT NULL OR RevealCount IS NOT NULL)
+                  AND (UserResponse IS NOT NULL OR ModelAnswerRevealed IS NOT NULL OR RevealCount IS NOT NULL OR AttachmentsJson IS NOT NULL)
                 ORDER BY Id DESC
                 LIMIT 1;
                 """;
@@ -843,13 +849,26 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
             {
+                IReadOnlyList<ResponseAttachmentDto>? attachments = null;
+                if (!reader.IsDBNull(4))
+                {
+                    try
+                    {
+                        attachments = JsonSerializer.Deserialize<List<ResponseAttachmentDto>>(reader.GetString(4), JsonOptions);
+                    }
+                    catch
+                    {
+                        attachments = null;
+                    }
+                }
                 result[(wsId, qId)] = new LatestResponseSnapshotDto(
                     wsId,
                     qId,
                     reader.IsDBNull(0) ? null : reader.GetString(0),
                     reader.IsDBNull(1) ? null : reader.GetInt32(1) != 0,
                     reader.IsDBNull(2) ? null : reader.GetInt32(2),
-                    ParseUtc(reader.GetString(3)));
+                    ParseUtc(reader.GetString(3)),
+                    attachments);
             }
         }
         return result;
@@ -1445,7 +1464,8 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                         RatingSource TEXT NOT NULL DEFAULT 'auto',
                         UserResponse TEXT NULL,
                         ModelAnswerRevealed INTEGER NULL,
-                        RevealCount INTEGER NULL
+                        RevealCount INTEGER NULL,
+                        AttachmentsJson TEXT NULL
                     );
                     CREATE INDEX IX_ReviewLog_Card ON ReviewLog(WorkspaceId, QuestionId);
                     CREATE INDEX IX_ReviewLog_ReviewedAtUtc ON ReviewLog(ReviewedAtUtc);
@@ -1571,5 +1591,139 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             wsId, qId, qKind, intervalDays, multiplier, reps, lapses,
             lastReviewed, nextDue, lastOutcome, refKey, componentId, topicTitle, isLeech, subject, topic,
             phase, stability, difficulty, elapsedDays, scheduledDays, schedulerId, schedulerParamsJson);
+    }
+
+    private async Task<IReadOnlyList<ResponseAttachmentDto>?> PersistResponseAttachmentsAsync(
+        string workspaceId,
+        string questionId,
+        IReadOnlyList<ResponseAttachmentDto>? attachments,
+        CancellationToken cancellationToken)
+    {
+        if (attachments is not { Count: > 0 })
+            return null;
+
+        const int maxAttachments = 4;
+        const int maxDecodedBytes = 4 * 1024 * 1024; // 4 MB safety cap per attachment
+
+        var mediaRoot = Path.GetFullPath(Path.Combine(options.AppDataDirectory, "review_media"));
+        var safeWs = SanitizePathSegment(workspaceId);
+        var safeQ = SanitizePathSegment(questionId);
+        var targetDir = Path.GetFullPath(Path.Combine(mediaRoot, safeWs, safeQ));
+        if (!targetDir.StartsWith(mediaRoot, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var persisted = new List<ResponseAttachmentDto>();
+        foreach (var att in attachments.Take(maxAttachments))
+        {
+            if (att is null) continue;
+
+            if (string.IsNullOrWhiteSpace(att.DataUri))
+            {
+                if (!string.IsNullOrWhiteSpace(att.RelativePath))
+                {
+                    persisted.Add(att with { DataUri = null });
+                }
+                continue;
+            }
+
+            if (!TryDecodeImageDataUri(att.DataUri, maxDecodedBytes, out var bytes, out var detectedMime, out var ext))
+                continue;
+
+            var shaHex = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            Directory.CreateDirectory(targetDir);
+            var fileName = $"{shaHex[..Math.Min(24, shaHex.Length)]}{ext}";
+            var fullPath = Path.GetFullPath(Path.Combine(targetDir, fileName));
+            if (!fullPath.StartsWith(mediaRoot, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!File.Exists(fullPath))
+            {
+                await AtomicFileWriter.WriteBytesAsync(fullPath, bytes, cancellationToken: cancellationToken);
+            }
+
+            var relPath = Path.Combine("review_media", safeWs, safeQ, fileName).Replace('\\', '/');
+            var attachmentId = string.IsNullOrWhiteSpace(att.AttachmentId)
+                ? $"att_{shaHex[..12]}"
+                : att.AttachmentId.Trim();
+
+            persisted.Add(new ResponseAttachmentDto(
+                AttachmentId: attachmentId,
+                MimeType: detectedMime,
+                Sha256: shaHex,
+                WidthPx: att.WidthPx,
+                HeightPx: att.HeightPx,
+                DataUri: null,
+                RelativePath: relPath));
+        }
+
+        return persisted.Count > 0 ? persisted : null;
+    }
+
+    private static bool TryDecodeImageDataUri(
+        string dataUri,
+        int maxBytes,
+        out byte[] bytes,
+        out string mimeType,
+        out string extension)
+    {
+        bytes = [];
+        mimeType = "image/jpeg";
+        extension = ".jpg";
+
+        var commaIdx = dataUri.IndexOf(',');
+        if (commaIdx <= 0 || !dataUri.AsSpan(0, commaIdx).Contains(";base64", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var b64Span = dataUri.AsSpan(commaIdx + 1).Trim();
+        if (b64Span.IsEmpty || b64Span.Length > (maxBytes * 4 / 3) + 16)
+            return false;
+
+        try
+        {
+            bytes = Convert.FromBase64String(b64Span.ToString());
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        if (bytes.Length < 12 || bytes.Length > maxBytes)
+            return false;
+
+        // Magic-byte verification: JPEG (FF D8 FF), PNG (89 50 4E 47 0D 0A 1A 0A), WebP (RIFF....WEBP)
+        if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+        {
+            mimeType = "image/jpeg";
+            extension = ".jpg";
+            return true;
+        }
+        if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+            bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+        {
+            mimeType = "image/png";
+            extension = ".png";
+            return true;
+        }
+        if (bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F' &&
+            bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+        {
+            mimeType = "image/webp";
+            extension = ".webp";
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string SanitizePathSegment(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "default";
+
+        var chars = raw.Trim().Select(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '-' ? c : '_').ToArray();
+        var cleaned = new string(chars).Trim('.');
+        if (string.IsNullOrWhiteSpace(cleaned))
+            return "default";
+        return cleaned.Length > 64 ? cleaned[..64] : cleaned;
     }
 }

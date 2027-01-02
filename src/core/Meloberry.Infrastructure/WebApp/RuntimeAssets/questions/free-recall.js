@@ -7,6 +7,73 @@
     { key: 'easy', label: 'Easy', shortcut: '4', hint: '3d', activeCls: 'active-easy' }
   ];
 
+  const MAX_FR_PHOTOS = 4;
+  const MAX_FR_PHOTO_EDGE = 1600;
+
+  async function sha256HexFromDataUri(dataUri) {
+    try {
+      const idx = dataUri.indexOf(',');
+      const binStr = atob(idx >= 0 ? dataUri.slice(idx + 1) : dataUri);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+      let h1 = 0x811c9dc5;
+      for (let i = 0; i < bytes.length; i++) {
+        h1 ^= bytes[i];
+        h1 = Math.imul(h1, 0x01000193);
+      }
+      return ('00000000' + (h1 >>> 0).toString(16)).slice(-8) + String(bytes.length).padStart(8, '0');
+    } catch {
+      return 'att' + Date.now().toString(16);
+    }
+  }
+
+  function compressImageFileToAttachment(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !String(file.type || '').startsWith('image/')) {
+        reject(new Error('Not an image file'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Invalid image'));
+        img.onload = async () => {
+          let w = img.naturalWidth || img.width || 1;
+          let h = img.naturalHeight || img.height || 1;
+          const longest = Math.max(w, h);
+          if (longest > MAX_FR_PHOTO_EDGE) {
+            const scale = MAX_FR_PHOTO_EDGE / longest;
+            w = Math.max(1, Math.round(w * scale));
+            h = Math.max(1, Math.round(h * scale));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const c2d = canvas.getContext('2d');
+          if (!c2d) { reject(new Error('Canvas unavailable')); return; }
+          c2d.drawImage(img, 0, 0, w, h);
+          const dataUri = canvas.toDataURL('image/jpeg', 0.82);
+          const sha256 = await sha256HexFromDataUri(dataUri);
+          resolve({
+            attachmentId: 'att_' + sha256.slice(0, 12),
+            mimeType: 'image/jpeg',
+            sha256,
+            widthPx: w,
+            heightPx: h,
+            dataUri
+          });
+        };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function createTickSvg() {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 16 16');
@@ -57,6 +124,7 @@
         rating: null,
         revealCount: 0,
         modelAnswerRevealed: false,
+        attachments: [],
         saveTimerId: null,
         rateFn: null
       });
@@ -182,9 +250,103 @@
       modelView.appendChild(expEl);
     }
 
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.multiple = true;
+    fileInput.className = 'hidden';
+
+    const attachBtn = mk('button', 'mby-fr-attach-btn', 'Attach Photo');
+    attachBtn.type = 'button';
+
+    const photoStrip = mk('div', 'mby-fr-photo-strip hidden');
     const savedPill = mk('span', 'mby-fr-saved-pill', null, [createTickSvg(), mk('span', null, 'Saved!')]);
-    const editorFooter = mk('div', 'mby-fr-editor-footer', null, [savedPill]);
-    const editorStage = mk('div', 'mby-fr-editor-stage', null, [textarea, modelView, editorFooter]);
+    const editorFooter = mk('div', 'mby-fr-editor-footer', null, [attachBtn, fileInput, savedPill]);
+    const editorStage = mk('div', 'mby-fr-editor-stage', null, [textarea, editorFooter, photoStrip, modelView]);
+
+    const syncAttachmentsUi = () => {
+      const list = Array.isArray(st.attachments) ? st.attachments : [];
+      if (m) m.userResponseAttachments = list.length > 0 ? list.slice() : null;
+      attachBtn.disabled = list.length >= MAX_FR_PHOTOS;
+      attachBtn.textContent = list.length > 0 ? `Attach Photo (${list.length}/${MAX_FR_PHOTOS})` : 'Attach Photo';
+      photoStrip.innerHTML = '';
+      photoStrip.classList.toggle('hidden', list.length === 0 || st.showingModel);
+      list.forEach((att, idx) => {
+        const img = ctx.makeZoomImg ? ctx.makeZoomImg(att.dataUri) : mk('img', 'mby-fr-thumb-img');
+        if (!ctx.makeZoomImg) img.src = att.dataUri;
+        img.classList.add('mby-fr-thumb-img');
+        img.alt = 'Attached handwritten answer';
+        const rmBtn = mk('button', 'mby-fr-thumb-rm', '×');
+        rmBtn.type = 'button';
+        rmBtn.title = 'Remove photo';
+        rmBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          st.attachments.splice(idx, 1);
+          syncAttachmentsUi();
+          ctx.notifyProgressChanged?.();
+        });
+        photoStrip.appendChild(mk('div', 'mby-fr-thumb-wrap', null, [img, rmBtn]));
+      });
+    };
+
+    const addImageFiles = async (fileList) => {
+      const files = Array.from(fileList || []).filter(f => f && String(f.type || '').startsWith('image/'));
+      if (files.length === 0) return;
+      if (!Array.isArray(st.attachments)) st.attachments = [];
+      const slots = MAX_FR_PHOTOS - st.attachments.length;
+      if (slots <= 0) return;
+      for (const file of files.slice(0, slots)) {
+        try {
+          const att = await compressImageFileToAttachment(file);
+          if (!st.attachments.some(a => a.sha256 === att.sha256)) {
+            st.attachments.push(att);
+          }
+        } catch {}
+      }
+      syncAttachmentsUi();
+      savedPill.classList.add('is-visible');
+      ctx.notifyProgressChanged?.();
+    };
+
+    attachBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files && fileInput.files.length > 0) {
+        addImageFiles(fileInput.files);
+      }
+      fileInput.value = '';
+    });
+
+    textarea.addEventListener('paste', (ev) => {
+      const items = ev.clipboardData?.items;
+      if (!items) return;
+      const imageFiles = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.startsWith('image/')) {
+          const f = items[i].getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+      if (imageFiles.length > 0) {
+        ev.preventDefault();
+        addImageFiles(imageFiles);
+      }
+    });
+
+    answerCard.addEventListener('dragover', (ev) => {
+      if (st.showingModel) return;
+      ev.preventDefault();
+      answerCard.classList.add('is-drag-over');
+    });
+    answerCard.addEventListener('dragleave', () => answerCard.classList.remove('is-drag-over'));
+    answerCard.addEventListener('drop', (ev) => {
+      answerCard.classList.remove('is-drag-over');
+      if (st.showingModel) return;
+      const files = ev.dataTransfer?.files;
+      if (files && files.length > 0) {
+        ev.preventDefault();
+        addImageFiles(files);
+      }
+    });
 
     const flushSave = (showIndicator) => {
       if (st.saveTimerId) {
@@ -192,10 +354,13 @@
         st.saveTimerId = null;
       }
       st.text = textarea.value;
-      if (m) m.userResponse = st.text;
+      if (m) {
+        m.userResponse = st.text;
+        m.userResponseAttachments = st.attachments && st.attachments.length > 0 ? st.attachments.slice() : null;
+      }
       ctx.notifyProgressChanged?.();
       ctx.refreshBottomQuestionStrip?.();
-      if (showIndicator && st.text.trim().length > 0) {
+      if (showIndicator && (st.text.trim().length > 0 || (st.attachments && st.attachments.length > 0))) {
         savedPill.classList.add('is-visible');
       }
     };
@@ -225,6 +390,7 @@
       answerTitle.textContent = st.showingModel ? 'Model Answer' : 'Your Answer';
       textarea.classList.toggle('hidden', st.showingModel);
       editorFooter.classList.toggle('hidden', st.showingModel);
+      photoStrip.classList.toggle('hidden', st.showingModel || !st.attachments || st.attachments.length === 0);
       modelView.classList.toggle('hidden', !st.showingModel);
       if (!st.showingModel) {
         textarea.value = st.text;
@@ -262,6 +428,7 @@
         }
         ctx.notifyProgressChanged?.();
         syncModelViewMode(false);
+    syncAttachmentsUi();
       } else {
         st.showingModel = false;
         syncModelViewMode(true);
@@ -269,6 +436,7 @@
     });
 
     syncModelViewMode(false);
+    syncAttachmentsUi();
 
     // 4-tier self-rating row
     const tierBtns = FOUR_TIER_DEFS.map(def => {
@@ -311,6 +479,7 @@
       st.rating = r;
       if (m) {
         m.userResponse = st.text;
+        m.userResponseAttachments = st.attachments && st.attachments.length > 0 ? st.attachments.slice() : null;
         m.flashcardRating = r;
         m.ratingSource = 'self';
       }
@@ -357,6 +526,7 @@
     initTelemetry: (_slide, metric) => {
       metric.flashcardRating = null;
       metric.userResponse = null;
+      metric.userResponseAttachments = null;
       metric.modelAnswerRevealed = false;
       metric.revealCount = 0;
       metric.ratingSource = null;
@@ -364,6 +534,7 @@
     resetTelemetry: metric => {
       metric.flashcardRating = null;
       metric.userResponse = null;
+      metric.userResponseAttachments = null;
       metric.modelAnswerRevealed = false;
       metric.revealCount = 0;
       metric.ratingSource = null;

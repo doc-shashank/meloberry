@@ -179,7 +179,8 @@ public sealed record LatestResponseSnapshotDto(
     string? UserResponse,
     bool? ModelAnswerRevealed,
     int? RevealCount,
-    DateTimeOffset ReviewedAtUtc);
+    DateTimeOffset ReviewedAtUtc,
+    IReadOnlyList<ResponseAttachmentDto>? Attachments = null);
 
 public sealed record RecordReviewFeedbackCommand(
     string WorkspaceId,

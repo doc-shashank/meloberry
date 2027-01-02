@@ -157,7 +157,8 @@ public sealed class RecordAnalysisToScheduleHandler(
                     RatingSource: ratingSource,
                     UserResponse: trimmedResponse,
                     ModelAnswerRevealed: slide.ModelAnswerRevealed,
-                    RevealCount: slide.RevealCount));
+                    RevealCount: slide.RevealCount,
+                    UserResponseAttachments: slide.UserResponseAttachments is { Count: > 0 } ? slide.UserResponseAttachments : null));
                 continue;
             }
 
@@ -182,7 +183,8 @@ public sealed class RecordAnalysisToScheduleHandler(
                 RatingSource: ratingSource,
                 UserResponse: trimmedResponse,
                 ModelAnswerRevealed: slide.ModelAnswerRevealed,
-                RevealCount: slide.RevealCount));
+                RevealCount: slide.RevealCount,
+                UserResponseAttachments: slide.UserResponseAttachments is { Count: > 0 } ? slide.UserResponseAttachments : null));
 
             inBatchStates[key] = scheduled.UpdatedState;
             cardUpserts.Add(scheduled.UpdatedState);

@@ -305,6 +305,9 @@ export function createAnalyticsController(
               const userResp = it.latestUserResponse
                 ? `Answer: ${String(it.latestUserResponse).slice(0, 160)}${String(it.latestUserResponse).length > 160 ? "…" : ""}`
                 : "";
+              const photoNote = Array.isArray(it.latestResponseAttachmentPaths) && it.latestResponseAttachmentPaths.length > 0
+                ? `Attached Photos (${it.latestResponseAttachmentPaths.length}): ${it.latestResponseAttachmentPaths.join(", ")}`
+                : "";
               const aiFb = it.latestAiFeedback
                 ? `AI Feedback${it.latestAiFeedback.scorePercent != null ? ` (${Math.round(it.latestAiFeedback.scorePercent)}%)` : ""}: ${String(it.latestAiFeedback.critiqueMarkdown || "").slice(0, 160)}`
                 : "";
@@ -317,6 +320,7 @@ export function createAnalyticsController(
                     </div>
                     ${trap ? `<div class="an-row-trap">${esc(trap)}</div>` : ""}
                     ${userResp ? `<div class="an-panel-meta" style="margin-top:4px;">${esc(userResp)}</div>` : ""}
+                    ${photoNote ? `<div class="an-panel-meta" style="margin-top:4px;">${esc(photoNote)}</div>` : ""}
                     ${aiFb ? `<div class="an-row-trap" style="color:var(--accent);margin-top:4px;">${esc(aiFb)}</div>` : ""}
                   </div>
                   <div class="an-row-actions">

@@ -46,7 +46,8 @@ public sealed record HydratedInsightItemDto(
     string? LatestUserResponse = null,
     bool? LatestModelAnswerRevealed = null,
     int? LatestRevealCount = null,
-    ReviewFeedbackRecord? LatestAiFeedback = null);
+    ReviewFeedbackRecord? LatestAiFeedback = null,
+    IReadOnlyList<string>? LatestResponseAttachmentPaths = null);
 
 public sealed record HydratedReviewInsightsResponse(
     string? WorkspaceFilter,
@@ -209,7 +210,11 @@ public sealed class HydrateReviewInsightsWorkflow(
                 LatestUserResponse: latestResp?.UserResponse,
                 LatestModelAnswerRevealed: latestResp?.ModelAnswerRevealed,
                 LatestRevealCount: latestResp?.RevealCount,
-                LatestAiFeedback: latestFb));
+                LatestAiFeedback: latestFb,
+                LatestResponseAttachmentPaths: latestResp?.Attachments?
+                    .Where(a => !string.IsNullOrWhiteSpace(a.RelativePath))
+                    .Select(a => a.RelativePath!)
+                    .ToList()));
         }
 
         int leechCount = items.Count(i => i.IsLeech);
@@ -436,6 +441,8 @@ public sealed class HydrateReviewInsightsWorkflow(
                 sb.AppendLine($"- **Rubric Key Points:** {string.Join(" | ", it.KeyPoints)}");
             if (!string.IsNullOrWhiteSpace(it.LatestUserResponse))
                 sb.AppendLine($"- **Latest Learner Response:** {Truncate(it.LatestUserResponse, 600)}");
+            if (it.LatestResponseAttachmentPaths is { Count: > 0 })
+                sb.AppendLine($"- **Attached Answer Photos:** {string.Join(", ", it.LatestResponseAttachmentPaths.Select(p => $"`{p}`"))}");
             if (it.LatestRevealCount is > 0)
                 sb.AppendLine($"- **Model Answer Reveals:** {it.LatestRevealCount}");
             if (it.LatestAiFeedback is not null)

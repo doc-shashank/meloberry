@@ -209,4 +209,115 @@ public sealed class FreeRecallAndFsrsFoundationTests : IDisposable
         Assert.Contains("actin-myosin overlap", item.LatestAiFeedback!.CritiqueMarkdown);
         Assert.Contains("Latest Learner Response", insightsRes.Value.RemediationPrompt);
     }
+
+    [Fact]
+    public async Task FreeRecall_PhotoAttachments_PersistsValidJpegStripsDataUriAndHydratesPaths()
+    {
+        await using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+        var recordHandler = scope.ServiceProvider.GetRequiredService<RecordAnalysisToScheduleHandler>();
+        var scheduleStore = scope.ServiceProvider.GetRequiredService<IReviewScheduleStore>();
+        var hydrateInsights = scope.ServiceProvider.GetRequiredService<HydrateReviewInsightsWorkflow>();
+
+        var srcDir = _fx.SubDir("src_fr_photo");
+        var specPath = Path.Combine(srcDir, "session.json");
+        await File.WriteAllTextAsync(specPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Photo Recall Session",
+              "components": [
+                {
+                  "id": "qcomp",
+                  "kind": "quiz",
+                  "title": "Quiz",
+                  "specs": [
+                    {
+                      "id": "cardio-starling-curve",
+                      "topic": "free-recall",
+                      "data": {
+                        "prompt": "Sketch and explain the Frank-Starling curve.",
+                        "modelAnswer": "Stroke volume rises with end-diastolic volume until optimal sarcomere length.",
+                        "keyPoints": ["Ascending limb", "Plateau"]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var wsDir = _fx.SubDir("ws_fr_photo");
+        var applied = await apply.HandleAsync(new ApplySpecCommand(specPath, WorkingDirectory: wsDir));
+        Assert.True(applied.IsSuccess, applied.Error?.Description);
+
+        var sessionCtx = (await repo.FindSessionAsync(applied.Value.TargetId))!;
+        var session = sessionCtx.Session;
+        var quizComp = session.Components.Single(c => c.Quiz is not null);
+        var q = quizComp.Quiz!.Questions[0];
+
+        // Minimal valid JPEG header + payload bytes (passes magic-byte check)
+        byte[] fakeJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02, 0x03, 0xFF, 0xD9];
+        var validDataUri = "data:image/jpeg;base64," + Convert.ToBase64String(fakeJpeg);
+        // Invalid non-image bytes (must be rejected by magic-byte validation)
+        var invalidDataUri = "data:image/jpeg;base64," + Convert.ToBase64String("not-an-image-at-all!"u8.ToArray());
+
+        var report = new SessionAnalysisReport(
+            SchemaVersion: SessionAnalysisReport.CurrentSchemaVersion,
+            WorkspaceId: session.Id,
+            Title: session.Name,
+            StartedAtUtc: "2027-01-02T11:00:00Z",
+            CompletedAtUtc: "2027-01-02T11:05:00Z",
+            TotalDurationMs: 60_000,
+            Summary: new SessionAnalysisSummary(1, 0, 0, 0, 0, 1, new FlashcardRatingCounts(1, 0, 0, 0), 0),
+            Slides:
+            [
+                new SlideAnalysisEntry(
+                    SlideIndex: 0,
+                    Id: q.Id,
+                    Kind: "free-recall",
+                    ActiveTimeSpentMs: 60_000,
+                    VisitedCount: 1,
+                    FlashcardRating: "again",
+                    RefKey: q.RefKey,
+                    ComponentId: quizComp.Id,
+                    TopicTitle: quizComp.Title,
+                    UserResponse: "See attached handwritten notebook sketch.",
+                    ModelAnswerRevealed: true,
+                    RevealCount: 1,
+                    RatingSource: "self",
+                    UserResponseAttachments:
+                    [
+                        new ResponseAttachmentDto("att_valid", "image/jpeg", "placeholder", 800, 600, DataUri: validDataUri),
+                        new ResponseAttachmentDto("att_invalid", "image/jpeg", "bad", 100, 100, DataUri: invalidDataUri)
+                    ])
+            ],
+            WeakItemIds: [q.Id]);
+
+        var ingestRes = await recordHandler.HandleAsync(new RecordAnalysisToScheduleCommand(report), default);
+        Assert.True(ingestRes.IsSuccess, ingestRes.Error?.Description);
+
+        var latest = await scheduleStore.GetLatestResponsesByCardAsync([(session.Id, q.Id)], default);
+        Assert.True(latest.TryGetValue((session.Id, q.Id), out var snap));
+        Assert.NotNull(snap!.Attachments);
+        var savedAtt = Assert.Single(snap.Attachments!);
+        Assert.Null(savedAtt.DataUri); // raw base64 stripped before SQLite write
+        Assert.NotNull(savedAtt.RelativePath);
+        Assert.StartsWith("review_media/", savedAtt.RelativePath);
+        var fullDiskPath = Path.Combine(_fx.AppDataDir, savedAtt.RelativePath!.Replace('/', Path.DirectorySeparatorChar));
+        Assert.True(File.Exists(fullDiskPath));
+        Assert.Equal(fakeJpeg, await File.ReadAllBytesAsync(fullDiskPath));
+
+        var insightsRes = await hydrateInsights.HandleAsync(
+            new HydrateReviewInsightsQuery(session.Id, Top: 10, QuestionKindFilter: "free-recall"),
+            default);
+        Assert.True(insightsRes.IsSuccess, insightsRes.Error?.Description);
+        var item = Assert.Single(insightsRes.Value.Items);
+        Assert.NotNull(item.LatestResponseAttachmentPaths);
+        Assert.Single(item.LatestResponseAttachmentPaths!);
+        Assert.Equal(savedAtt.RelativePath, item.LatestResponseAttachmentPaths![0]);
+        Assert.Contains("Attached Answer Photos", insightsRes.Value.RemediationPrompt);
+        Assert.Contains(savedAtt.RelativePath!, insightsRes.Value.RemediationPrompt);
+    }
 }

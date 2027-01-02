@@ -191,7 +191,7 @@ public sealed class SpacedRepetitionTests : IDisposable
             await conn.OpenAsync();
             await using var verCmd = conn.CreateCommand();
             verCmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(4L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
+            Assert.Equal(5L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
 
             await using var modeCmd = conn.CreateCommand();
             modeCmd.CommandText = "PRAGMA journal_mode;";

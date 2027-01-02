@@ -51,6 +51,15 @@ public sealed record SubItemResult(
     bool Passed,
     string? SelectedValue = null);
 
+public sealed record ResponseAttachmentDto(
+    string AttachmentId,
+    string MimeType,
+    string Sha256,
+    int? WidthPx = null,
+    int? HeightPx = null,
+    string? DataUri = null,
+    string? RelativePath = null);
+
 public sealed record SlideAnalysisEntry(
     int SlideIndex,
     string Id,
@@ -76,7 +85,8 @@ public sealed record SlideAnalysisEntry(
     string? UserResponse = null,
     bool? ModelAnswerRevealed = null,
     int? RevealCount = null,
-    string? RatingSource = null);
+    string? RatingSource = null,
+    IReadOnlyList<ResponseAttachmentDto>? UserResponseAttachments = null);
 
 public sealed record SessionAnalysisReport(
     string SchemaVersion,

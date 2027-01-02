@@ -157,7 +157,8 @@ public sealed class DynamicMultiplierReviewScheduler : IReviewScheduler
             RatingSource: normalizedRatingSource,
             UserResponse: trimmedResponse,
             ModelAnswerRevealed: request.ModelAnswerRevealed,
-            RevealCount: request.RevealCount);
+            RevealCount: request.RevealCount,
+            UserResponseAttachments: request.UserResponseAttachments is { Count: > 0 } ? request.UserResponseAttachments : null);
 
         return new ReviewScheduleResult(updated, log);
     }

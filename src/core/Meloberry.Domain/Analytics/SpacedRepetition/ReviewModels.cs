@@ -63,7 +63,8 @@ public sealed record ReviewScheduleRequest(
     string RatingSource = ReviewRatingSource.Auto,
     string? UserResponse = null,
     bool? ModelAnswerRevealed = null,
-    int? RevealCount = null);
+    int? RevealCount = null,
+    IReadOnlyList<ResponseAttachmentDto>? UserResponseAttachments = null);
 
 public sealed class ReviewCardState
 {
@@ -328,7 +329,8 @@ public sealed record ReviewLogEntry(
     string RatingSource = ReviewRatingSource.Auto,
     string? UserResponse = null,
     bool? ModelAnswerRevealed = null,
-    int? RevealCount = null);
+    int? RevealCount = null,
+    IReadOnlyList<ResponseAttachmentDto>? UserResponseAttachments = null);
 
 public sealed record ReviewScheduleResult(
     ReviewCardState UpdatedState,
