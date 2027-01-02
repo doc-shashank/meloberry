@@ -5,6 +5,7 @@ using Meloberry.Application.ContentSpecs.Specs.DiagramExplore;
 using Meloberry.Application.ContentSpecs.Specs.Diff;
 using Meloberry.Application.ContentSpecs.Specs.FillBlank;
 using Meloberry.Application.ContentSpecs.Specs.Flashcard;
+using Meloberry.Application.ContentSpecs.Specs.FreeRecall;
 using Meloberry.Application.ContentSpecs.Specs.Image;
 using Meloberry.Application.ContentSpecs.Specs.Link;
 using Meloberry.Application.ContentSpecs.Specs.Match;
@@ -41,7 +42,8 @@ public sealed class ContentSpecRegistry : IContentSpecRegistry
         RelabelSpecModule.Instance,
         ClassifySpecModule.Instance,
         MatchSpecModule.Instance,
-        NumericSpecModule.Instance
+        NumericSpecModule.Instance,
+        FreeRecallSpecModule.Instance
     ]);
 
     private readonly Dictionary<string, IContentSpecModule> _byTopic;

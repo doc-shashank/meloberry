@@ -736,7 +736,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var exportPkg = sp.GetRequiredService<ExportPackageHandler>();
         var importPkg = sp.GetRequiredService<ImportPackageHandler>();
 
-        Assert.Equal(18, LayoutBoundsCatalog.AllSpecTargets.Count);
+        Assert.Equal(19, LayoutBoundsCatalog.AllSpecTargets.Count);
 
         // Tier-1 base update propagates to uncustomized Tier-2 spec queries
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("article", "cardMaxWidthPx", "980"))).IsSuccess);

@@ -302,6 +302,12 @@ export function createAnalyticsController(
               const distText = it.topDistractors?.length ? `Trap: ${it.topDistractors.join(", ")}` : "";
               const subText = it.topMissedSubItems?.length ? `Missed: ${it.topMissedSubItems.join(", ")}` : "";
               const trap = [distText, subText].filter(Boolean).join(" · ");
+              const userResp = it.latestUserResponse
+                ? `Answer: ${String(it.latestUserResponse).slice(0, 160)}${String(it.latestUserResponse).length > 160 ? "…" : ""}`
+                : "";
+              const aiFb = it.latestAiFeedback
+                ? `AI Feedback${it.latestAiFeedback.scorePercent != null ? ` (${Math.round(it.latestAiFeedback.scorePercent)}%)` : ""}: ${String(it.latestAiFeedback.critiqueMarkdown || "").slice(0, 160)}`
+                : "";
               return `
                 <div class="an-row">
                   <div class="an-row-main">
@@ -310,6 +316,8 @@ export function createAnalyticsController(
                       ${it.isLeech ? `<span class="an-sig-bad">LEECH</span> &middot; ` : ""}${esc(it.questionKind)} &middot; ${it.lapses} lapse${it.lapses === 1 ? "" : "s"} &middot; ${Number(it.multiplier).toFixed(2)}x &middot; avg ${formatDurationMs(it.avgTimeSpentMs)}${it.topicTitle ? ` &middot; ${esc(it.topicTitle)}` : ""}
                     </div>
                     ${trap ? `<div class="an-row-trap">${esc(trap)}</div>` : ""}
+                    ${userResp ? `<div class="an-panel-meta" style="margin-top:4px;">${esc(userResp)}</div>` : ""}
+                    ${aiFb ? `<div class="an-row-trap" style="color:var(--accent);margin-top:4px;">${esc(aiFb)}</div>` : ""}
                   </div>
                   <div class="an-row-actions">
                     <button type="button" class="btn btn-xs btn-ghost" data-copy-item-idx="${idx}">Copy AI Prompt</button>

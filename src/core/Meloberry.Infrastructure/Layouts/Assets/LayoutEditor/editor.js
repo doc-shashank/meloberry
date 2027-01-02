@@ -87,6 +87,7 @@
       { id: 'classify', group: 'quiz', label: 'Classify', profile: 'classify' },
       { id: 'match', group: 'quiz', label: 'Match', profile: 'match' },
       { id: 'numeric', group: 'quiz', label: 'Numeric', profile: 'numeric' },
+      { id: 'free-recall', group: 'quiz', label: 'Free Recall', profile: 'free-recall' },
       { id: 'case', group: 'quiz', label: 'Case', profile: 'case' }
     ];
 

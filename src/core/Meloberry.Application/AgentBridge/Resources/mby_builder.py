@@ -1052,6 +1052,51 @@ class Quiz(_ComponentBase):
         )
         return sid
 
+    def free_recall(
+        self,
+        prompt: str,
+        model_answer: str,
+        *,
+        key_points: list[str] | None = None,
+        placeholder: str | None = None,
+        image: str | None = None,
+        image_position: str = "above",
+        explanation: str | None = None,
+        id: str | None = None,
+    ) -> str:
+        sid = self._next_id("free-recall", id)
+        errs: list[str] = []
+        if not prompt or not prompt.strip():
+            errs.append(f"{self.id}.{sid}: free_recall() requires a non-empty prompt.")
+        if not model_answer or not model_answer.strip():
+            errs.append(f"{self.id}.{sid}: free_recall() requires a non-empty model_answer.")
+        data: dict[str, Any] = {
+            "prompt": (prompt or "").strip(),
+            "modelAnswer": (model_answer or "").strip(),
+        }
+        if key_points:
+            cleaned_kp = [str(k).strip() for k in key_points if str(k).strip()]
+            if cleaned_kp:
+                data["keyPoints"] = cleaned_kp
+        if placeholder:
+            data["placeholder"] = placeholder.strip()
+        if image:
+            data["imagePath"] = image.strip()
+            if image_position == "below":
+                data["imagePosition"] = "below"
+        if explanation:
+            data["explanation"] = explanation.strip()
+        self.specs.append(
+            _SpecEntry(
+                sid,
+                "free-recall",
+                data=data,
+                asset_paths=[image.strip()] if image and image.strip() else [],
+                raw_errors=errs,
+            )
+        )
+        return sid
+
 
 class CaseStudy(_ComponentBase):
     """First-class Case Study component builder (combines all 7 article blocks and all 11 quiz question specs)."""
@@ -1078,6 +1123,7 @@ class CaseStudy(_ComponentBase):
     classify = Quiz.classify
     match = Quiz.match
     numeric = Quiz.numeric
+    free_recall = Quiz.free_recall
 
 
 class Session:

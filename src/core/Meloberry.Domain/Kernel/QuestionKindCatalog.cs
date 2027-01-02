@@ -4,7 +4,8 @@ public enum QuestionGradingKind
 {
     NonQuestion = 0,
     Graded = 1,
-    Flashcard = 2
+    Flashcard = 2,
+    FreeRecall = 3
 }
 
 public sealed record QuestionKindDescriptor(
@@ -26,5 +27,7 @@ public interface IQuestionKindCatalog
     bool IsQuestionKind(string? kind);
     bool IsGradedKind(string? kind);
     bool IsFlashcardKind(string? kind);
+    bool IsFreeRecallKind(string? kind);
+    bool IsSelfRatedKind(string? kind);
     IReadOnlyList<QuestionKindDescriptor> GetAll();
 }

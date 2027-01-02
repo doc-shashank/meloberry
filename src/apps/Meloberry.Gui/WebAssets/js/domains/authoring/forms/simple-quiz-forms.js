@@ -6,6 +6,7 @@ export const SIMPLE_QUIZ_TOPICS = new Set([
   "flashcard",
   "mcq",
   "numeric",
+  "free-recall",
   "assertion-reason",
   "fill-blank",
   "spot-error"
@@ -77,6 +78,25 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
         toleranceMode: tolMode,
         unit: typeof obj.unit === "string" ? obj.unit : "",
         unitAliasesText: unitAliases.join(", "),
+        placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
+        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
+        imagePosition,
+        explanation: typeof obj.explanation === "string" ? obj.explanation : ""
+      }
+    };
+  }
+
+  if (t === "free-recall") {
+    const keyPoints = Array.isArray(obj.keyPoints)
+      ? obj.keyPoints.map((k) => String(k ?? "").trim()).filter(Boolean)
+      : [];
+    const imagePosition = String(obj.imagePosition || "above").toLowerCase() === "below" ? "below" : "above";
+    return {
+      ok: true,
+      data: {
+        prompt: typeof obj.prompt === "string" ? obj.prompt : "",
+        modelAnswer: typeof obj.modelAnswer === "string" ? obj.modelAnswer : "",
+        keyPointsText: keyPoints.join("\n"),
         placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
         imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
         imagePosition,
@@ -200,6 +220,25 @@ export function serializeSimpleQuizForm(t, data) {
     if (data.unit?.trim()) out.unit = data.unit.trim();
     const aliases = String(data.unitAliasesText || "").split(",").map((s) => s.trim()).filter(Boolean);
     if (aliases.length > 0) out.unitAliases = aliases;
+    if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
+    if (data.imagePath?.trim()) {
+      out.imagePath = data.imagePath.trim();
+      if (data.imagePosition === "below") out.imagePosition = "below";
+    }
+    if (data.explanation?.trim()) out.explanation = data.explanation.trim();
+    return out;
+  }
+
+  if (t === "free-recall") {
+    const out = {
+      prompt: String(data.prompt || ""),
+      modelAnswer: String(data.modelAnswer || "")
+    };
+    const keyPoints = String(data.keyPointsText || "")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (keyPoints.length > 0) out.keyPoints = keyPoints;
     if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
     if (data.imagePath?.trim()) {
       out.imagePath = data.imagePath.trim();
@@ -427,6 +466,52 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
     hostEl.querySelector("#sf-num-placeholder").oninput = (e) => { state.placeholder = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-img").oninput = (e) => { state.imagePath = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
+    return;
+  }
+
+  if (t === "free-recall") {
+    hostEl.innerHTML = `
+      <label class="field">
+        <span>Question Prompt (Markdown / KaTeX; supports inline (a), (b), (c) parts)</span>
+        <textarea class="textarea" id="sf-fr-prompt" rows="4" placeholder="Explain the mechanism...\n\n(a) First part...\n(b) Second part...">${esc(state.prompt || "")}</textarea>
+      </label>
+      <label class="field mt-8">
+        <span>Model Answer (Markdown / KaTeX)</span>
+        <textarea class="textarea" id="sf-fr-model" rows="4" placeholder="Reference model answer shown when toggling Model Answer...">${esc(state.modelAnswer || "")}</textarea>
+      </label>
+      <label class="field mt-8">
+        <span>Rubric Key Points (optional, one per line)</span>
+        <textarea class="textarea" id="sf-fr-keypoints" rows="3" placeholder="Identifies primary trigger\nExplains downstream effect">${esc(state.keyPointsText || "")}</textarea>
+      </label>
+      <div class="form-grid mt-8">
+        <label class="field">
+          <span>Input Placeholder (optional)</span>
+          <input class="input" type="text" id="sf-fr-placeholder" value="${esc(state.placeholder || "")}" placeholder="Write your answer from memory..." />
+        </label>
+        <label class="field">
+          <span>Optional Image Path</span>
+          <input class="input" type="text" id="sf-fr-img" value="${esc(state.imagePath || "")}" placeholder="assets/diagram.png" />
+        </label>
+        <label class="field">
+          <span>Image Position</span>
+          <select class="select select-h30 full-width" id="sf-fr-img-pos">
+            <option value="above" ${state.imagePosition !== "below" ? "selected" : ""}>Above prompt</option>
+            <option value="below" ${state.imagePosition === "below" ? "selected" : ""}>Below prompt</option>
+          </select>
+        </label>
+      </div>
+      <label class="field mt-8">
+        <span>Explanation / Study Notes (optional)</span>
+        <textarea class="textarea" id="sf-fr-exp" rows="2" placeholder="Additional context or common pitfalls...">${esc(state.explanation || "")}</textarea>
+      </label>
+    `;
+    hostEl.querySelector("#sf-fr-prompt").oninput = (e) => { state.prompt = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fr-model").oninput = (e) => { state.modelAnswer = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fr-keypoints").oninput = (e) => { state.keyPointsText = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fr-placeholder").oninput = (e) => { state.placeholder = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fr-img").oninput = (e) => { state.imagePath = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fr-img-pos").onchange = (e) => { state.imagePosition = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fr-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
     return;
   }
 

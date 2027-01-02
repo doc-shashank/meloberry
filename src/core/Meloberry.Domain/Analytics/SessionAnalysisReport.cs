@@ -72,7 +72,11 @@ public sealed record SlideAnalysisEntry(
     IReadOnlyList<string>? SelectedDistractors = null,
     string? SourceWorkspaceId = null,
     string? SourceQuestionId = null,
-    string? SourceRefKey = null);
+    string? SourceRefKey = null,
+    string? UserResponse = null,
+    bool? ModelAnswerRevealed = null,
+    int? RevealCount = null,
+    string? RatingSource = null);
 
 public sealed record SessionAnalysisReport(
     string SchemaVersion,
@@ -154,6 +158,11 @@ public sealed record SessionAnalysisReport(
             if (questionKindCatalog.IsFlashcardKind(s.Kind))
             {
                 details = $"Flips: {s.FlipCount ?? 0}, Rating: {s.FlashcardRating ?? "unrated"}";
+            }
+            else if (questionKindCatalog.IsFreeRecallKind(s.Kind))
+            {
+                int chars = string.IsNullOrWhiteSpace(s.UserResponse) ? 0 : s.UserResponse.Trim().Length;
+                details = $"Rating: {s.FlashcardRating ?? "unrated"}, Reveals: {s.RevealCount ?? 0}, Response: {chars} chars";
             }
             else if (questionKindCatalog.IsGradedKind(s.Kind))
             {

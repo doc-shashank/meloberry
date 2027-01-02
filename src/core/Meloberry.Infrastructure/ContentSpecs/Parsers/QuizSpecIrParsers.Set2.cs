@@ -410,3 +410,27 @@ internal sealed class NumericSpecIrParser : IQuizSpecIrParser
         ctx.Questions.Add(new JsonQuestionSpec("numeric", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }
+
+internal sealed class FreeRecallSpecIrParser : IQuizSpecIrParser
+{
+    public static FreeRecallSpecIrParser Instance { get; } = new();
+    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
+        { "prompt", "modelAnswer", "keyPoints", "placeholder", "imagePath", "imagePosition", "explanation" };
+
+    public string Topic => "free-recall";
+
+    public void Parse(QuizSpecParseContext ctx)
+    {
+        var d = ctx.Data;
+        CheckAllowedKeys(d, ctx.DataPath, AllowedKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var prompt = GetRequiredString(d, "prompt", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Free Recall requires a non-empty 'prompt'.") ?? string.Empty;
+        var modelAnswer = GetRequiredString(d, "modelAnswer", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Free Recall requires a non-empty 'modelAnswer'.") ?? string.Empty;
+        var keyPoints = GetOptionalStringArray(d, "keyPoints", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var ph = GetOptionalString(d, "placeholder", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var imgPath = GetOptionalString(d, "imagePath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var imgPos = PayloadRules.NormalizeFreeRecallImagePosition(GetOptionalString(d, "imagePosition", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId));
+        var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
+        var payload = new FreeRecallPayload(prompt, modelAnswer, keyPoints, ph, exp, imgPath, imgPos);
+        ctx.Questions.Add(new JsonQuestionSpec("free-recall", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
+    }
+}

@@ -722,6 +722,11 @@ public sealed class BuildReviewDeckWorkflow(
                     return PayloadCodec.Serialize(numP with { ImagePath = RewritePath(numP.ImagePath, pathMap) });
                 return payloadJson;
 
+            case QuestionType.FreeRecall:
+                if (PayloadCodec.TryDeserialize<FreeRecallPayload>(payloadJson, out var frP) && frP is not null)
+                    return PayloadCodec.Serialize(frP with { ImagePath = RewritePath(frP.ImagePath, pathMap) });
+                return payloadJson;
+
             case QuestionType.RelabelImage:
                 if (PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var relP) && relP is not null)
                     return PayloadCodec.Serialize(relP with { ImagePath = RewritePath(relP.ImagePath, pathMap) ?? relP.ImagePath });

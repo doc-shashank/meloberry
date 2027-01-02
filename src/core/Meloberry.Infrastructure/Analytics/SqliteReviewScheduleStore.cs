@@ -12,7 +12,13 @@ namespace Meloberry.Infrastructure.Analytics;
 
 public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) : IReviewScheduleStore
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
+
+    private const string CardSelectColumns = """
+        WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+        LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech,
+        Subject, Topic, Phase, Stability, Difficulty, ElapsedDays, ScheduledDays, SchedulerId, SchedulerParamsJson
+        """;
 
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
     private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -47,10 +53,8 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         await EnsureInitializedAsync(cancellationToken);
         await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
-                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech,
-                   Subject, Topic
+        cmd.CommandText = $"""
+            SELECT {CardSelectColumns}
             FROM ReviewCards
             WHERE WorkspaceId = $wsId AND QuestionId = $qId
             LIMIT 1;
@@ -72,10 +76,8 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         await EnsureInitializedAsync(cancellationToken);
         await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
-                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech,
-                   Subject, Topic
+        cmd.CommandText = $"""
+            SELECT {CardSelectColumns}
             FROM ReviewCards
             WHERE WorkspaceId = $wsId AND RefKey = $refKey
             ORDER BY LastReviewedAtUtc DESC, NextDueAtUtc ASC
@@ -164,9 +166,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             var dueWhere = $"WHERE {string.Join(" AND ", dueClauses)}";
 
             pageCmd.CommandText = $"""
-                SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
-                       LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech,
-                       Subject, Topic
+                SELECT {CardSelectColumns}
                 FROM ReviewCards
                 {dueWhere}
                 ORDER BY NextDueAtUtc ASC, Lapses DESC, WorkspaceId ASC, QuestionId ASC
@@ -211,9 +211,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
 
         var where = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
         cmd.CommandText = $"""
-            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
-                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech,
-                   Subject, Topic
+            SELECT {CardSelectColumns}
             FROM ReviewCards
             {where}
             ORDER BY NextDueAtUtc ASC, Lapses DESC, WorkspaceId ASC, QuestionId ASC;
@@ -309,12 +307,12 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                 INSERT INTO ReviewCards (
                     WorkspaceId, QuestionId, RefKey, ComponentId, TopicTitle, QuestionKind,
                     IntervalDays, Multiplier, Reps, Lapses, IsLeech, LastReviewedAtUtc, NextDueAtUtc, LastOutcome,
-                    Subject, Topic
+                    Subject, Topic, Phase, Stability, Difficulty, ElapsedDays, ScheduledDays, SchedulerId, SchedulerParamsJson
                 )
                 VALUES (
                     $wsId, $qId, $refKey, $compId, $topicTitle, $qKind,
                     $intervalDays, $multiplier, $reps, $lapses, $isLeech, $lastReviewed, $nextDue, $lastOutcome,
-                    $subject, $topic
+                    $subject, $topic, $phase, $stability, $difficulty, $elapsedDays, $scheduledDays, $schedulerId, $schedulerParamsJson
                 )
                 ON CONFLICT(WorkspaceId, QuestionId) DO UPDATE SET
                     RefKey = COALESCE(excluded.RefKey, ReviewCards.RefKey),
@@ -330,7 +328,14 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                     IsLeech = excluded.IsLeech,
                     LastReviewedAtUtc = excluded.LastReviewedAtUtc,
                     NextDueAtUtc = excluded.NextDueAtUtc,
-                    LastOutcome = excluded.LastOutcome;
+                    LastOutcome = excluded.LastOutcome,
+                    Phase = excluded.Phase,
+                    Stability = excluded.Stability,
+                    Difficulty = excluded.Difficulty,
+                    ElapsedDays = excluded.ElapsedDays,
+                    ScheduledDays = excluded.ScheduledDays,
+                    SchedulerId = excluded.SchedulerId,
+                    SchedulerParamsJson = COALESCE(excluded.SchedulerParamsJson, ReviewCards.SchedulerParamsJson);
                 """;
             upsertCmd.Parameters.AddWithValue("$wsId", card.WorkspaceId);
             upsertCmd.Parameters.AddWithValue("$qId", card.QuestionId);
@@ -351,6 +356,13 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             upsertCmd.Parameters.AddWithValue("$lastOutcome", card.LastOutcome.HasValue ? card.LastOutcome.Value.ToString() : DBNull.Value);
             upsertCmd.Parameters.AddWithValue("$subject", (object?)card.Subject ?? DBNull.Value);
             upsertCmd.Parameters.AddWithValue("$topic", (object?)card.Topic ?? DBNull.Value);
+            upsertCmd.Parameters.AddWithValue("$phase", (int)card.Phase);
+            upsertCmd.Parameters.AddWithValue("$stability", card.Stability.HasValue ? card.Stability.Value : DBNull.Value);
+            upsertCmd.Parameters.AddWithValue("$difficulty", card.Difficulty.HasValue ? card.Difficulty.Value : DBNull.Value);
+            upsertCmd.Parameters.AddWithValue("$elapsedDays", card.ElapsedDays);
+            upsertCmd.Parameters.AddWithValue("$scheduledDays", card.ScheduledDays);
+            upsertCmd.Parameters.AddWithValue("$schedulerId", card.SchedulerId);
+            upsertCmd.Parameters.AddWithValue("$schedulerParamsJson", (object?)card.SchedulerParamsJson ?? DBNull.Value);
             await upsertCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -362,12 +374,16 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                 INSERT INTO ReviewLog (
                     WorkspaceId, QuestionId, RefKey, QuestionKind, Outcome, SessionMode, ReviewedAtUtc,
                     PreviousIntervalDays, NewIntervalDays, PreviousMultiplier, NewMultiplier,
-                    TimeSpentMs, SelectedDistractorsJson, MissedSubItemsJson, SourceSessionWorkspaceId
+                    TimeSpentMs, SelectedDistractorsJson, MissedSubItemsJson, SourceSessionWorkspaceId,
+                    StateBefore, StateAfter, ElapsedDays, ScheduledDays, IsSameDayReview,
+                    RatingSource, UserResponse, ModelAnswerRevealed, RevealCount
                 )
                 VALUES (
                     $wsId, $qId, $refKey, $qKind, $outcome, $sessionMode, $reviewedAt,
                     $prevInterval, $newInterval, $prevMultiplier, $newMultiplier,
-                    $timeSpentMs, $distractorsJson, $missedSubJson, $sourceSessionWsId
+                    $timeSpentMs, $distractorsJson, $missedSubJson, $sourceSessionWsId,
+                    $stateBefore, $stateAfter, $elapsedDays, $scheduledDays, $isSameDayReview,
+                    $ratingSource, $userResponse, $modelAnswerRevealed, $revealCount
                 );
                 """;
             logCmd.Parameters.AddWithValue("$wsId", log.WorkspaceId);
@@ -392,6 +408,15 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                     : DBNull.Value);
             logCmd.Parameters.AddWithValue("$sourceSessionWsId",
                 string.IsNullOrWhiteSpace(log.SourceSessionWorkspaceId) ? DBNull.Value : log.SourceSessionWorkspaceId);
+            logCmd.Parameters.AddWithValue("$stateBefore", (int)log.StateBefore);
+            logCmd.Parameters.AddWithValue("$stateAfter", (int)log.StateAfter);
+            logCmd.Parameters.AddWithValue("$elapsedDays", log.ElapsedDays);
+            logCmd.Parameters.AddWithValue("$scheduledDays", log.ScheduledDays);
+            logCmd.Parameters.AddWithValue("$isSameDayReview", log.IsSameDayReview ? 1 : 0);
+            logCmd.Parameters.AddWithValue("$ratingSource", ReviewRatingSource.Normalize(log.RatingSource));
+            logCmd.Parameters.AddWithValue("$userResponse", string.IsNullOrWhiteSpace(log.UserResponse) ? DBNull.Value : log.UserResponse);
+            logCmd.Parameters.AddWithValue("$modelAnswerRevealed", log.ModelAnswerRevealed.HasValue ? (log.ModelAnswerRevealed.Value ? 1 : 0) : DBNull.Value);
+            logCmd.Parameters.AddWithValue("$revealCount", log.RevealCount.HasValue ? log.RevealCount.Value : DBNull.Value);
             await logCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -451,9 +476,8 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         await using (var selectCmd = conn.CreateCommand())
         {
             selectCmd.Transaction = tx;
-            selectCmd.CommandText = """
-                SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
-                       LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
+            selectCmd.CommandText = $"""
+                SELECT {CardSelectColumns}
                 FROM ReviewCards
                 WHERE WorkspaceId = $wsId;
                 """;
@@ -636,6 +660,14 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             await delExams.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await using (var delFeedback = conn.CreateCommand())
+        {
+            delFeedback.Transaction = (SqliteTransaction)tx;
+            delFeedback.CommandText = "DELETE FROM ReviewFeedback WHERE WorkspaceId = $wsId;";
+            delFeedback.Parameters.AddWithValue("$wsId", wsId);
+            await delFeedback.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         await tx.CommitAsync(cancellationToken);
     }
 
@@ -675,6 +707,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         int limit = 25,
         bool leechesOnly = false,
         IReadOnlyList<string>? workspaceIdsFilter = null,
+        string? questionKindFilter = null,
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
@@ -685,7 +718,141 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             : workspaceIdsFilter is not null
                 ? workspaceIdsFilter.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()).Distinct(StringComparer.Ordinal).ToList()
                 : null;
-        return await QueryWeakCardDiagnosticsInternalAsync(conn, wsListFilter, Math.Clamp(limit, 1, 200), leechesOnly, cancellationToken);
+        return await QueryWeakCardDiagnosticsInternalAsync(conn, wsListFilter, Math.Clamp(limit, 1, 200), leechesOnly, questionKindFilter, cancellationToken);
+    }
+
+    public async Task AddFeedbackAsync(
+        ReviewFeedbackRecord feedback,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(feedback);
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO ReviewFeedback (
+                FeedbackId, WorkspaceId, QuestionId, RefKey, ReviewLogId, CreatedAtUtc,
+                Source, SuggestedOutcome, ScorePercent, MatchedKeyPointsJson, MissedKeyPointsJson,
+                CritiqueMarkdown, RecommendedAction
+            )
+            VALUES (
+                $id, $wsId, $qId, $refKey, $logId, $createdAt,
+                $source, $suggestedOutcome, $scorePercent, $matchedJson, $missedJson,
+                $critique, $action
+            );
+            """;
+        cmd.Parameters.AddWithValue("$id", feedback.FeedbackId);
+        cmd.Parameters.AddWithValue("$wsId", feedback.WorkspaceId);
+        cmd.Parameters.AddWithValue("$qId", feedback.QuestionId);
+        cmd.Parameters.AddWithValue("$refKey", (object?)feedback.RefKey ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$logId", feedback.ReviewLogId.HasValue ? feedback.ReviewLogId.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$createdAt", feedback.CreatedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$source", feedback.Source);
+        cmd.Parameters.AddWithValue("$suggestedOutcome", feedback.SuggestedOutcome.HasValue ? feedback.SuggestedOutcome.Value.ToString() : DBNull.Value);
+        cmd.Parameters.AddWithValue("$scorePercent", feedback.ScorePercent.HasValue ? feedback.ScorePercent.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$matchedJson", feedback.MatchedKeyPoints is { Count: > 0 } ? JsonSerializer.Serialize(feedback.MatchedKeyPoints, JsonOptions) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$missedJson", feedback.MissedKeyPoints is { Count: > 0 } ? JsonSerializer.Serialize(feedback.MissedKeyPoints, JsonOptions) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$critique", feedback.CritiqueMarkdown);
+        cmd.Parameters.AddWithValue("$action", (object?)feedback.RecommendedAction ?? DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ReviewFeedbackRecord>> GetFeedbackAsync(
+        string? workspaceIdFilter = null,
+        string? questionIdFilter = null,
+        int limit = 25,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        var clauses = new List<string>();
+        if (!string.IsNullOrWhiteSpace(workspaceIdFilter))
+        {
+            clauses.Add("WorkspaceId = $wsId");
+            cmd.Parameters.AddWithValue("$wsId", workspaceIdFilter.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(questionIdFilter))
+        {
+            clauses.Add("QuestionId = $qId");
+            cmd.Parameters.AddWithValue("$qId", questionIdFilter.Trim());
+        }
+        var where = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
+        cmd.CommandText = $"""
+            SELECT FeedbackId, WorkspaceId, QuestionId, RefKey, ReviewLogId, CreatedAtUtc,
+                   Source, SuggestedOutcome, ScorePercent, MatchedKeyPointsJson, MissedKeyPointsJson,
+                   CritiqueMarkdown, RecommendedAction
+            FROM ReviewFeedback
+            {where}
+            ORDER BY CreatedAtUtc DESC, rowid DESC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 200));
+
+        var list = new List<ReviewFeedbackRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            ReviewOutcome? suggested = !reader.IsDBNull(7) && Enum.TryParse<ReviewOutcome>(reader.GetString(7), ignoreCase: true, out var parsed)
+                ? parsed
+                : null;
+            IReadOnlyList<string>? matched = !reader.IsDBNull(9) ? JsonSerializer.Deserialize<List<string>>(reader.GetString(9), JsonOptions) : null;
+            IReadOnlyList<string>? missed = !reader.IsDBNull(10) ? JsonSerializer.Deserialize<List<string>>(reader.GetString(10), JsonOptions) : null;
+
+            list.Add(new ReviewFeedbackRecord(
+                FeedbackId: reader.GetString(0),
+                WorkspaceId: reader.GetString(1),
+                QuestionId: reader.GetString(2),
+                RefKey: reader.IsDBNull(3) ? null : reader.GetString(3),
+                ReviewLogId: reader.IsDBNull(4) ? null : reader.GetInt64(4),
+                CreatedAtUtc: ParseUtc(reader.GetString(5)),
+                Source: reader.GetString(6),
+                SuggestedOutcome: suggested,
+                ScorePercent: reader.IsDBNull(8) ? null : reader.GetDouble(8),
+                MatchedKeyPoints: matched,
+                MissedKeyPoints: missed,
+                CritiqueMarkdown: reader.GetString(11),
+                RecommendedAction: reader.IsDBNull(12) ? null : reader.GetString(12)));
+        }
+        return list;
+    }
+
+    public async Task<IReadOnlyDictionary<(string WorkspaceId, string QuestionId), LatestResponseSnapshotDto>> GetLatestResponsesByCardAsync(
+        IReadOnlyCollection<(string WorkspaceId, string QuestionId)> cardKeys,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<(string WorkspaceId, string QuestionId), LatestResponseSnapshotDto>();
+        if (cardKeys is not { Count: > 0 })
+            return result;
+
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        foreach (var (wsId, qId) in cardKeys.Distinct())
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT UserResponse, ModelAnswerRevealed, RevealCount, ReviewedAtUtc
+                FROM ReviewLog
+                WHERE WorkspaceId = $wsId AND QuestionId = $qId
+                  AND (UserResponse IS NOT NULL OR ModelAnswerRevealed IS NOT NULL OR RevealCount IS NOT NULL)
+                ORDER BY Id DESC
+                LIMIT 1;
+                """;
+            cmd.Parameters.AddWithValue("$wsId", wsId);
+            cmd.Parameters.AddWithValue("$qId", qId);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                result[(wsId, qId)] = new LatestResponseSnapshotDto(
+                    wsId,
+                    qId,
+                    reader.IsDBNull(0) ? null : reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetInt32(1) != 0,
+                    reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                    ParseUtc(reader.GetString(3)));
+            }
+        }
+        return result;
     }
 
     public async Task<int> RecalculateLeechesAsync(int leechThreshold, CancellationToken cancellationToken = default)
@@ -912,7 +1079,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         double recentFinalAcc = windowGradedTotal > 0 ? Math.Round((windowGradedFinal * 100.0) / windowGradedTotal, 1) : 0.0;
 
         // 5. Weak & Leech Diagnostics + Exam Targets
-        var weakCards = await QueryWeakCardDiagnosticsInternalAsync(conn, wsListFilter, limit: 40, leechesOnly: false, cancellationToken);
+        var weakCards = await QueryWeakCardDiagnosticsInternalAsync(conn, wsListFilter, limit: 40, leechesOnly: false, questionKindFilter: null, cancellationToken);
         var allExamTargets = await GetExamTargetsAsync(wsFilter, cancellationToken);
         IReadOnlyList<ExamTargetDto> examTargets = wsListFilter is null
             ? allExamTargets
@@ -985,9 +1152,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         await using var cmd = conn.CreateCommand();
         var where = BuildWorkspaceWhereClause(cmd, wsListFilter, prefixWhere: true);
         cmd.CommandText = $"""
-            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
-                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech,
-                   Subject, Topic
+            SELECT {CardSelectColumns}
             FROM ReviewCards
             {where}
             ORDER BY NextDueAtUtc ASC, Lapses DESC;
@@ -1000,24 +1165,12 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         return list;
     }
 
-    private static Task<IReadOnlyList<WeakCardDiagnosticDto>> QueryWeakCardDiagnosticsInternalAsync(
-        SqliteConnection conn,
-        string? workspaceIdFilter,
-        int limit,
-        bool leechesOnly,
-        CancellationToken ct) =>
-        QueryWeakCardDiagnosticsInternalAsync(
-            conn,
-            string.IsNullOrWhiteSpace(workspaceIdFilter) ? null : [workspaceIdFilter.Trim()],
-            limit,
-            leechesOnly,
-            ct);
-
     private static async Task<IReadOnlyList<WeakCardDiagnosticDto>> QueryWeakCardDiagnosticsInternalAsync(
         SqliteConnection conn,
         IReadOnlyList<string>? wsListFilter,
         int limit,
         bool leechesOnly,
+        string? questionKindFilter,
         CancellationToken ct)
     {
         var candidateCards = new List<ReviewCardState>();
@@ -1027,15 +1180,20 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             var wsClause = BuildWorkspaceWhereClause(cardCmd, wsListFilter, prefixWhere: false);
             if (!string.IsNullOrEmpty(wsClause))
                 clauses.Add(wsClause);
+            var normalizedKind = string.IsNullOrWhiteSpace(questionKindFilter) ? null : questionKindFilter.Trim().ToLowerInvariant();
+            if (normalizedKind is not null)
+            {
+                clauses.Add("QuestionKind = $qKind");
+                cardCmd.Parameters.AddWithValue("$qKind", normalizedKind);
+            }
             if (leechesOnly)
                 clauses.Add("IsLeech = 1");
-            else
+            else if (!string.Equals(normalizedKind, "free-recall", StringComparison.Ordinal))
                 clauses.Add("(IsLeech = 1 OR Lapses > 0 OR Multiplier < 2.0 OR LastOutcome IN ('Again', 'Hard'))");
 
             var where = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
             cardCmd.CommandText = $"""
-                SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
-                       LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
+                SELECT {CardSelectColumns}
                 FROM ReviewCards
                 {where}
                 ORDER BY IsLeech DESC, Lapses DESC, Multiplier ASC, NextDueAtUtc ASC
@@ -1208,6 +1366,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                     DROP TABLE IF EXISTS IngestedReports;
                     DROP TABLE IF EXISTS ReviewCards;
                     DROP TABLE IF EXISTS ReviewLog;
+                    DROP TABLE IF EXISTS ReviewFeedback;
                     DROP TABLE IF EXISTS ExamTargets;
 
                     CREATE TABLE IngestedReports (
@@ -1245,6 +1404,13 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                         LastReviewedAtUtc TEXT NULL,
                         NextDueAtUtc TEXT NOT NULL,
                         LastOutcome TEXT NULL,
+                        Phase INTEGER NOT NULL DEFAULT 0,
+                        Stability REAL NULL,
+                        Difficulty REAL NULL,
+                        ElapsedDays REAL NOT NULL DEFAULT 0,
+                        ScheduledDays REAL NOT NULL DEFAULT 0,
+                        SchedulerId TEXT NOT NULL DEFAULT 'dynamic-multiplier-v1',
+                        SchedulerParamsJson TEXT NULL,
                         PRIMARY KEY (WorkspaceId, QuestionId)
                     );
                     CREATE INDEX IX_ReviewCards_NextDueAtUtc ON ReviewCards(NextDueAtUtc);
@@ -1270,10 +1436,36 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                         TimeSpentMs INTEGER NOT NULL,
                         SelectedDistractorsJson TEXT NULL,
                         MissedSubItemsJson TEXT NULL,
-                        SourceSessionWorkspaceId TEXT NULL
+                        SourceSessionWorkspaceId TEXT NULL,
+                        StateBefore INTEGER NOT NULL DEFAULT 0,
+                        StateAfter INTEGER NOT NULL DEFAULT 2,
+                        ElapsedDays REAL NOT NULL DEFAULT 0,
+                        ScheduledDays REAL NOT NULL DEFAULT 0,
+                        IsSameDayReview INTEGER NOT NULL DEFAULT 0,
+                        RatingSource TEXT NOT NULL DEFAULT 'auto',
+                        UserResponse TEXT NULL,
+                        ModelAnswerRevealed INTEGER NULL,
+                        RevealCount INTEGER NULL
                     );
                     CREATE INDEX IX_ReviewLog_Card ON ReviewLog(WorkspaceId, QuestionId);
                     CREATE INDEX IX_ReviewLog_ReviewedAtUtc ON ReviewLog(ReviewedAtUtc);
+
+                    CREATE TABLE ReviewFeedback (
+                        FeedbackId TEXT PRIMARY KEY,
+                        WorkspaceId TEXT NOT NULL,
+                        QuestionId TEXT NOT NULL,
+                        RefKey TEXT NULL,
+                        ReviewLogId INTEGER NULL,
+                        CreatedAtUtc TEXT NOT NULL,
+                        Source TEXT NOT NULL DEFAULT 'ai-agent',
+                        SuggestedOutcome TEXT NULL,
+                        ScorePercent REAL NULL,
+                        MatchedKeyPointsJson TEXT NULL,
+                        MissedKeyPointsJson TEXT NULL,
+                        CritiqueMarkdown TEXT NOT NULL,
+                        RecommendedAction TEXT NULL
+                    );
+                    CREATE INDEX IX_ReviewFeedback_Card ON ReviewFeedback(WorkspaceId, QuestionId, CreatedAtUtc);
 
                     CREATE TABLE ExamTargets (
                         WorkspaceId TEXT PRIMARY KEY,
@@ -1367,9 +1559,17 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         bool isLeech = !reader.IsDBNull(13) && reader.GetInt32(13) != 0;
         var subject = reader.FieldCount > 14 && !reader.IsDBNull(14) ? reader.GetString(14) : null;
         var topic = reader.FieldCount > 15 && !reader.IsDBNull(15) ? reader.GetString(15) : null;
+        var phase = reader.FieldCount > 16 && !reader.IsDBNull(16) ? (ReviewCardPhase)reader.GetInt32(16) : ReviewCardPhase.New;
+        double? stability = reader.FieldCount > 17 && !reader.IsDBNull(17) ? reader.GetDouble(17) : null;
+        double? difficulty = reader.FieldCount > 18 && !reader.IsDBNull(18) ? reader.GetDouble(18) : null;
+        double elapsedDays = reader.FieldCount > 19 && !reader.IsDBNull(19) ? reader.GetDouble(19) : 0.0;
+        double scheduledDays = reader.FieldCount > 20 && !reader.IsDBNull(20) ? reader.GetDouble(20) : intervalDays;
+        var schedulerId = reader.FieldCount > 21 && !reader.IsDBNull(21) ? reader.GetString(21) : ReviewCardState.DefaultSchedulerId;
+        var schedulerParamsJson = reader.FieldCount > 22 && !reader.IsDBNull(22) ? reader.GetString(22) : null;
 
         return ReviewCardState.Rehydrate(
             wsId, qId, qKind, intervalDays, multiplier, reps, lapses,
-            lastReviewed, nextDue, lastOutcome, refKey, componentId, topicTitle, isLeech, subject, topic);
+            lastReviewed, nextDue, lastOutcome, refKey, componentId, topicTitle, isLeech, subject, topic,
+            phase, stability, difficulty, elapsedDays, scheduledDays, schedulerId, schedulerParamsJson);
     }
 }

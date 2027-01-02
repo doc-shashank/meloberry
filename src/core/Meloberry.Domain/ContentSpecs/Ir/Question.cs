@@ -2,7 +2,7 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Ir;
 
-public enum QuestionType { Mcq, Flashcard, FillBlank, AssertionReason, SpotError, Differentiation, Mechanism, RelabelImage, Classify, Match, Numeric }
+public enum QuestionType { Mcq, Flashcard, FillBlank, AssertionReason, SpotError, Differentiation, Mechanism, RelabelImage, Classify, Match, Numeric, FreeRecall }
 public enum FlashcardFace { Front, Back }
 public enum MediaPosition { TextBelowImage, TextAboveImage }
 
@@ -58,6 +58,7 @@ public abstract class Question : IIndexedEntity
         QuestionType.Classify => "classify",
         QuestionType.Match => "match",
         QuestionType.Numeric => "numeric",
+        QuestionType.FreeRecall => "free-recall",
         _ => type.ToString().ToLowerInvariant()
     };
 

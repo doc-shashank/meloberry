@@ -3,6 +3,7 @@ using System.Text;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Workspaces;
+using Meloberry.Domain.Analytics.SpacedRepetition;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -14,7 +15,8 @@ public sealed record HydrateReviewInsightsQuery(
     string? WorkspaceFilter = null,
     int Top = 15,
     bool LeechesOnly = false,
-    IReadOnlyList<string>? WorkspaceIdsFilter = null);
+    IReadOnlyList<string>? WorkspaceIdsFilter = null,
+    string? QuestionKindFilter = null);
 
 public sealed record HydratedInsightItemDto(
     string WorkspaceId,
@@ -38,7 +40,13 @@ public sealed record HydratedInsightItemDto(
     int ReviewCount,
     IReadOnlyList<string> TopDistractors,
     IReadOnlyList<string> TopMissedSubItems,
-    bool SourceAvailable);
+    bool SourceAvailable,
+    string? ModelAnswerExcerpt = null,
+    IReadOnlyList<string>? KeyPoints = null,
+    string? LatestUserResponse = null,
+    bool? LatestModelAnswerRevealed = null,
+    int? LatestRevealCount = null,
+    ReviewFeedbackRecord? LatestAiFeedback = null);
 
 public sealed record HydratedReviewInsightsResponse(
     string? WorkspaceFilter,
@@ -74,7 +82,18 @@ public sealed class HydrateReviewInsightsWorkflow(
             limit: query.Top,
             leechesOnly: query.LeechesOnly,
             workspaceIdsFilter: query.WorkspaceIdsFilter,
+            questionKindFilter: query.QuestionKindFilter,
             cancellationToken: cancellationToken);
+
+        var cardKeys = weakCards.Select(c => (c.WorkspaceId, c.QuestionId)).ToList();
+        var latestResponses = await scheduleStore.GetLatestResponsesByCardAsync(cardKeys, cancellationToken);
+        var feedbackByCard = new Dictionary<(string WorkspaceId, string QuestionId), ReviewFeedbackRecord>();
+        foreach (var card in weakCards)
+        {
+            var fb = await scheduleStore.GetFeedbackAsync(card.WorkspaceId, card.QuestionId, limit: 1, cancellationToken);
+            if (fb.Count > 0)
+                feedbackByCard[(card.WorkspaceId, card.QuestionId)] = fb[0];
+        }
 
         var sessionCache = new Dictionary<string, SessionLookupContext?>(StringComparer.Ordinal);
         var items = new List<HydratedInsightItemDto>(weakCards.Count);
@@ -155,6 +174,9 @@ public sealed class HydrateReviewInsightsWorkflow(
                 : null;
 
             var (promptExcerpt, explanationExcerpt) = ExtractPromptAndExplanation(matchedQuestion);
+            var (modelAnswerExcerpt, keyPoints) = ExtractFreeRecallReference(matchedQuestion);
+            latestResponses.TryGetValue((card.WorkspaceId, card.QuestionId), out var latestResp);
+            feedbackByCard.TryGetValue((card.WorkspaceId, card.QuestionId), out var latestFb);
             var topicTitle = !string.IsNullOrWhiteSpace(matchedComp?.Title)
                 ? matchedComp!.Title
                 : (card.TopicTitle ?? wsTitle);
@@ -181,7 +203,13 @@ public sealed class HydrateReviewInsightsWorkflow(
                 card.ReviewCount,
                 card.TopDistractors,
                 card.TopMissedSubItems,
-                SourceAvailable: true));
+                SourceAvailable: true,
+                ModelAnswerExcerpt: modelAnswerExcerpt,
+                KeyPoints: keyPoints,
+                LatestUserResponse: latestResp?.UserResponse,
+                LatestModelAnswerRevealed: latestResp?.ModelAnswerRevealed,
+                LatestRevealCount: latestResp?.RevealCount,
+                LatestAiFeedback: latestFb));
         }
 
         int leechCount = items.Count(i => i.IsLeech);
@@ -330,6 +358,19 @@ public sealed class HydrateReviewInsightsWorkflow(
         return null;
     }
 
+    private static (string? ModelAnswer, IReadOnlyList<string>? KeyPoints) ExtractFreeRecallReference(Question question)
+    {
+        if (question is PayloadQuestion pq &&
+            pq.Type == QuestionType.FreeRecall &&
+            PayloadCodec.TryDeserialize<FreeRecallPayload>(pq.PayloadJson, out var fr) &&
+            fr is not null)
+        {
+            return (TruncateOptional(fr.ModelAnswer, 600), fr.KeyPoints is { Count: > 0 } ? fr.KeyPoints : null);
+        }
+
+        return (null, null);
+    }
+
     private static (string Prompt, string? Explanation) ExtractPromptAndExplanation(Question question)
     {
         if (DomainContentSpecRegistry.TryGetByQuestionType(question.Type, out var desc))
@@ -389,6 +430,16 @@ public sealed class HydrateReviewInsightsWorkflow(
                 sb.AppendLine($"- **Recurring Wrong Distractors:** {string.Join("; ", it.TopDistractors)}");
             if (it.TopMissedSubItems.Count > 0)
                 sb.AppendLine($"- **Missed Sub-Items:** {string.Join("; ", it.TopMissedSubItems)}");
+            if (!string.IsNullOrWhiteSpace(it.ModelAnswerExcerpt))
+                sb.AppendLine($"- **Model Answer:** {it.ModelAnswerExcerpt}");
+            if (it.KeyPoints is { Count: > 0 })
+                sb.AppendLine($"- **Rubric Key Points:** {string.Join(" | ", it.KeyPoints)}");
+            if (!string.IsNullOrWhiteSpace(it.LatestUserResponse))
+                sb.AppendLine($"- **Latest Learner Response:** {Truncate(it.LatestUserResponse, 600)}");
+            if (it.LatestRevealCount is > 0)
+                sb.AppendLine($"- **Model Answer Reveals:** {it.LatestRevealCount}");
+            if (it.LatestAiFeedback is not null)
+                sb.AppendLine($"- **Latest AI Feedback ({it.LatestAiFeedback.Source}):** {Truncate(it.LatestAiFeedback.CritiqueMarkdown, 300)}");
             sb.AppendLine();
         }
 

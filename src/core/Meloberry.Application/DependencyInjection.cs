@@ -173,6 +173,8 @@ public static class DependencyInjection
         services.TryAddSingleton<IReviewScheduler, DynamicMultiplierReviewScheduler>();
         services.AddScoped<RecordAnalysisToScheduleHandler>();
         services.AddScoped<GetDueReviewQueueHandler>();
+        services.AddScoped<RecordReviewFeedbackHandler>();
+        services.AddScoped<ListReviewFeedbackHandler>();
         services.AddScoped<GetAnalyticsDashboardHandler>();
         services.AddScoped<ManageExamTargetsHandler>();
         services.AddScoped<AnalyzeWebAppHandler>();

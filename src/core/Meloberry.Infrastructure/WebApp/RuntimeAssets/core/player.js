@@ -297,10 +297,10 @@ function getActiveCardElement() {
   if (!activeSlideEl) return null;
   if (slide?.kind === 'quiz' || slide?.kind === 'case-study') {
     const qSlide = activeSlideEl.querySelectorAll('.mby-quiz-q-slide')[activeQuizQuestionIdx.get(slide.id) || 0];
-    if (qSlide) return qSlide.querySelector('.mby-card, .mby-flashcard-scene') || qSlide;
-    if (slide?.kind === 'case-study') return activeSlideEl.querySelector('.mby-case-main .mby-card, .mby-case-main') || activeSlideEl;
+    if (qSlide) return qSlide.querySelector('.mby-fr-stack, .mby-card, .mby-flashcard-scene') || qSlide;
+    if (slide?.kind === 'case-study') return activeSlideEl.querySelector('.mby-case-main .mby-fr-stack, .mby-case-main .mby-card, .mby-case-main') || activeSlideEl;
   }
-  return activeSlideEl.querySelector('.mby-card, .mby-flashcard-scene');
+  return activeSlideEl.querySelector('.mby-fr-stack, .mby-card, .mby-flashcard-scene');
 }
 function updateScrollDownHint() {
   if (!scrollDownBtn) return;

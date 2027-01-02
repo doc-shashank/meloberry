@@ -3,6 +3,7 @@ using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
+using Meloberry.Domain.Analytics.SpacedRepetition;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
@@ -12,6 +13,8 @@ public sealed class ReviewRpcController(
     BuildReviewDeckWorkflow buildReviewDeckWorkflow,
     BuildCramDeckWorkflow buildCramDeckWorkflow,
     ReconcileRefKeyWorkflow reconcileRefKeyWorkflow,
+    RecordReviewFeedbackHandler recordFeedbackHandler,
+    ListReviewFeedbackHandler listFeedbackHandler,
     IWorkspaceRepository workspaceRepository,
     OpenViewerTargetHandler openViewerTargetHandler,
     IStoragePathProvider storagePathProvider) : IRpcController
@@ -22,7 +25,9 @@ public sealed class ReviewRpcController(
         "review.openDeck",
         "review.openCramDeck",
         "review.exportDeck",
-        "review.reconcile"
+        "review.reconcile",
+        "review.feedback.list",
+        "review.feedback.add"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -193,9 +198,77 @@ public sealed class ReviewRpcController(
                 });
             }
 
+            case "review.feedback.list":
+            {
+                var wsId = RpcParams.GetString(parameters, "workspaceId");
+                var qId = RpcParams.GetString(parameters, "questionId");
+                int limit = RpcParams.GetNullableInt(parameters, "limit") ?? 25;
+                return RpcParams.Box(await listFeedbackHandler.HandleAsync(new ListReviewFeedbackQuery(wsId, qId, limit), cancellationToken));
+            }
+
+            case "review.feedback.add":
+            {
+                var wsId = RpcParams.GetString(parameters, "workspaceId") ?? string.Empty;
+                var qId = RpcParams.GetString(parameters, "questionId") ?? string.Empty;
+                var critique = RpcParams.GetString(parameters, "critiqueMarkdown") ?? string.Empty;
+                var refKey = RpcParams.GetString(parameters, "refKey");
+                var source = RpcParams.GetString(parameters, "source") ?? "ai-agent";
+                var recommendedAction = RpcParams.GetString(parameters, "recommendedAction");
+                ReviewOutcome? suggestedOutcome = null;
+                var rawOutcome = RpcParams.GetString(parameters, "suggestedOutcome");
+                if (!string.IsNullOrWhiteSpace(rawOutcome) && Enum.TryParse<ReviewOutcome>(rawOutcome, ignoreCase: true, out var parsedOutcome))
+                    suggestedOutcome = parsedOutcome;
+                double? scorePercent = null;
+                if (parameters is { ValueKind: JsonValueKind.Object } obj &&
+                    obj.TryGetProperty("scorePercent", out var scoreEl) &&
+                    scoreEl.ValueKind == JsonValueKind.Number &&
+                    scoreEl.TryGetDouble(out var parsedScore))
+                {
+                    scorePercent = parsedScore;
+                }
+                IReadOnlyList<string>? matched = ReadStringList(parameters, "matchedKeyPoints");
+                IReadOnlyList<string>? missed = ReadStringList(parameters, "missedKeyPoints");
+
+                var res = await recordFeedbackHandler.HandleAsync(
+                    new RecordReviewFeedbackCommand(
+                        WorkspaceId: wsId,
+                        QuestionId: qId,
+                        CritiqueMarkdown: critique,
+                        RefKey: refKey,
+                        Source: source,
+                        SuggestedOutcome: suggestedOutcome,
+                        ScorePercent: scorePercent,
+                        MatchedKeyPoints: matched,
+                        MissedKeyPoints: missed,
+                        RecommendedAction: recommendedAction),
+                    cancellationToken);
+                return RpcParams.Box(res);
+            }
+
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported review method '{method}'.", ErrorType.NotFound);
         }
+    }
+
+    private static IReadOnlyList<string>? ReadStringList(JsonElement? parameters, string propertyName)
+    {
+        if (parameters is not { ValueKind: JsonValueKind.Object } obj ||
+            !obj.TryGetProperty(propertyName, out var el) ||
+            el.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+        var list = new List<string>();
+        foreach (var item in el.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                var s = item.GetString();
+                if (!string.IsNullOrWhiteSpace(s))
+                    list.Add(s.Trim());
+            }
+        }
+        return list.Count > 0 ? list : null;
     }
 
     private async Task<IReadOnlyList<string>?> ResolveScopedWorkspacesAsync(

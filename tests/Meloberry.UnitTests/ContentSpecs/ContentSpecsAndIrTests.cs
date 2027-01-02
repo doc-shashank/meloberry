@@ -702,8 +702,8 @@ public sealed class ContentSpecFinalizationTests : IDisposable
     [Fact]
     public void ContentSpecs_MetadataIconsAndIrContext_CleanlyReflect18SpecsWithoutCaseLeakage()
     {
-        Assert.Equal(18, DomainContentSpecRegistry.All.Count);
-        Assert.Equal(18, ContentTopicCatalog.AllTopics.Count);
+        Assert.Equal(19, DomainContentSpecRegistry.All.Count);
+        Assert.Equal(19, ContentTopicCatalog.AllTopics.Count);
         Assert.DoesNotContain("case", ContentTopicCatalog.AllTopics, StringComparer.OrdinalIgnoreCase);
 
         var icons = new EmbeddedSpecIconProvider().GetIcons();

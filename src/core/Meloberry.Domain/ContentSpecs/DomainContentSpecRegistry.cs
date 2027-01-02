@@ -7,6 +7,7 @@ using Meloberry.Domain.ContentSpecs.Specs.DiagramExplore;
 using Meloberry.Domain.ContentSpecs.Specs.Diff;
 using Meloberry.Domain.ContentSpecs.Specs.FillBlank;
 using Meloberry.Domain.ContentSpecs.Specs.Flashcard;
+using Meloberry.Domain.ContentSpecs.Specs.FreeRecall;
 using Meloberry.Domain.ContentSpecs.Specs.Image;
 using Meloberry.Domain.ContentSpecs.Specs.Link;
 using Meloberry.Domain.ContentSpecs.Specs.Match;
@@ -23,7 +24,7 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Domain.ContentSpecs;
 
 /// <summary>
-/// Canonical Domain registry of all 18 content spec descriptors.
+/// Canonical Domain registry of all 19 content spec descriptors.
 /// </summary>
 public static class DomainContentSpecRegistry
 {
@@ -46,7 +47,8 @@ public static class DomainContentSpecRegistry
         RelabelSpecDescriptor.Instance,
         ClassifySpecDescriptor.Instance,
         MatchSpecDescriptor.Instance,
-        NumericSpecDescriptor.Instance
+        NumericSpecDescriptor.Instance,
+        FreeRecallSpecDescriptor.Instance
     ];
 
     private static readonly Dictionary<string, IContentSpecDescriptor> ByTopic =
@@ -109,6 +111,8 @@ public static class DomainContentSpecRegistry
         public bool IsQuestionKind(string? kind) => TryGet(kind, out var d) && d.GradingKind != QuestionGradingKind.NonQuestion;
         public bool IsGradedKind(string? kind) => TryGet(kind, out var d) && d.GradingKind == QuestionGradingKind.Graded;
         public bool IsFlashcardKind(string? kind) => TryGet(kind, out var d) && d.GradingKind == QuestionGradingKind.Flashcard;
+        public bool IsFreeRecallKind(string? kind) => TryGet(kind, out var d) && d.GradingKind == QuestionGradingKind.FreeRecall;
+        public bool IsSelfRatedKind(string? kind) => TryGet(kind, out var d) && d.GradingKind is QuestionGradingKind.Flashcard or QuestionGradingKind.FreeRecall;
         public IReadOnlyList<QuestionKindDescriptor> GetAll() => _all;
     }
 }

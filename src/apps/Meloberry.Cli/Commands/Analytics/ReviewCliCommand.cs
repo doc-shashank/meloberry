@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
@@ -11,7 +12,7 @@ namespace Meloberry.Cli.Commands;
 public sealed class ReviewCliCommand : CliCommand
 {
     private const string UsageText =
-        "review <ingest|insights|dashboard|build|export> [args...]";
+        "review <ingest|insights|feedback|dashboard|build|export> [args...]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
@@ -36,23 +37,43 @@ public sealed class ReviewCliCommand : CliCommand
                 MinArgs: 1,
                 MaxArgs: 1),
             ["insights"] = new(
-                Usage: "review insights [--workspace id|path] [--limit 15] [--leeches-only] [--prompt]",
-                Summary: "Return weak and repeatedly missed questions for remediation.",
-                Description: "Lists weak or repeatedly missed (leech) questions with prompts, missed sub-items, and recurring wrong answers.\nReturns compact structured items by default; pass --prompt to also include a Markdown remediation brief.",
+                Usage: "review insights [--workspace id|path] [--kind type] [--limit 15] [--leeches-only] [--prompt]",
+                Summary: "Return weak, leech, or free-recall questions with hydrated responses for remediation.",
+                Description: "Lists weak or repeatedly missed (leech) questions with prompts, missed sub-items, recurring wrong answers, and Free Recall learner responses/model answers.\nReturns compact structured items by default; pass --prompt to also include a Markdown remediation brief.",
                 Options:
                 [
                     new("--workspace <id|path>", "Filter insights to a single session ID or workbench folder."),
-                    new("--limit <n>", "Maximum weak or leech questions to return (default 15, range 1..200)."),
+                    new("--kind <type>", "Filter insights to a specific question kind (e.g. 'free-recall' to inspect all written recall attempts)."),
+                    new("--limit <n>", "Maximum questions to return (default 15, range 1..200)."),
                     new("--leeches-only", "Return only questions flagged as leeches."),
                     new("--prompt", "Include a pre-formatted Markdown remediationPrompt in JSON output.")
                 ],
                 Examples:
                 [
                     "mby review insights --workspace . --limit 15 --json",
-                    "mby review insights --workspace . --prompt --json"
+                    "mby review insights --kind free-recall --prompt --json"
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "leeches-only", "prompt" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "limit" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "kind", "limit" }),
+            ["feedback"] = new(
+                Usage: "review feedback <add <file|-> | list [--workspace id] [--question id] [--limit 25]>",
+                Summary: "Record or list non-destructive AI critiques for review questions.",
+                Description: "Persists structured AI evaluations (score, matched/missed keyPoints, suggested outcome, critiqueMarkdown) without mutating raw learner ReviewLog history.\n'add' accepts a single JSON object or JSON array of feedback objects from a file or stdin ('-').",
+                Options:
+                [
+                    new("--workspace <id>", "Filter listed feedback to a single session ID."),
+                    new("--question <id>", "Filter listed feedback to a single question ID."),
+                    new("--limit <n>", "Maximum feedback entries to list (default 25, range 1..200).")
+                ],
+                Examples:
+                [
+                    "mby review feedback add ./feedback.json --json",
+                    "mby review feedback list --workspace Session_2026... --json"
+                ],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "question", "limit" },
+                MinArgs: 1,
+                MaxArgs: 2),
             ["dashboard"] = new(
                 Usage: "review dashboard [--workspace id] [--days 30] [--leech-threshold 4]",
                 Summary: "Return study analytics, forecast, mastery, and weak-card metrics.",
@@ -143,6 +164,8 @@ public sealed class ReviewCliCommand : CliCommand
         BuildReviewDeckWorkflow buildReviewDeckWorkflow,
         BuildCramDeckWorkflow buildCramDeckWorkflow,
         HydrateReviewInsightsWorkflow hydrateInsightsWorkflow,
+        RecordReviewFeedbackHandler recordFeedbackHandler,
+        ListReviewFeedbackHandler listFeedbackHandler,
         IWorkspaceRepository workspaceRepository,
         ValidateAnalysisReportTargetsWorkflow? reportTargetValidator = null) : ICommandHandler
     {
@@ -165,13 +188,13 @@ public sealed class ReviewCliCommand : CliCommand
                 case "insights":
                 {
                     if (context.PositionalArgs.Count != 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review insights [--workspace id|path] [--limit 15] [--leeches-only] [--prompt]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review insights [--workspace id|path] [--kind type] [--limit 15] [--leeches-only] [--prompt]", context.GlobalOptions.Json);
 
                     if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 200, 15, out int top, out int? topErr))
                         return topErr!.Value;
 
                     var res = await hydrateInsightsWorkflow.HandleAsync(
-                        new HydrateReviewInsightsQuery(workspaceFilter, top, leechesOnly),
+                        new HydrateReviewInsightsQuery(workspaceFilter, top, leechesOnly, QuestionKindFilter: kindFilter),
                         context.CancellationToken);
 
                     if (!res.IsSuccess)
@@ -212,6 +235,9 @@ public sealed class ReviewCliCommand : CliCommand
                     CliCommandHelpers.WriteOutput(context, payload, v.RemediationPrompt);
                     return ExitCodes.Success;
                 }
+
+                case "feedback":
+                    return await HandleFeedbackAsync(context);
 
                 case "dashboard":
                 {
@@ -348,9 +374,93 @@ public sealed class ReviewCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown review subcommand '{sub}'. Use 'ingest', 'insights', 'dashboard', 'build', or 'export'.",
+                        $"Unknown review subcommand '{sub}'. Use 'ingest', 'insights', 'feedback', 'dashboard', 'build', or 'export'.",
                         context.GlobalOptions.Json);
             }
+        }
+
+        private async Task<int> HandleFeedbackAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count < 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review feedback <add <file|-> | list [--workspace id] [--question id] [--limit 25]>", context.GlobalOptions.Json);
+
+            var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
+            if (action == "list")
+            {
+                if (context.PositionalArgs.Count != 2)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review feedback list [--workspace id] [--question id] [--limit 25]", context.GlobalOptions.Json);
+
+                if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 200, 25, out int limit, out int? limErr))
+                    return limErr!.Value;
+
+                var wsFilter = context.GetTrimmedOptionValue("workspace");
+                var qFilter = context.GetTrimmedOptionValue("question");
+                var res = await listFeedbackHandler.HandleAsync(new ListReviewFeedbackQuery(wsFilter, qFilter, limit), context.CancellationToken);
+                if (!res.IsSuccess)
+                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                var items = res.Value;
+                CliCommandHelpers.WriteOutput(
+                    context,
+                    new { count = items.Count, items },
+                    $"Found {items.Count} review feedback entry(ies).");
+                return ExitCodes.Success;
+            }
+
+            if (action == "add")
+            {
+                if (context.PositionalArgs.Count != 3)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review feedback add <file|->", context.GlobalOptions.Json);
+
+                var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[2]);
+                if (errExit is not null) return errExit.Value;
+
+                string rawJson = inlineJson ?? await File.ReadAllTextAsync(filePath!, context.CancellationToken);
+                List<RecordReviewFeedbackCommand> commands;
+                try
+                {
+                    using var doc = JsonDocument.Parse(rawJson);
+                    var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                    opts.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        commands = JsonSerializer.Deserialize<List<RecordReviewFeedbackCommand>>(rawJson, opts) ?? [];
+                    }
+                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        var single = JsonSerializer.Deserialize<RecordReviewFeedbackCommand>(rawJson, opts);
+                        commands = single is not null ? [single] : [];
+                    }
+                    else
+                    {
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidJson", "Feedback input must be a JSON object or JSON array.", context.GlobalOptions.Json);
+                    }
+                }
+                catch (JsonException ex)
+                {
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidJson", $"Invalid feedback JSON: {ex.Message}", context.GlobalOptions.Json);
+                }
+
+                if (commands.Count == 0)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Feedback input contained no items.", context.GlobalOptions.Json);
+
+                var saved = new List<ReviewFeedbackRecord>(commands.Count);
+                foreach (var cmd in commands)
+                {
+                    var res = await recordFeedbackHandler.HandleAsync(cmd, context.CancellationToken);
+                    if (!res.IsSuccess)
+                        return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+                    saved.Add(res.Value);
+                }
+
+                CliCommandHelpers.WriteOutput(
+                    context,
+                    new { addedCount = saved.Count, items = saved },
+                    $"Recorded {saved.Count} review feedback entry(ies).");
+                return ExitCodes.Success;
+            }
+
+            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown feedback action '{action}'. Use 'add' or 'list'.", context.GlobalOptions.Json);
         }
 
         private async Task<int> HandleIngestAsync(CliInvocationContext context)

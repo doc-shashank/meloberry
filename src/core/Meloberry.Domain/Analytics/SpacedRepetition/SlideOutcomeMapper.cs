@@ -2,6 +2,10 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.Analytics.SpacedRepetition;
 
+public sealed record MappedSlideOutcome(
+    ReviewOutcome Outcome,
+    string RatingSource);
+
 public static class SlideOutcomeMapper
 {
     public static bool IsQuestionKind(string? kind, IQuestionKindCatalog questionKindCatalog)
@@ -20,6 +24,12 @@ public static class SlideOutcomeMapper
     {
         ArgumentNullException.ThrowIfNull(questionKindCatalog);
         return questionKindCatalog.IsFlashcardKind(kind);
+    }
+
+    public static bool IsFreeRecallKind(string? kind, IQuestionKindCatalog questionKindCatalog)
+    {
+        ArgumentNullException.ThrowIfNull(questionKindCatalog);
+        return questionKindCatalog.IsFreeRecallKind(kind);
     }
 
     public static string NormalizeQuestionKind(string kind) =>
@@ -57,7 +67,10 @@ public static class SlideOutcomeMapper
         return false;
     }
 
-    public static ReviewOutcome? MapOutcome(SlideAnalysisEntry slide, IQuestionKindCatalog questionKindCatalog)
+    public static ReviewOutcome? MapOutcome(SlideAnalysisEntry slide, IQuestionKindCatalog questionKindCatalog) =>
+        MapOutcomeWithSource(slide, questionKindCatalog)?.Outcome;
+
+    public static MappedSlideOutcome? MapOutcomeWithSource(SlideAnalysisEntry slide, IQuestionKindCatalog questionKindCatalog)
     {
         ArgumentNullException.ThrowIfNull(slide);
         ArgumentNullException.ThrowIfNull(questionKindCatalog);
@@ -66,8 +79,31 @@ public static class SlideOutcomeMapper
 
         return descriptor.GradingKind switch
         {
-            QuestionGradingKind.Flashcard => MapFlashcardOutcome(slide, descriptor),
-            QuestionGradingKind.Graded => MapGradedQuestionOutcome(slide, descriptor),
+            QuestionGradingKind.Flashcard => MapFlashcardOutcome(slide, descriptor) is { } fc
+                ? new MappedSlideOutcome(fc, ReviewRatingSource.Normalize(slide.RatingSource, ReviewRatingSource.Self))
+                : null,
+            QuestionGradingKind.FreeRecall => MapFreeRecallOutcome(slide) is { } fr
+                ? new MappedSlideOutcome(fr, ReviewRatingSource.Normalize(slide.RatingSource, ReviewRatingSource.Self))
+                : null,
+            QuestionGradingKind.Graded => MapGradedQuestionOutcome(slide, descriptor) is { } gr
+                ? new MappedSlideOutcome(gr, ReviewRatingSource.Normalize(slide.RatingSource, ReviewRatingSource.Auto))
+                : null,
+            _ => null
+        };
+    }
+
+    private static ReviewOutcome? MapFreeRecallOutcome(SlideAnalysisEntry slide)
+    {
+        var rating = slide.FlashcardRating?.Trim();
+        if (string.IsNullOrWhiteSpace(rating))
+            return null;
+
+        return rating.ToLowerInvariant() switch
+        {
+            "again" => ReviewOutcome.Again,
+            "hard" => ReviewOutcome.Hard,
+            "good" => ReviewOutcome.Good,
+            "easy" => ReviewOutcome.Easy,
             _ => null
         };
     }

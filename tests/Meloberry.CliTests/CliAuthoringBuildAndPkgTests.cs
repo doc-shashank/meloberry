@@ -946,9 +946,10 @@ public sealed class CliPackagingAndReviewParityTests : IDisposable
         var specTopics = JsonDocument.Parse(bareSpecC.StandardOutput).RootElement
             .GetProperty("data").GetProperty("topics").EnumerateArray().Select(e => e.GetString()!).ToList();
         Assert.Contains("review", specTopics);
+        Assert.Contains("free-recall", specTopics);
         Assert.DoesNotContain("layouts", specTopics);
         Assert.DoesNotContain("analyze", specTopics);
-        Assert.Equal(26, specTopics.Count);
+        Assert.Equal(27, specTopics.Count);
 
         var docsWs = _fx.SubDir("prime_docs_ws");
         var customAgents = Path.Combine(docsWs, "CUSTOM_GUIDE.md");
@@ -958,7 +959,7 @@ public sealed class CliPackagingAndReviewParityTests : IDisposable
         using (var primeDoc = JsonDocument.Parse(primeDocsC.StandardOutput))
         {
             var data = primeDoc.RootElement.GetProperty("data");
-            Assert.Equal(26, data.GetProperty("specTopics").GetArrayLength());
+            Assert.Equal(27, data.GetProperty("specTopics").GetArrayLength());
             // VER-26: exportedFiles[0] reports actual custom output filename, not hardcoded AGENTS.md
             Assert.Equal("CUSTOM_GUIDE.md", data.GetProperty("exportedFiles")[0].GetString());
             Assert.Contains("CUSTOM_GUIDE.md", data.GetProperty("guide").GetString());

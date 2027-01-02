@@ -96,6 +96,7 @@ public sealed class Quiz
             "classify" => (true, QuestionType.Classify),
             "match" => (true, QuestionType.Match),
             "numeric" => (true, QuestionType.Numeric),
+            "free-recall" => (true, QuestionType.FreeRecall),
             _ => (false, default(QuestionType))
         };
         return ok;

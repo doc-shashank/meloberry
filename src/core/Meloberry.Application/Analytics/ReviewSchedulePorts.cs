@@ -173,6 +173,32 @@ public sealed record AnalyticsDashboardResponse(
     IReadOnlyList<IngestedSessionSummaryDto> RecentSessions,
     IReadOnlyList<string> TrackedWorkspaceIds);
 
+public sealed record LatestResponseSnapshotDto(
+    string WorkspaceId,
+    string QuestionId,
+    string? UserResponse,
+    bool? ModelAnswerRevealed,
+    int? RevealCount,
+    DateTimeOffset ReviewedAtUtc);
+
+public sealed record RecordReviewFeedbackCommand(
+    string WorkspaceId,
+    string QuestionId,
+    string CritiqueMarkdown,
+    string? RefKey = null,
+    long? ReviewLogId = null,
+    string Source = "ai-agent",
+    ReviewOutcome? SuggestedOutcome = null,
+    double? ScorePercent = null,
+    IReadOnlyList<string>? MatchedKeyPoints = null,
+    IReadOnlyList<string>? MissedKeyPoints = null,
+    string? RecommendedAction = null);
+
+public sealed record ListReviewFeedbackQuery(
+    string? WorkspaceId = null,
+    string? QuestionId = null,
+    int Limit = 25);
+
 public interface IReviewScheduleStore
 {
     Task<bool> HasIngestedReportAsync(
@@ -238,6 +264,21 @@ public interface IReviewScheduleStore
         int limit = 25,
         bool leechesOnly = false,
         IReadOnlyList<string>? workspaceIdsFilter = null,
+        string? questionKindFilter = null,
+        CancellationToken cancellationToken = default);
+
+    Task AddFeedbackAsync(
+        ReviewFeedbackRecord feedback,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ReviewFeedbackRecord>> GetFeedbackAsync(
+        string? workspaceIdFilter = null,
+        string? questionIdFilter = null,
+        int limit = 25,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<(string WorkspaceId, string QuestionId), LatestResponseSnapshotDto>> GetLatestResponsesByCardAsync(
+        IReadOnlyCollection<(string WorkspaceId, string QuestionId)> cardKeys,
         CancellationToken cancellationToken = default);
 
     Task<AnalyticsDashboardResponse> GetDashboardSnapshotAsync(

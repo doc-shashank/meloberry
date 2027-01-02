@@ -231,3 +231,12 @@ internal sealed record NumericRenderModel(
     string? ExplanationHtml,
     List<string>? UnitAliases = null,
     string ImagePosition = "above");
+
+internal sealed record FreeRecallRenderModel(
+    string PromptHtml,
+    string ModelAnswerHtml,
+    List<string>? KeyPointsHtml,
+    string? Placeholder,
+    string? ImagePath,
+    string ImagePosition,
+    string? ExplanationHtml);

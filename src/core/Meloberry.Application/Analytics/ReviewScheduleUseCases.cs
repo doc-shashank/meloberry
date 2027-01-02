@@ -71,12 +71,14 @@ public sealed class RecordAnalysisToScheduleHandler(
                 continue;
             }
 
-            var outcome = SlideOutcomeMapper.MapOutcome(slide, questionKindCatalog);
-            if (outcome is null)
+            var mapped = SlideOutcomeMapper.MapOutcomeWithSource(slide, questionKindCatalog);
+            if (mapped is null)
             {
                 skipped++;
                 continue;
             }
+            var outcome = mapped.Outcome;
+            var ratingSource = mapped.RatingSource;
 
             var (targetWsId, targetQId, targetRefKey) = SlideOutcomeMapper.ResolveCardTarget(reportWorkspaceId, slide);
             if (string.IsNullOrWhiteSpace(targetWsId) || string.IsNullOrWhiteSpace(targetQId))
@@ -118,15 +120,24 @@ public sealed class RecordAnalysisToScheduleHandler(
                 ? slide.SelectedDistractors.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d.Trim()).ToList()
                 : null;
 
+            var trimmedResponse = string.IsNullOrWhiteSpace(slide.UserResponse) ? null : slide.UserResponse.Trim();
+
             if (!modifySchedule)
             {
                 double prevInterval = existing?.IntervalDays ?? 0.0;
                 double prevMultiplier = existing?.Multiplier ?? ReviewCardState.DefaultMultiplier;
+                var phase = existing?.Phase ?? ReviewCardPhase.New;
+                double elapsedDays = existing?.LastReviewedAtUtc is { } lastRev
+                    ? Math.Max(0.0, Math.Round((reviewedAtUtc - lastRev).TotalDays, 4, MidpointRounding.AwayFromZero))
+                    : 0.0;
+                bool isSameDay = existing?.LastReviewedAtUtc is { } lastRev2 &&
+                    elapsedDays < 1.0 &&
+                    lastRev2.UtcDateTime.Date == reviewedAtUtc.UtcDateTime.Date;
                 logEntries.Add(new ReviewLogEntry(
                     targetWsId,
                     targetQId,
                     SlideOutcomeMapper.NormalizeQuestionKind(slide.Kind),
-                    outcome.Value,
+                    outcome,
                     reviewedAtUtc,
                     prevInterval,
                     prevInterval,
@@ -137,28 +148,41 @@ public sealed class RecordAnalysisToScheduleHandler(
                     RefKey: targetRefKey ?? existing?.RefKey,
                     SessionMode: sessionMode,
                     SelectedDistractors: distractors is { Count: > 0 } ? distractors : null,
-                    MissedSubItems: missedSubItems is { Count: > 0 } ? missedSubItems : null));
+                    MissedSubItems: missedSubItems is { Count: > 0 } ? missedSubItems : null,
+                    StateBefore: phase,
+                    StateAfter: phase,
+                    ElapsedDays: elapsedDays,
+                    ScheduledDays: prevInterval,
+                    IsSameDayReview: isSameDay,
+                    RatingSource: ratingSource,
+                    UserResponse: trimmedResponse,
+                    ModelAnswerRevealed: slide.ModelAnswerRevealed,
+                    RevealCount: slide.RevealCount));
                 continue;
             }
 
-            var scheduled = scheduler.Schedule(
-                existing,
-                targetWsId,
-                targetQId,
-                slide.Kind,
-                outcome.Value,
-                reviewedAtUtc,
-                slide.ActiveTimeSpentMs,
-                sourceSessionWorkspaceId: reportWorkspaceId,
-                refKey: targetRefKey,
-                componentId: slide.ComponentId,
-                topicTitle: slide.TopicTitle,
-                sessionMode: sessionMode,
-                selectedDistractors: distractors,
-                missedSubItems: missedSubItems,
-                leechThreshold: leechThreshold,
-                subject: report.Subject,
-                topic: report.Topic);
+            var scheduled = scheduler.Schedule(new ReviewScheduleRequest(
+                CurrentState: existing,
+                WorkspaceId: targetWsId,
+                QuestionId: targetQId,
+                QuestionKind: slide.Kind,
+                Outcome: outcome,
+                ReviewedAtUtc: reviewedAtUtc,
+                TimeSpentMs: slide.ActiveTimeSpentMs,
+                SourceSessionWorkspaceId: reportWorkspaceId,
+                RefKey: targetRefKey,
+                ComponentId: slide.ComponentId,
+                TopicTitle: slide.TopicTitle,
+                SessionMode: sessionMode,
+                SelectedDistractors: distractors,
+                MissedSubItems: missedSubItems,
+                LeechThreshold: leechThreshold,
+                Subject: report.Subject,
+                Topic: report.Topic,
+                RatingSource: ratingSource,
+                UserResponse: trimmedResponse,
+                ModelAnswerRevealed: slide.ModelAnswerRevealed,
+                RevealCount: slide.RevealCount));
 
             inBatchStates[key] = scheduled.UpdatedState;
             cardUpserts.Add(scheduled.UpdatedState);
@@ -297,5 +321,67 @@ public sealed class GetDueReviewQueueHandler(
             NextDueAtUtc: page.NextDueAtUtc,
             DueCards: duePage,
             LeechCount: page.LeechCount);
+    }
+}
+
+public sealed class RecordReviewFeedbackHandler(IReviewScheduleStore store)
+{
+    public async Task<Result<ReviewFeedbackRecord>> HandleAsync(
+        RecordReviewFeedbackCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        if (string.IsNullOrWhiteSpace(command.WorkspaceId))
+            return new Error("Review.InvalidWorkspaceId", "Workspace ID is required for review feedback.", ErrorType.Validation);
+        if (string.IsNullOrWhiteSpace(command.QuestionId))
+            return new Error("Review.InvalidQuestionId", "Question ID is required for review feedback.", ErrorType.Validation);
+        if (string.IsNullOrWhiteSpace(command.CritiqueMarkdown))
+            return new Error("Review.EmptyFeedback", "Feedback requires non-empty critiqueMarkdown.", ErrorType.Validation);
+        if (command.ScorePercent is { } score && (!double.IsFinite(score) || score < 0.0 || score > 100.0))
+            return new Error("Review.InvalidScore", "scorePercent must be between 0 and 100.", ErrorType.Validation);
+
+        var matched = command.MatchedKeyPoints?
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => k.Trim())
+            .ToList();
+        var missed = command.MissedKeyPoints?
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => k.Trim())
+            .ToList();
+
+        var record = new ReviewFeedbackRecord(
+            FeedbackId: "fb_" + Guid.NewGuid().ToString("N")[..12],
+            WorkspaceId: command.WorkspaceId.Trim(),
+            QuestionId: command.QuestionId.Trim(),
+            RefKey: string.IsNullOrWhiteSpace(command.RefKey) ? null : command.RefKey.Trim().ToLowerInvariant(),
+            ReviewLogId: command.ReviewLogId,
+            CreatedAtUtc: DateTimeOffset.UtcNow,
+            Source: string.IsNullOrWhiteSpace(command.Source) ? "ai-agent" : command.Source.Trim(),
+            SuggestedOutcome: command.SuggestedOutcome,
+            ScorePercent: command.ScorePercent,
+            MatchedKeyPoints: matched is { Count: > 0 } ? matched : null,
+            MissedKeyPoints: missed is { Count: > 0 } ? missed : null,
+            CritiqueMarkdown: command.CritiqueMarkdown.Trim(),
+            RecommendedAction: string.IsNullOrWhiteSpace(command.RecommendedAction) ? null : command.RecommendedAction.Trim());
+
+        await store.AddFeedbackAsync(record, cancellationToken);
+        return record;
+    }
+}
+
+public sealed class ListReviewFeedbackHandler(IReviewScheduleStore store)
+{
+    public async Task<Result<IReadOnlyList<ReviewFeedbackRecord>>> HandleAsync(
+        ListReviewFeedbackQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        int limit = Math.Clamp(query.Limit, 1, 200);
+        var items = await store.GetFeedbackAsync(
+            string.IsNullOrWhiteSpace(query.WorkspaceId) ? null : query.WorkspaceId.Trim(),
+            string.IsNullOrWhiteSpace(query.QuestionId) ? null : query.QuestionId.Trim(),
+            limit,
+            cancellationToken);
+        return Result<IReadOnlyList<ReviewFeedbackRecord>>.Success(items);
     }
 }

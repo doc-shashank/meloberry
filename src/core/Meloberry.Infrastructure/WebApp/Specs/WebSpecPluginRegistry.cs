@@ -24,7 +24,8 @@ internal sealed class WebSpecPluginRegistry
         RelabelWebSpecPlugin.Instance,
         ClassifyWebSpecPlugin.Instance,
         MatchWebSpecPlugin.Instance,
-        NumericWebSpecPlugin.Instance
+        NumericWebSpecPlugin.Instance,
+        FreeRecallWebSpecPlugin.Instance
     ]);
 
     private readonly Dictionary<string, IWebSpecPlugin> _byKind;

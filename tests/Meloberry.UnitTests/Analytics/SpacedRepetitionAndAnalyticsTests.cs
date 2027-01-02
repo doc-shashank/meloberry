@@ -29,7 +29,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         var t0 = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
         // First Good review -> 1 day interval, reps = 1, multiplier = 2.0
-        var r1 = scheduler.Schedule(null, "Session_A", "Question_1", "mcq", ReviewOutcome.Good, t0, timeSpentMs: 18_000);
+        var r1 = scheduler.Schedule(new ReviewScheduleRequest(null, "Session_A", "Question_1", "mcq", ReviewOutcome.Good, t0, TimeSpentMs: 18_000));
         Assert.Equal(1.0, r1.UpdatedState.IntervalDays);
         Assert.Equal(2.0, r1.UpdatedState.Multiplier);
         Assert.Equal(1, r1.UpdatedState.Reps);
@@ -37,17 +37,21 @@ public sealed class SpacedRepetitionTests : IDisposable
         Assert.Equal(t0.AddDays(1.0), r1.UpdatedState.NextDueAtUtc);
         Assert.Equal(ReviewOutcome.Good, r1.UpdatedState.LastOutcome);
         Assert.Equal(ReviewOutcome.Good, r1.LogEntry.Outcome);
+        Assert.Equal(ReviewCardPhase.New, r1.LogEntry.StateBefore);
+        Assert.Equal(ReviewCardPhase.Review, r1.LogEntry.StateAfter);
 
         // Consecutive Good reviews grow interval & gently raise multiplier
         var t1 = t0.AddDays(1.0);
-        var r2 = scheduler.Schedule(r1.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Good, t1, timeSpentMs: 20_000);
+        var r2 = scheduler.Schedule(new ReviewScheduleRequest(r1.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Good, t1, TimeSpentMs: 20_000));
         Assert.True(r2.UpdatedState.IntervalDays > r1.UpdatedState.IntervalDays);
         Assert.True(r2.UpdatedState.Multiplier > r1.UpdatedState.Multiplier);
         Assert.Equal(2, r2.UpdatedState.Reps);
+        Assert.Equal(1.0, r2.LogEntry.ElapsedDays);
+        Assert.False(r2.LogEntry.IsSameDayReview);
 
         // Hard dampens multiplier while still modestly advancing interval
         var t2 = r2.UpdatedState.NextDueAtUtc;
-        var r3 = scheduler.Schedule(r2.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Hard, t2, timeSpentMs: 70_000);
+        var r3 = scheduler.Schedule(new ReviewScheduleRequest(r2.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Hard, t2, TimeSpentMs: 70_000));
         Assert.True(r3.UpdatedState.Multiplier < r2.UpdatedState.Multiplier);
         Assert.True(r3.UpdatedState.IntervalDays > r2.UpdatedState.IntervalDays);
         Assert.Equal(3, r3.UpdatedState.Reps);
@@ -55,24 +59,27 @@ public sealed class SpacedRepetitionTests : IDisposable
 
         // Easy boosts multiplier & interval aggressively
         var t3 = r3.UpdatedState.NextDueAtUtc;
-        var r4 = scheduler.Schedule(r3.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Easy, t3, timeSpentMs: 8_000);
+        var r4 = scheduler.Schedule(new ReviewScheduleRequest(r3.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Easy, t3, TimeSpentMs: 8_000));
         Assert.True(r4.UpdatedState.Multiplier > r3.UpdatedState.Multiplier);
         Assert.True(r4.UpdatedState.IntervalDays > r3.UpdatedState.IntervalDays * 1.5);
 
-        // Again triggers lapse reset: reps -> 0, lapses++, interval -> LapseIntervalDays, multiplier drops
+        // Again triggers lapse reset: reps -> 0, lapses++, interval -> LapseIntervalDays, multiplier drops, phase -> Relearning
         var t4 = r4.UpdatedState.NextDueAtUtc;
-        var r5 = scheduler.Schedule(r4.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Again, t4, timeSpentMs: 30_000);
+        var r5 = scheduler.Schedule(new ReviewScheduleRequest(r4.UpdatedState, "Session_A", "Question_1", "mcq", ReviewOutcome.Again, t4, TimeSpentMs: 30_000));
         Assert.Equal(0, r5.UpdatedState.Reps);
         Assert.Equal(1, r5.UpdatedState.Lapses);
         Assert.Equal(DynamicMultiplierReviewScheduler.LapseIntervalDays, r5.UpdatedState.IntervalDays);
+        Assert.Equal(ReviewCardPhase.Relearning, r5.UpdatedState.Phase);
         Assert.True(r5.UpdatedState.Multiplier < r4.UpdatedState.Multiplier);
         Assert.InRange(r5.UpdatedState.Multiplier, ReviewCardState.MinMultiplier, ReviewCardState.MaxMultiplier);
 
         // First review with Hard / Easy also follows explicit first-review intervals
-        var firstHard = scheduler.Schedule(null, "Session_A", "Question_H", "flashcard", ReviewOutcome.Hard, t0);
-        var firstEasy = scheduler.Schedule(null, "Session_A", "Question_E", "flashcard", ReviewOutcome.Easy, t0);
+        var firstHard = scheduler.Schedule(new ReviewScheduleRequest(null, "Session_A", "Question_H", "flashcard", ReviewOutcome.Hard, t0));
+        var firstEasy = scheduler.Schedule(new ReviewScheduleRequest(null, "Session_A", "Question_E", "flashcard", ReviewOutcome.Easy, t0));
         Assert.Equal(DynamicMultiplierReviewScheduler.FirstHardIntervalDays, firstHard.UpdatedState.IntervalDays);
+        Assert.Equal(ReviewCardPhase.Learning, firstHard.UpdatedState.Phase);
         Assert.Equal(DynamicMultiplierReviewScheduler.FirstEasyIntervalDays, firstEasy.UpdatedState.IntervalDays);
+        Assert.Equal(ReviewCardPhase.Review, firstEasy.UpdatedState.Phase);
     }
 
     [Fact]
@@ -184,7 +191,7 @@ public sealed class SpacedRepetitionTests : IDisposable
             await conn.OpenAsync();
             await using var verCmd = conn.CreateCommand();
             verCmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(3L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
+            Assert.Equal(4L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
 
             await using var modeCmd = conn.CreateCommand();
             modeCmd.CommandText = "PRAGMA journal_mode;";

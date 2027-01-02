@@ -15,12 +15,12 @@ public sealed class ReviewSchemaTopicContributor : ISchemaTopicContributor
         new(
             Topic: Topic,
             CompactSignature: """
-                // Learning telemetry ingestion, SRS insights/dashboard, and review/cram decks
+                // Learning telemetry ingestion, SRS insights/feedback/dashboard, and review/cram decks
                 // mby review ingest <file|dir|-> [--update-schedule-on-cram] [--json]
-                // mby review <insights|dashboard|build|export> [options] [--json]
+                // mby review <insights|feedback|dashboard|build|export> [options] [--json]
                 """,
-            Command: "mby review <ingest|insights|dashboard|build|export> ...",
-            Summary: $"Ingests attempted WebApp telemetry reports (SessionAnalysisReport schemaVersion '{SessionAnalysisReport.CurrentSchemaVersion}'), inspects hydrated remediation insights and SRS dashboard metrics, and compiles or exports review/cram decks.",
+            Command: "mby review <ingest|insights|feedback|dashboard|build|export> ...",
+            Summary: $"Ingests attempted WebApp telemetry reports (SessionAnalysisReport schemaVersion '{SessionAnalysisReport.CurrentSchemaVersion}'), inspects hydrated remediation insights, records non-destructive AI feedback, views SRS dashboard metrics, and compiles or exports review/cram decks.",
             DisallowUnmappedProperties: false,
             Fields:
             [
@@ -32,7 +32,7 @@ public sealed class ReviewSchemaTopicContributor : ISchemaTopicContributor
                 new("totalDurationMs", "integer", true, "Total active study duration in milliseconds."),
                 new("sessionMode", "string", false, "'standard' (default), 'review', or 'cram'.", ["standard", "review", "cram"]),
                 new("summary", "object", true, "Summary counters: {totalSlides, gradedTotal, gradedCorrectFirstTry, gradedCorrectFinal, gradedAccuracyPercent, flashcardTotal, flashcardRatings:{again, hard, good, easy}, articleSlidesViewed}."),
-                new("slides", "array<object>", true, "Per-slide telemetry entries: {slideIndex, id, kind, activeTimeSpentMs, visitedCount, checkAttempts?, selectedOptionIndices?, correctOptionIndices?, firstTryCorrect?, isCorrect?, flipCount?, flashcardRating? ('again'|'hard'|'good'|'easy'), refKey?, componentId?, topicTitle?, selectedDistractors?, subItemResults?[]}. Each subItemResults entry MUST contain non-empty 'subItemId' (string), optional 'label' (string), 'passed' (boolean), and optional 'selectedValue' (string)."),
+                new("slides", "array<object>", true, "Per-slide telemetry entries: {slideIndex, id, kind, activeTimeSpentMs, visitedCount, checkAttempts?, selectedOptionIndices?, correctOptionIndices?, firstTryCorrect?, isCorrect?, flipCount?, flashcardRating? ('again'|'hard'|'good'|'easy'), refKey?, componentId?, topicTitle?, selectedDistractors?, subItemResults?[], userResponse?, modelAnswerRevealed?, revealCount?, ratingSource? ('auto'|'self'|'ai')}. Each subItemResults entry MUST contain non-empty 'subItemId' (string), optional 'label' (string), 'passed' (boolean), and optional 'selectedValue' (string)."),
                 new("weakItemIds", "array<string>", false, "Optional explicit list of weak slide IDs (auto-augmented from failed slides).")
             ],
             Example: new
